@@ -1,24 +1,97 @@
 # GSX Office Suite for GS/OS
 
-Concept project: a native office suite for the Apple IIgs (65816, GS/OS) built on a modern, testable foundation.
+A concept for a **native office suite for the Apple IIgs** (65816 CPU, GS/OS) built on a modern, testable foundation: a word processor, a spreadsheet and a presentation app that share one document core and one compact file format, with a host-side bridge to today's open file formats.
+
+> **Status: concept and design only.** Nothing is implemented or tested yet. Items marked **[verify]** in the spec depend on IIgs documentation that still needs checking.
+
+## Why this is feasible
+
+The GS/OS Toolbox already provides the GUI (QuickDraw II, Window, Menu, Control and Dialog Managers, LineEdit, TextEdit, Font Manager, Print Manager, Scrap Manager, Standard File, Resource Manager). SANE provides floating point. So the work is the document engines, not a widget toolkit. The hard parts are the text engine, a 2.8 MHz CPU, 16-bit integers with 64 KB bank limits, and bitmap-only fonts. The estimate for the locked scope is **about 0.9-1.5 person-years**, roughly 10-14 months for a team of two.
 
 ## Scope (locked)
 
-- **In:** Word processor, Spreadsheet, Slides (transitions only).
-- **Out:** draw/art, page layout, telecom, database, OpenType/outline fonts, charts, slide animations.
-- **Platform:** native GS/OS (System 6.x), stock Toolbox and bitmap fonts, no OS modifications.
+| Module | In | Out |
+|---|---|---|
+| **Word** | Styled text, paragraph and character styles, tables, headers and footers, footnotes, Print Manager output | Charts, equations, floating layout and text wrap, track changes |
+| **Spreadsheet** | Grid, number formats, a core function set on SANE, sorting, tables shared with Word | Charts, pivots, macros |
+| **Slides** | Masters and layouts, text and image placeholders, a few shapes, **transitions only**, full-screen show | Animations, SmartArt, audio and video |
+
+**Dropped from the project:** draw/art, page layout, telecom, database, OpenType/outline fonts, charts, slide animations.
+
+**Platform:** native GS/OS (System 6.x) with the stock Toolbox and installed bitmap fonts. **No OS modifications.** GS/OS is extendable (system tools, inits, drivers, FSTs, NDAs/CDAs, CDevs), but nothing in this scope needs it, and patching the system file or ROM is fragile. Modern open-format support comes from the host bridge, not from changes to the OS.
 
 ## Architecture
 
-- Portable C core (document model, text engine, calc engine, undo, command table, display list), testable on a modern host.
-- Thin Toolbox UI layer (QuickDraw II, Window/Menu/Control Managers, Print Manager).
-- One compact interchange format, **GSX**, with a preserve-unknown rule for content the IIgs cannot edit.
-- Host-side bridge that maps `.docx`, `.xlsx`, `.pptx`, RTF, ODT and CSV to and from GSX.
+```
+ Modern world                                    Apple IIgs (65816, GS/OS)
+ .docx .xlsx .pptx .odt .rtf .csv                Native apps, compact format
+        |                                                ^
+  Host-side readers/writers                              |
+        |                                                |
+  Bridge: modern model <-> GSX  -------------------------+
+  (maps down gracefully, preserves the rest)
+```
 
-## Documents
+1. **Portable C core:** document model, text engine, calc engine, undo, command table, and a display-list layout. It is built for a 16-bit target but also compiles on a modern host for unit tests, fuzzing and round-trip tests.
+2. **Thin Toolbox UI layer:** menus, windows and dialogs using QuickDraw II, the stock fonts and the Print Manager.
+3. **GSX interchange format:** one small chunked file format for all three apps (see below).
+4. **Host-side bridge:** converts `.docx`, `.xlsx`, `.pptx`, RTF, ODT and CSV to and from GSX.
 
-- [GSX interchange format, draft v0.1](docs/gsx-interchange-spec.md): concept draft, not implemented or tested; items marked **[verify]** need checking against IIgs documentation.
+### One document idea for all modules
 
-## Status
+- A **story** is a run of text with paragraph and character formatting. Word bodies, table cells, footnotes, headers and footers, and slide text boxes are all stories, so there is a single text engine.
+- **Tables** share one grid structure between Word and the spreadsheet, so moving data between them is cheap.
+- **Boxes** (positioned rectangles) exist only for slide placeholders, shapes and images.
+- **Every action is a registered command** (menus, shortcuts, undo, scripting), so features are not tied to UI code.
+- **Undo is snapshot-based** with shared blocks, which fits handle-based memory in small RAM.
+- **Layout produces a display list** that the renderer paints. It is cached per page and updated incrementally so a 2.8 MHz machine stays responsive.
 
-Concept and design only.
+### Hardware limits the design respects
+
+Bitmap fonts only; Mac OS Roman text (no Unicode); 16-bit `int`; 64 KB bank boundaries (documents are held as many small handles, never one big array); SHR display with no anti-aliasing or alpha; no JPEG or PNG decode on device (images are converted on the host to SHR previews); a baseline of 2 MB RAM is recommended.
+
+## GSX: the interchange format
+
+GSX is a little-endian, byte-aligned, chunked format kept entirely in the data fork. It is cheap to read on a 65816 and designed so **nothing the IIgs cannot edit is lost**.
+
+- **Chunks:** 4-letter tag plus a 24-bit size and a flags byte. An uppercase first letter means critical (refuse if not understood); lowercase means ancillary (skip on read, copy on write).
+- **Property lists** in styles use tag-length-value entries, so unknown properties survive.
+- **Preserve-unknown:** unmodeled content (charts, comments, animations, text wrap) is kept as blobs anchored to an object id. Large originals stay in a host sidecar store, identified by UUID and hash, with a map from each object to its source node.
+- **Edit flags:** every object records whether it was edited on the IIgs, so a round trip regenerates only what changed and copies everything else back unchanged.
+- **Loss report:** the bridge writes one the app can show on open.
+
+Full details are in [`docs/gsx-interchange-spec.md`](docs/gsx-interchange-spec.md).
+
+## Host-side bridge and prior art
+
+The bridge maps each modern document model to GSX and back, degrading gracefully: fonts map to the nearest installed bitmap font, colors quantize to the IIgs palette, floating images become inline, and charts or SmartArt become placeholder boxes with the original preserved for export.
+
+The open-source **Craft apps** by ArtCraft ([WordCraft](https://github.com/storytold/wordcraft), [GridCraft](https://github.com/storytold/gridcraft), [DeckCraft](https://github.com/storytold/deckcraft), with shared crates in [craft-libs](https://github.com/storytold/craft-libs)) are written in Rust under MIT or Apache-2.0 and already read and write `.docx`, `.xlsx`, `.pptx`, RTF, ODT and more. The plan is to reuse them as the **host-side conversion layer**, and to borrow their design ideas (strict layering, a command registry, snapshot undo, display lists, preserving unknown content, an explicit feature catalog). Their code does not run on a 65816: Rust has no usable target for it, and their models are far larger than this machine can hold. Reuse on the device is limited to behavior specifications and test cases (for example spreadsheet function semantics and number formats).
+
+Clean-room note: no code or assets from AppleWorks GS or other proprietary products are used or copied.
+
+## Build order
+
+1. Core and text engine, plus the GSX format
+2. Word processor
+3. Spreadsheet, with tables shared into Word
+4. Slides on top of the text engine
+5. Host bridge, built alongside from step 2 so round trips are tested early
+
+## Biggest risks
+
+1. The word processor's text engine: the largest piece, at 2.8 MHz with 64 KB bank limits.
+2. Keeping the bridge honest, since the modern models are much richer than the IIgs subset.
+3. Print quality and font availability, limited to the installed bitmap fonts.
+
+## Open decisions
+
+See section 13 of the spec. The main ones are file type and auxtype allocation, where per-object edit flags live in each record, the date encoding, SANE double compatibility, the image codec (PackBytes or plain RLE), and where the sidecar store lives.
+
+## Toolchain (planned)
+
+ORCA/C and ORCA/M for the native build (with 65816 assembly for hot paths), a host compiler for tests of the portable core, and a GS emulator for smoke tests. Disk images built with standard cross tools.
+
+## License
+
+Not yet chosen.
