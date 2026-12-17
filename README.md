@@ -108,4 +108,4 @@ ORCA/C and ORCA/M for the native build (with 65816 assembly for hot paths), a ho
 
 ## License
 
-Not yet chosen.
+[MIT](LICENSE). This covers this repository's own content. Third-party tools and the Craft projects used by the bridge keep their own licenses, and Apple system software is not covered (see the distribution section).
