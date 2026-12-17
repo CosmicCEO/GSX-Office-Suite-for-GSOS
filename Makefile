@@ -10,3 +10,26 @@ check: all
 	@for t in $(TESTS); do ./$$t || exit 1; done
 clean:
 	rm -f $(TESTS)
+
+build/gsxconv: tools/gsxconv.c $(CORE) core/*.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -o $@ tools/gsxconv.c $(CORE) -lm
+
+# ---- host bridge, disk image ----
+build/samples/WELCOME.gsx: disk/samples/welcome.gsxt build/gsxconv
+	@mkdir -p build/samples && build/gsxconv import $< $@
+build/samples/BUDGET.gsx: disk/samples/budget.gsxt build/gsxconv
+	@mkdir -p build/samples && build/gsxconv import $< $@
+build/samples/INTRO.gsx: disk/samples/intro.gsxt build/gsxconv
+	@mkdir -p build/samples && build/gsxconv import $< $@
+
+SAMPLES = build/samples/WELCOME.gsx build/samples/BUDGET.gsx build/samples/INTRO.gsx
+disk: $(SAMPLES) disk/manifest.txt
+	python3 tools/mkprodos.py --volume GSX.OFFICE --size 32M --manifest disk/manifest.txt --out build/gsx-office.po --2mg build/gsx-office.2mg
+	python3 tools/mkprodos.py --verify build/gsx-office.po --list
+
+check-host: build/gsxconv
+	python3 tests/test_prodos.py
+	python3 tests/test_bridge.py
+
+.PHONY: disk check-host

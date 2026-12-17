@@ -1,0 +1,16 @@
+GSXT	1
+family	grid
+S	Budget
+V	A1	Item
+V	B1	Cost
+V	A2	Rent
+V	B2	1200
+V	A3	Food
+V	B3	450.5
+V	A4	Total
+V	B4	=SUM(B2:B3)
+F	B2	#,##0.00
+F	B3	#,##0.00
+F	B4	#,##0.00
+W	0	500
+W	1	500

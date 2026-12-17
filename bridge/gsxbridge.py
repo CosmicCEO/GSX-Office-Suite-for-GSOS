@@ -1,0 +1,507 @@
+#!/usr/bin/env python3
+"""GSX host bridge (MVP, Python standard library only).
+
+  gsxbridge.py to-gsx   in.docx|xlsx|pptx|csv|txt  out.gsx
+  gsxbridge.py from-gsx in.gsx  out.docx|xlsx|pptx|csv|txt
+
+Conversion goes OOXML <-> "gsxt" (see docs/gsxt.md) <-> GSX; the gsxt<->GSX step is the C tool
+build/gsxconv, so all GSX serialisation is done by the same code that is tested on the host.
+Everything that cannot be represented is listed in a loss report: printed, written next to the
+output as <out>.loss.txt, and (to-gsx) embedded in the GSX file as an ancillary xRPT chunk.
+"""
+import os, re, struct, subprocess, sys, tempfile, zipfile
+import xml.etree.ElementTree as ET
+from xml.sax.saxutils import escape
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CONV = os.environ.get("GSXCONV", os.path.join(HERE, "..", "build", "gsxconv"))
+TB, TI, TU = "\x02", "\x03", "\x04"
+
+W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+S = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+A = "http://schemas.openxmlformats.org/drawingml/2006/main"
+P = "http://schemas.openxmlformats.org/presentationml/2006/main"
+R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+PR = "http://schemas.openxmlformats.org/package/2006/relationships"
+
+
+class Loss:
+    def __init__(self): self.items = {}
+    def add(self, cat, detail=""):
+        self.items.setdefault((cat, detail), 0); self.items[(cat, detail)] += 1
+    def lines(self):
+        agg = {}
+        for (c, d), n in self.items.items(): agg.setdefault(c, []).append((d, n))
+        out = []
+        for c in sorted(agg):
+            tot = sum(n for _, n in agg[c]); ex = "; ".join(d for d, _ in agg[c][:3] if d)
+            out.append(f"{c}: {tot}" + (f" ({ex})" if ex else ""))
+        return out
+
+
+def esc(s): return s.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n").replace("\r", "\\r")
+def unesc(s):
+    out, i = [], 0
+    while i < len(s):
+        if s[i] == "\\" and i + 1 < len(s):
+            i += 1; out.append({"t": "\t", "n": "\n", "r": "\r"}.get(s[i], s[i]))
+        else: out.append(s[i])
+        i += 1
+    return "".join(out)
+def q(ns, tag): return "{%s}%s" % (ns, tag)
+def clean(s): return "".join(c for c in s if c in "\t\n" or ord(c) >= 32).replace("\x7f", "")
+
+
+def run_conv(*args):
+    if not os.path.exists(CONV): sys.exit(f"gsxconv not built: {CONV} (run `make build/gsxconv`)")
+    p = subprocess.run([CONV, *args], capture_output=True, text=True, env={**os.environ, "ASAN_OPTIONS": "detect_leaks=0"})
+    losses = [l[6:] for l in p.stderr.splitlines() if l.startswith("LOSS: ")]
+    if p.returncode: sys.exit("gsxconv failed: " + (p.stderr.strip() or str(p.returncode)))
+    return losses
+
+
+# ---------- GSX container: embed / read the loss report (xRPT, ancillary) ----------
+MAGIC = b"\x89GSX\r\n\x1a\n"
+def embed_report(path, lines):
+    with open(path, "rb") as fh: data = fh.read()
+    assert data[:8] == MAGIC and data[-8:-4] == b"ENDS", "unexpected GSX layout"
+    payload = "\n".join(lines).encode("utf-8")
+    assert len(payload) < (1 << 24)
+    chunk = b"xRPT" + struct.pack("<I", len(payload)) + payload
+    with open(path, "wb") as fh: fh.write(data[:-8] + chunk + data[-8:])
+
+# ================= DOCX =================
+def docx_to_gsxt(path, loss):
+    z = zipfile.ZipFile(path)
+    root = ET.fromstring(z.read("word/document.xml"))
+    names = z.namelist()
+    for n, what in (("word/footnotes.xml", "footnotes"), ("word/comments.xml", "comments")):
+        if n in names: loss.add(what, "dropped")
+    if any(n.startswith("word/header") or n.startswith("word/footer") for n in names): loss.add("header/footer", "dropped")
+    if any(n.startswith("word/media/") for n in names): loss.add("images", "dropped")
+    styles = {}
+    if "word/styles.xml" in names:
+        for st in ET.fromstring(z.read("word/styles.xml")).iter(q(W, "style")):
+            nm = st.find(q(W, "name"))
+            if nm is not None: styles[st.get(q(W, "styleId"))] = nm.get(q(W, "val"))
+    def style_name(ppr):
+        sid = None
+        if ppr is not None and ppr.find(q(W, "pStyle")) is not None: sid = ppr.find(q(W, "pStyle")).get(q(W, "val"))
+        nm = (styles.get(sid, sid) or "").lower()
+        if nm == "title": return "Title"
+        if nm in ("heading 1", "heading1"): return "Heading 1"
+        if nm in ("heading 2", "heading2"): return "Heading 2"
+        if nm and nm not in ("normal", "default paragraph font"): loss.add("style", styles.get(sid, sid) or "")
+        return "Normal"
+    def on(rpr, tag):
+        e = rpr.find(q(W, tag)) if rpr is not None else None
+        return e is not None and e.get(q(W, "val"), "true") not in ("0", "false", "none")
+    def para_text(p):
+        out = []; state = [False, False, False]
+        def face(b, i, u):
+            nonlocal state
+            for k, (cur, want, tg) in enumerate(zip(state, (b, i, u), (TB, TI, TU))):
+                if cur != want: out.append(tg)
+            state = [b, i, u]
+        def walk(node, deleted=False):
+            for ch in node:
+                if ch.tag == q(W, "r"):
+                    rpr = ch.find(q(W, "rPr")); b, i, u = on(rpr, "b"), on(rpr, "i"), on(rpr, "u")
+                    for c in ch:
+                        if c.tag == q(W, "t"): face(b, i, u); out.append(clean(c.text or ""))
+                        elif c.tag == q(W, "tab"): out.append("\t")
+                        elif c.tag in (q(W, "br"), q(W, "cr")): out.append("\x0b")
+                        elif c.tag == q(W, "drawing") or c.tag == q(W, "pict"): loss.add("images", "inline")
+                        elif c.tag == q(W, "footnoteReference"): loss.add("footnotes", "reference")
+                        elif c.tag in (q(W, "fldChar"), q(W, "instrText")): loss.add("fields", "")
+                elif ch.tag == q(W, "del"): loss.add("tracked-changes", "deletion dropped")
+                elif ch.tag == q(W, "ins"): loss.add("tracked-changes", "insertion accepted"); walk(ch)
+                elif ch.tag in (q(W, "hyperlink"), q(W, "smartTag"), q(W, "sdt"), q(W, "sdtContent")): walk(ch)
+                elif ch.tag == q(W, "fldSimple"): loss.add("fields", ""); walk(ch)
+        walk(p); face(False, False, False)
+        return "".join(out)
+    lines = []
+    body = root.find(q(W, "body"))
+    for el in body:
+        if el.tag == q(W, "p"):
+            ppr = el.find(q(W, "pPr")); jc = ppr.find(q(W, "jc")) if ppr is not None else None
+            align = "1" if jc is not None and jc.get(q(W, "val")) == "center" else ""
+            if jc is not None and jc.get(q(W, "val")) not in (None, "center", "left", "start"): loss.add("alignment", jc.get(q(W, "val")))
+            lines.append("P\t%s\t%s\t%s" % (style_name(ppr), align, esc(para_text(el))))
+        elif el.tag == q(W, "tbl"):
+            rows = el.findall(q(W, "tr")); ncols = max((len(r.findall(q(W, "tc"))) for r in rows), default=0)
+            if not rows or not ncols: continue
+            lines.append("T\t%d\t%d" % (len(rows), ncols))
+            for r in rows:
+                cells = r.findall(q(W, "tc"))
+                for c in range(ncols):
+                    if c < len(cells):
+                        cell = cells[c]
+                        if cell.find(".//" + q(W, "gridSpan")) is not None or cell.find(".//" + q(W, "vMerge")) is not None: loss.add("table", "merged cells flattened")
+                        if cell.find(".//" + q(W, "tbl")) is not None: loss.add("table", "nested table flattened")
+                        txt = " ".join(para_text(p) for p in cell.findall(q(W, "p")))
+                        lines.append("C\t" + esc(txt))
+                    else: lines.append("C\t")
+        elif el.tag != q(W, "sectPr"): loss.add("block", el.tag.split("}")[1])
+    return "GSXT\t1\nfamily\tword\n" + "\n".join(lines) + "\n"
+
+def gsxt_fields(line): return [unesc(f) for f in line.split("\t")]
+
+def run_xml(text):
+    """marked text -> list of <w:r> xml"""
+    out, b, i, u, buf = [], False, False, False, []
+    def flush():
+        if not buf: return
+        rpr = ("<w:b/>" if b else "") + ("<w:i/>" if i else "") + ('<w:u w:val="single"/>' if u else "")
+        parts = "".join(buf); buf.clear()
+        xml = ""
+        for seg in re.split(r"(\t|\x0b)", parts):
+            if seg == "\t": xml += "<w:tab/>"
+            elif seg == "\x0b": xml += "<w:br/>"
+            elif seg: xml += '<w:t xml:space="preserve">%s</w:t>' % escape(seg)
+        out.append("<w:r>%s%s</w:r>" % ("<w:rPr>%s</w:rPr>" % rpr if rpr else "", xml))
+    for ch in text:
+        if ch in (TB, TI, TU):
+            flush()
+            if ch == TB: b = not b
+            elif ch == TI: i = not i
+            else: u = not u
+        else: buf.append(ch)
+    flush(); return "".join(out)
+
+def gsxt_to_docx(gsxt, path):
+    ns = 'xmlns:w="%s"' % W; body = []
+    L = gsxt.split("\n"); idx = 2
+    while idx < len(L):
+        if not L[idx]: idx += 1; continue
+        f = gsxt_fields(L[idx]); idx += 1
+        if f[0] == "P":
+            sid = {"Title": "Title", "Heading 1": "Heading1", "Heading 2": "Heading2"}.get(f[1])
+            ppr = ("<w:pStyle w:val=\"%s\"/>" % sid if sid else "") + ('<w:jc w:val="center"/>' if len(f) > 2 and f[2] == "1" else "")
+            body.append("<w:p>%s%s</w:p>" % ("<w:pPr>%s</w:pPr>" % ppr if ppr else "", run_xml(f[3] if len(f) > 3 else "")))
+        elif f[0] == "T":
+            rows, cols = int(f[1]), int(f[2]); t = ['<w:tbl><w:tblPr><w:tblBorders>' + "".join('<w:%s w:val="single" w:sz="4" w:space="0" w:color="000000"/>' % s for s in ("top", "left", "bottom", "right", "insideH", "insideV")) + '</w:tblBorders></w:tblPr><w:tblGrid>' + "<w:gridCol/>" * cols + "</w:tblGrid>"]
+            for r in range(rows):
+                t.append("<w:tr>")
+                for c in range(cols):
+                    cf = gsxt_fields(L[idx]); idx += 1
+                    t.append("<w:tc><w:p>%s</w:p></w:tc>" % run_xml(cf[1] if len(cf) > 1 else ""))
+                t.append("</w:tr>")
+            t.append("</w:tbl><w:p/>"); body.append("".join(t))
+    while body and body[-1] == "<w:p></w:p>": body.pop()
+    doc = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document %s><w:body>%s</w:body></w:document>' % (ns, "".join(body))
+    styles = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles %s>' % ns +
+      '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>'
+      '<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:pPr><w:jc w:val="center"/></w:pPr><w:rPr><w:b/><w:sz w:val="48"/></w:rPr></w:style>'
+      '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:rPr><w:b/><w:sz w:val="32"/></w:rPr></w:style>'
+      '<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:rPr><w:b/><w:sz w:val="26"/></w:rPr></w:style></w:styles>')
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>')
+        z.writestr("_rels/.rels", '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="%s"><Relationship Id="rId1" Type="%s/officeDocument" Target="word/document.xml"/></Relationships>' % (PR, R))
+        z.writestr("word/_rels/document.xml.rels", '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="%s"><Relationship Id="rId1" Type="%s/styles" Target="styles.xml"/></Relationships>' % (PR, R))
+        z.writestr("word/document.xml", doc); z.writestr("word/styles.xml", styles)
+
+# ================= XLSX =================
+BUILTIN_FMT = {0: "General", 1: "0", 2: "0.00", 3: "#,##0", 4: "#,##0.00", 9: "0%", 10: "0.00%"}
+def col_name(c):
+    s = ""; c += 1
+    while c: c, r = divmod(c - 1, 26); s = chr(65 + r) + s
+    return s
+def split_ref(ref):
+    m = re.match(r"([A-Z]+)(\d+)$", ref); col = 0
+    for ch in m.group(1): col = col * 26 + ord(ch) - 64
+    return col - 1, int(m.group(2)) - 1
+
+def xlsx_to_gsxt(path, loss):
+    z = zipfile.ZipFile(path); names = z.namelist()
+    sst = []
+    if "xl/sharedStrings.xml" in names:
+        for si in ET.fromstring(z.read("xl/sharedStrings.xml")).findall(q(S, "si")):
+            sst.append("".join(t.text or "" for t in si.iter(q(S, "t"))))
+    fmts = {}; xf_fmt = []
+    if "xl/styles.xml" in names:
+        st = ET.fromstring(z.read("xl/styles.xml"))
+        for nf in st.iter(q(S, "numFmt")): fmts[int(nf.get("numFmtId"))] = nf.get("formatCode")
+        cx = st.find(q(S, "cellXfs"))
+        if cx is not None: xf_fmt = [int(x.get("numFmtId", "0")) for x in cx.findall(q(S, "xf"))]
+    wb = ET.fromstring(z.read("xl/workbook.xml"))
+    rels = {r.get("Id"): r.get("Target") for r in ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))}
+    if wb.find(q(S, "definedNames")) is not None: loss.add("defined-names", "dropped")
+    out = []
+    for sh in wb.find(q(S, "sheets")):
+        tgt = rels[sh.get(q(R, "id"))]; tgt = tgt.lstrip("/"); tgt = tgt if tgt.startswith("xl/") else "xl/" + tgt
+        out.append("S\t" + esc(sh.get("name")))
+        root = ET.fromstring(z.read(tgt))
+        for tag, what in (("conditionalFormatting", "conditional-formatting"), ("dataValidations", "data-validation"), ("drawing", "charts/drawings"), ("legacyDrawing", "comments")):
+            if root.find(q(S, tag)) is not None: loss.add(what, sh.get("name"))
+        cols = root.find(q(S, "cols"))
+        if cols is not None:
+            for c in cols:
+                try: wch = float(c.get("width", "0"))
+                except ValueError: continue
+                for ci in range(int(c.get("min")) - 1, min(int(c.get("max")), 256)): out.append("W\t%d\t%d" % (ci, int(wch * 42)))   # ~5.25 pt per Excel char unit = 42 eighth-points
+        for row in root.iter(q(S, "row")):
+            for c in row.findall(q(S, "c")):
+                ref = c.get("r"); t = c.get("t", "n"); v = c.find(q(S, "v")); f = c.find(q(S, "f")); val = v.text if v is not None and v.text is not None else None
+                if t == "inlineStr": val = "".join(x.text or "" for x in c.iter(q(S, "t"))); t = "str"
+                sxf = int(c.get("s", "0")); fid = xf_fmt[sxf] if sxf < len(xf_fmt) else 0
+                code = fmts.get(fid, BUILTIN_FMT.get(fid))
+                if fid and code is None: loss.add("number-format", "builtin id %d" % fid)
+                elif code and code != "General":
+                    if re.search(r"[ymdhs]{1,}", re.sub(r'"[^"]*"|\\.|\[[^\]]*\]', "", code), re.I) and not re.search(r"E[+-]", code):
+                        loss.add("number-format", "date/time %s shown as number" % code)
+                    else: out.append("F\t%s\t%s" % (ref, esc(code)))
+                if f is not None and (f.text or f.get("t") == "shared"):
+                    if f.get("t") in ("shared", "array") and not f.text: loss.add("formula", "shared formula body missing"); 
+                    ftxt = "=" + (f.text or "")
+                    cached = ""
+                    if val is not None:
+                        cached = {"n": "n:", "str": "s:", "b": "b:", "e": "e:", "s": "s:"}.get(t, "n:") + (sst[int(val)] if t == "s" else ("TRUE" if t == "b" and val == "1" else "FALSE" if t == "b" else val))
+                    out.append("V\t%s\t%s\t%s" % (ref, esc(ftxt), esc(cached)))
+                elif val is not None:
+                    if t == "s": s = sst[int(val)]; out.append("V\t%s\t%s" % (ref, esc(("'" if re.match(r"^[='+\-.0-9]", s) or s.upper() in ("TRUE", "FALSE") else "") + s)))
+                    elif t == "str": out.append("V\t%s\t%s" % (ref, esc(("'" if re.match(r"^[='+\-.0-9]", val) else "") + val)))
+                    elif t == "b": out.append("V\t%s\t%s" % (ref, "TRUE" if val == "1" else "FALSE"))
+                    elif t == "e": out.append("V\t%s\t%s" % (ref, esc("'" + val))); loss.add("error-value", val)
+                    else: out.append("V\t%s\t%s" % (ref, val))
+        mc = root.find(q(S, "mergeCells"))
+        if mc is not None:
+            for m in mc: out.append("M\t" + m.get("ref"))
+    return "GSXT\t1\nfamily\tgrid\n" + "\n".join(out) + "\n"
+
+def gsxt_to_xlsx(gsxt, path):
+    sheets = []; fmts = {}; xfs = [0]; cur = None
+    for line in gsxt.split("\n")[2:]:
+        if not line: continue
+        f = gsxt_fields(line)
+        if f[0] == "S": cur = {"name": f[1], "cells": {}, "fmt": {}, "merges": [], "w": {}}; sheets.append(cur)
+        elif f[0] == "V": cur["cells"][split_ref(f[1])[::-1]] = f[2:]
+        elif f[0] == "F": cur["fmt"][split_ref(f[1])[::-1]] = f[2]
+        elif f[0] == "M": cur["merges"].append(f[1])
+        elif f[0] == "W": cur["w"][int(f[1])] = int(f[2])
+    fmt_ids = {}
+    for sh in sheets:
+        for code in sh["fmt"].values():
+            if code not in fmt_ids and code not in BUILTIN_FMT.values(): fmt_ids[code] = 164 + len(fmt_ids)
+    xf_list = [0]; xf_of = {}
+    def xf_for(code):
+        fid = fmt_ids.get(code) or {v: k for k, v in BUILTIN_FMT.items()}.get(code, 0)
+        if fid not in xf_of: xf_of[fid] = len(xf_list); xf_list.append(fid)
+        return xf_of[fid]
+    sstl, ssti = [], {}
+    def si(s):
+        if s not in ssti: ssti[s] = len(sstl); sstl.append(s)
+        return ssti[s]
+    sheet_xml = []
+    for sh in sheets:
+        rows = {}
+        for (r, c), v in sh["cells"].items(): rows.setdefault(r, {})[c] = v
+        for (r, c) in sh["fmt"]: rows.setdefault(r, {}).setdefault(c, None)
+        x = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="%s">' % S]
+        if sh["w"]: x.append("<cols>" + "".join('<col min="%d" max="%d" width="%.2f" customWidth="1"/>' % (c + 1, c + 1, max(w / 42.0, 1)) for c, w in sorted(sh["w"].items())) + "</cols>")
+        x.append("<sheetData>")
+        for r in sorted(rows):
+            x.append('<row r="%d">' % (r + 1))
+            for c in sorted(rows[r]):
+                v = rows[r][c]; ref = "%s%d" % (col_name(c), r + 1); sattr = ' s="%d"' % xf_for(sh["fmt"][(r, c)]) if (r, c) in sh["fmt"] else ""
+                if v is None: x.append('<c r="%s"%s/>' % (ref, sattr))
+                elif v[0].startswith("="):
+                    cached = v[1] if len(v) > 1 else ""; t, cv = (cached[:1], cached[2:]) if cached[1:2] == ":" else ("", "")
+                    tattr = {"s": ' t="str"', "b": ' t="b"', "e": ' t="e"'}.get(t, "")
+                    if t == "b": cv = "1" if cv == "TRUE" else "0"
+                    x.append('<c r="%s"%s%s><f>%s</f>%s</c>' % (ref, sattr, tattr, escape(v[0][1:]), "<v>%s</v>" % escape(cv) if cached else ""))
+                elif v[0] in ("TRUE", "FALSE"): x.append('<c r="%s"%s t="b"><v>%d</v></c>' % (ref, sattr, v[0] == "TRUE"))
+                else:
+                    try: float(v[0]); isnum = not v[0].lower().startswith(("inf", "nan", "+")) and "%" not in v[0]
+                    except ValueError: isnum = False
+                    if isnum: x.append('<c r="%s"%s><v>%s</v></c>' % (ref, sattr, v[0]))
+                    elif v[0].endswith("%") and re.match(r"^-?[\d.]+%$", v[0]): x.append('<c r="%s"%s><v>%s</v></c>' % (ref, sattr, repr(float(v[0][:-1]) / 100)))
+                    else: x.append('<c r="%s"%s t="s"><v>%d</v></c>' % (ref, sattr, si(v[0][1:] if v[0].startswith("'") else v[0])))
+            x.append("</row>")
+        x.append("</sheetData>")
+        if sh["merges"]: x.append('<mergeCells count="%d">%s</mergeCells>' % (len(sh["merges"]), "".join('<mergeCell ref="%s"/>' % m for m in sh["merges"])))
+        x.append("</worksheet>"); sheet_xml.append("".join(x))
+    styles = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="%s">' % S
+    if fmt_ids: styles += '<numFmts count="%d">%s</numFmts>' % (len(fmt_ids), "".join('<numFmt numFmtId="%d" formatCode="%s"/>' % (i, escape(c, {'"': "&quot;"})) for c, i in fmt_ids.items()))
+    styles += '<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+    styles += '<cellXfs count="%d">%s</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>' % (len(xf_list), "".join('<xf numFmtId="%d" fontId="0" fillId="0" borderId="0" xfId="0"%s/>' % (i, ' applyNumberFormat="1"' if i else "") for i in xf_list))
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        ct = '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>'
+        ct += "".join('<Override PartName="/xl/worksheets/sheet%d.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' % (i + 1) for i in range(len(sheets))) + "</Types>"
+        z.writestr("[Content_Types].xml", ct)
+        z.writestr("_rels/.rels", '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="%s"><Relationship Id="rId1" Type="%s/officeDocument" Target="xl/workbook.xml"/></Relationships>' % (PR, R))
+        z.writestr("xl/workbook.xml", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="%s" xmlns:r="%s"><sheets>%s</sheets></workbook>' % (S, R, "".join('<sheet name="%s" sheetId="%d" r:id="rId%d"/>' % (escape(s["name"], {'"': "&quot;"}), i + 1, i + 1) for i, s in enumerate(sheets))))
+        rel = "".join('<Relationship Id="rId%d" Type="%s/worksheet" Target="worksheets/sheet%d.xml"/>' % (i + 1, R, i + 1) for i in range(len(sheets)))
+        rel += '<Relationship Id="rId%d" Type="%s/styles" Target="styles.xml"/><Relationship Id="rId%d" Type="%s/sharedStrings" Target="sharedStrings.xml"/>' % (len(sheets) + 1, R, len(sheets) + 2, R)
+        z.writestr("xl/_rels/workbook.xml.rels", '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="%s">%s</Relationships>' % (PR, rel))
+        for i, x in enumerate(sheet_xml): z.writestr("xl/worksheets/sheet%d.xml" % (i + 1), x)
+        z.writestr("xl/styles.xml", styles)
+        z.writestr("xl/sharedStrings.xml", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><sst xmlns="%s" count="%d" uniqueCount="%d">%s</sst>' % (S, len(sstl), len(sstl), "".join('<si><t xml:space="preserve">%s</t></si>' % escape(clean(s)) for s in sstl)))
+
+# ================= PPTX =================
+TRANS = {"cut": 1, "fade": 2, "dissolve": 2, "wipe": 3, "push": 4, "cover": 5, "pull": 6, "split": 7, "blinds": 8}
+def pptx_to_gsxt(path, loss):
+    z = zipfile.ZipFile(path); names = z.namelist()
+    pres = ET.fromstring(z.read("ppt/presentation.xml"))
+    rels = {r.get("Id"): r.get("Target") for r in ET.fromstring(z.read("ppt/_rels/presentation.xml.rels"))}
+    out = []
+    for sid in pres.find(q(P, "sldIdLst")):
+        tgt = rels[sid.get(q(R, "id"))]; spath = "ppt/" + tgt if not tgt.startswith("/") else tgt[1:]
+        root = ET.fromstring(z.read(spath)); title = []; body = []; sub = []
+        for sp in root.iter(q(P, "sp")):
+            ph = sp.find(".//" + q(P, "ph")); tx = sp.find(q(P, "txBody"))
+            paras = []
+            if tx is not None:
+                for p in tx.findall(q(A, "p")):
+                    paras.append("".join(clean(t.text or "") for t in p.iter(q(A, "t"))))
+            typ = ph.get("type", "body") if ph is not None else None
+            if typ in ("title", "ctrTitle"): title.append(" ".join(paras))
+            elif typ == "subTitle": sub.extend(paras)
+            elif typ in (None, "body", "obj") and any(paras):
+                body.extend(paras)
+                if typ is None: loss.add("shape-text", "non-placeholder text appended to body")
+            elif typ in ("sldNum", "dt", "ftr"): loss.add("footer-placeholder", typ)
+        for tag, what in (("pic", "images"), ("graphicFrame", "tables/charts"), ("grpSp", "groups"), ("cxnSp", "connectors")):
+            n = len(list(root.iter(q(P, tag))))
+            if n: loss.add(what, "%d" % n)
+        if root.find(q(P, "timing")) is not None: loss.add("animations", "dropped")
+        tr = root.find(q(P, "transition")); kind = 0
+        if tr is not None:
+            for ch in tr:
+                nm = ch.tag.split("}")[1]
+                if nm in ("AlternateContent",): continue
+                kind = TRANS.get(nm, 0)
+                if not kind: loss.add("transition", nm)
+        lay = 0 if (sub or (title and not body)) else 1
+        out.append("SLIDE\t%d\t%d\t500\t0" % (lay, kind))
+        if title: out.append("TITLE\t" + esc(" ".join(title)))
+        if sub: out.append("SUB\t" + esc("\n".join(sub)))
+        if body: out.append("BODY\t" + esc("\n".join(body)))
+        rp = "ppt/slides/_rels/%s.rels" % os.path.basename(spath)
+        if rp in names:
+            for r in ET.fromstring(z.read(rp)):
+                if r.get("Type", "").endswith("/notesSlide"):
+                    np = os.path.normpath(os.path.join(os.path.dirname(spath), r.get("Target"))).replace("\\", "/")
+                    nroot = ET.fromstring(z.read(np)); notes = []
+                    for sp in nroot.iter(q(P, "sp")):
+                        ph = sp.find(".//" + q(P, "ph"))
+                        if ph is not None and ph.get("type") == "body":
+                            notes += ["".join(t.text or "" for t in p.iter(q(A, "t"))) for p in sp.iter(q(A, "p"))]
+                    if any(notes): out.append("NOTES\t" + esc("\n".join(notes)))
+    if "ppt/slideMasters/slideMaster1.xml" in names: loss.add("master/theme", "replaced by GSX default master")
+    return "GSXT\t1\nfamily\tdeck\n" + "\n".join(out) + "\n"
+
+def gsxt_to_pptx(gsxt, path):
+    slides = []
+    for line in gsxt.split("\n")[2:]:
+        if not line: continue
+        f = gsxt_fields(line)
+        if f[0] == "SLIDE": slides.append({"lay": f[1], "kind": int(f[2]) if len(f) > 2 else 0, "TITLE": "", "BODY": "", "SUB": "", "NOTES": None})
+        elif slides and f[0] in ("TITLE", "BODY", "SUB", "NOTES"): slides[-1][f[0]] = f[1] if len(f) > 1 else ""
+    NS = 'xmlns:a="%s" xmlns:r="%s" xmlns:p="%s"' % (A, R, P)
+    def sp(i, name, typ, x, y, cx, cy, text, bullets=False):
+        paras = "".join('<a:p><a:r><a:rPr lang="en-US" dirty="0"/><a:t>%s</a:t></a:r></a:p>' % escape(clean(t)) for t in (text.split("\n") if text else [""]))
+        ph = '<p:ph type="%s"%s/>' % (typ, ' idx="1"' if typ in ("body", "subTitle") else "")
+        return '<p:sp><p:nvSpPr><p:cNvPr id="%d" name="%s"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr>%s</p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></a:xfrm></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>%s</p:txBody></p:sp>' % (i, name, ph, x, y, cx, cy, paras)
+    tree = lambda inner: '<p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>%s</p:spTree></p:cSld>' % inner
+    TRN = {1: "<p:cut/>", 2: "<p:fade/>", 3: "<p:wipe/>", 4: "<p:push/>", 5: "<p:cover/>", 6: "<p:pull/>", 7: "<p:split/>", 8: "<p:randomBar/>"}
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        ct = '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/><Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/><Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/><Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>'
+        ct += "".join('<Override PartName="/ppt/slides/slide%d.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>' % (i + 1) for i in range(len(slides))) + "</Types>"
+        z.writestr("[Content_Types].xml", ct)
+        z.writestr("_rels/.rels", '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="%s"><Relationship Id="rId1" Type="%s/officeDocument" Target="ppt/presentation.xml"/></Relationships>' % (PR, R))
+        z.writestr("ppt/presentation.xml", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:presentation %s><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst>%s</p:sldIdLst><p:sldSz cx="9144000" cy="6858000"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>' % (NS, "".join('<p:sldId id="%d" r:id="rId%d"/>' % (256 + i, i + 2) for i in range(len(slides)))))
+        z.writestr("ppt/_rels/presentation.xml.rels", '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="%s"><Relationship Id="rId1" Type="%s/slideMaster" Target="slideMasters/slideMaster1.xml"/>%s</Relationships>' % (PR, R, "".join('<Relationship Id="rId%d" Type="%s/slide" Target="slides/slide%d.xml"/>' % (i + 2, R, i + 1) for i in range(len(slides)))))
+        z.writestr("ppt/slideMasters/slideMaster1.xml", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:sldMaster %s>%s<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst></p:sldMaster>' % (NS, tree("")))
+        z.writestr("ppt/slideMasters/_rels/slideMaster1.xml.rels", '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="%s"><Relationship Id="rId1" Type="%s/slideLayout" Target="../slideLayouts/slideLayout1.xml"/><Relationship Id="rId2" Type="%s/theme" Target="../theme/theme1.xml"/></Relationships>' % (PR, R, R))
+        z.writestr("ppt/slideLayouts/slideLayout1.xml", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:sldLayout %s type="obj">%s</p:sldLayout>' % (NS, tree("")))
+        z.writestr("ppt/slideLayouts/_rels/slideLayout1.xml.rels", '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="%s"><Relationship Id="rId1" Type="%s/slideMaster" Target="../slideMasters/slideMaster1.xml"/></Relationships>' % (PR, R))
+        clr = lambda n, v: '<a:%s><a:srgbClr val="%s"/></a:%s>' % (n, v, n)
+        z.writestr("ppt/theme/theme1.xml", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><a:theme xmlns:a="%s" name="GSX"><a:themeElements><a:clrScheme name="GSX">%s</a:clrScheme><a:fontScheme name="GSX"><a:majorFont><a:latin typeface="Helvetica"/><a:ea typeface=""/><a:cs typeface=""/></a:majorFont><a:minorFont><a:latin typeface="Helvetica"/><a:ea typeface=""/><a:cs typeface=""/></a:minorFont></a:fontScheme><a:fmtScheme name="GSX"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst><a:lnStyleLst><a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst><a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst><a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>' % (A, clr("dk1", "000000") + clr("lt1", "FFFFFF") + clr("dk2", "000000") + clr("lt2", "FFFFFF") + "".join(clr("accent%d" % i, "808080") for i in range(1, 7)) + clr("hlink", "0000FF") + clr("folHlink", "800080")))
+        for i, s in enumerate(slides):
+            shapes = []; n = 2
+            if s["TITLE"] or s["lay"] == "0": shapes.append(sp(n, "Title", "ctrTitle" if s["lay"] == "0" else "title", 457200, 365125 if s["lay"] != "0" else 2130425, 8229600, 1325563, s["TITLE"])); n += 1
+            if s["SUB"]: shapes.append(sp(n, "Subtitle", "subTitle", 457200, 3602038, 8229600, 1655762, s["SUB"])); n += 1
+            if s["BODY"]: shapes.append(sp(n, "Content", "body", 457200, 1825625, 8229600, 4351338, s["BODY"])); n += 1
+            trn = "<p:transition>%s</p:transition>" % TRN[s["kind"]] if s["kind"] in TRN else ""
+            z.writestr("ppt/slides/slide%d.xml" % (i + 1), '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:sld %s>%s%s</p:sld>' % (NS, tree("".join(shapes)), trn))
+            z.writestr("ppt/slides/_rels/slide%d.xml.rels" % (i + 1), '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="%s"><Relationship Id="rId1" Type="%s/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>' % (PR, R))
+    if any(s["NOTES"] for s in slides): print("LOSS: speaker notes not written to PPTX by the MVP bridge", file=sys.stderr)
+
+# ================= CSV / TXT =================
+def csv_to_gsxt(path, loss):
+    import csv
+    out = ["S\tSheet1"]
+    with open(path, newline="", encoding="utf-8-sig") as fh:
+        for r, row in enumerate(csv.reader(fh)):
+            for c, v in enumerate(row):
+                if v == "": continue
+                risky = re.match(r"^[='+\-.0-9]", v) or v.upper() in ("TRUE", "FALSE")
+                try: float(v); risky = False if not v.lower().startswith(("inf", "nan", "+")) else True
+                except ValueError: pass
+                if v.startswith("="): loss.add("csv-formula", "kept as text"); risky = True
+                out.append("V\t%s%d\t%s" % (col_name(c), r + 1, esc(("'" + v) if risky and not re.match(r"^-?\d+(\.\d+)?$", v) else v)))
+    return "GSXT\t1\nfamily\tgrid\n" + "\n".join(out) + "\n"
+def txt_to_gsxt(path, loss):
+    out = []
+    for line in open(path, encoding="utf-8-sig").read().splitlines():
+        out.append("P\tNormal\t\t" + esc(clean(line)))
+    return "GSXT\t1\nfamily\tword\n" + "\n".join(out) + "\n"
+
+# ================= driver =================
+def to_gsx(src, dst):
+    ext = os.path.splitext(src)[1].lower(); loss = Loss()
+    if ext == ".docx": g = docx_to_gsxt(src, loss)
+    elif ext == ".xlsx": g = xlsx_to_gsxt(src, loss)
+    elif ext == ".pptx": g = pptx_to_gsxt(src, loss)
+    elif ext == ".csv": g = csv_to_gsxt(src, loss)
+    elif ext == ".txt": g = txt_to_gsxt(src, loss)
+    else: sys.exit("unsupported input type " + ext)
+    with tempfile.TemporaryDirectory() as td:
+        t = os.path.join(td, "x.gsxt")
+        with open(t, "w", encoding="utf-8", newline="") as fh: fh.write(g)
+        for l in run_conv("import", t, dst):
+            cat, _, d = l.partition(": "); loss.add(cat, d)
+    lines = loss.lines()
+    if lines: embed_report(dst, lines)
+    return lines
+
+def from_gsx(src, dst):
+    ext = os.path.splitext(dst)[1].lower(); loss = Loss()
+    with tempfile.TemporaryDirectory() as td:
+        t = os.path.join(td, "x.gsxt")
+        for l in run_conv("export", src, t):
+            cat, _, d = l.partition(": "); loss.add(cat, d)
+        with open(t, encoding="utf-8", newline="") as fh: g = fh.read()
+    fam = g.split("\n")[1]
+    if ext == ".docx" and fam == "family\tword": gsxt_to_docx(g, dst)
+    elif ext == ".xlsx" and fam == "family\tgrid": gsxt_to_xlsx(g, dst)
+    elif ext == ".pptx" and fam == "family\tdeck": gsxt_to_pptx(g, dst)
+    elif ext == ".txt" and fam == "family\tword": open(dst, "w", encoding="utf-8").write("\n".join(gsxt_fields(l)[3] if l.startswith("P\t") else "" for l in g.split("\n")[2:]).replace(TB, "").replace(TI, "").replace(TU, ""))
+    elif ext == ".csv" and fam == "family\tgrid":
+        import csv
+        cells = {}
+        for l in g.split("\n")[2:]:
+            f = gsxt_fields(l)
+            if f[0] == "S" and cells: break
+            if f[0] == "V":
+                c, r = split_ref(f[1]); v = f[2]
+                if v.startswith("="): v = f[3][2:] if len(f) > 3 and f[3][1:2] == ":" else ""
+                elif v.startswith("'"): v = v[1:]
+                cells[(r, c)] = v
+        with open(dst, "w", newline="", encoding="utf-8") as fh:
+            w = csv.writer(fh)
+            for r in range(max((k[0] for k in cells), default=-1) + 1): w.writerow([cells.get((r, c), "") for c in range(max(k[1] for k in cells) + 1)])
+    else: sys.exit("cannot convert %s content (%s) to %s" % (os.path.basename(src), fam.split("\t")[1], ext))
+    return loss.lines()
+
+def main(argv):
+    if len(argv) != 4 or argv[1] not in ("to-gsx", "from-gsx"): print(__doc__); return 2
+    lines = (to_gsx if argv[1] == "to-gsx" else from_gsx)(argv[2], argv[3])
+    if lines:
+        print("Loss report:"); [print("  " + l) for l in lines]
+        with open(argv[3] + ".loss.txt", "w") as fh: fh.write("\n".join(lines) + "\n")
+    else: print("No loss.")
+    return 0
+
+if __name__ == "__main__": sys.exit(main(sys.argv))

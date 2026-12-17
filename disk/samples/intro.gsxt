@@ -1,0 +1,9 @@
+GSXT	1
+family	deck
+SLIDE	0	2	500	0
+TITLE	GSX Office
+SUB	Word, Grid and Slides for GS/OS
+SLIDE	1	3	500	1
+TITLE	What is here
+BODY	Word processor\nSpreadsheet\nSlides with transitions
+NOTES	Say hello.

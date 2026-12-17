@@ -2,7 +2,18 @@
 
 A concept for a **native office suite for the Apple IIgs** (65816 CPU, GS/OS) built on a modern, testable foundation: a word processor, a spreadsheet and a presentation app that share one document core and one compact file format, with a host-side bridge to today's open file formats.
 
-> **Status: concept and design only.** Nothing is implemented or tested yet. Items marked **[verify]** in the spec depend on IIgs documentation that still needs checking.
+> **Status: host-side core, bridge and disk-image builder implemented and tested on Linux; nothing has run on a IIgs, GS/OS or an emulator (CiderGS) yet.** There is no on-device app: the Toolbox front end is not written. Items marked **[verify]** in the spec depend on IIgs documentation that still needs checking.
+
+### What exists and how it was checked
+
+| Piece | Where | Check |
+|---|---|---|
+| Portable C core: GSX container, Word story engine, layout, tables, Grid (formulas, number formats, CSV, sort), Deck (slides, notes, transitions, outline import) | `core/` | `make check`: 3 suites (364 + 279 + 53 checks) under ASan/UBSan, including loader mutation fuzzing |
+| `gsxconv` CLI (GSX <-> `gsxt` text, see `docs/gsxt.md`) | `tools/gsxconv.c` | `make build/gsxconv`, used by the bridge tests |
+| Host bridge: docx/xlsx/pptx/csv/txt <-> GSX with loss report (`xRPT` chunk + `.loss.txt`) | `bridge/gsxbridge.py` (stdlib only) | `tests/test_bridge.py`, cross-checked by reading its output with python-docx, openpyxl and python-pptx |
+| ProDOS image builder (`.po`/`.hdv` + `.2mg`, up to 32 MiB) and verifier | `tools/mkprodos.py` | `tests/test_prodos.py`: round trips, tree files, subdirectories, corruption detection. **Self-consistency only; not yet mounted by an independent ProDOS tool or GS/OS.** |
+
+`make check-host` runs the bridge and image tests; `make disk` builds `build/gsx-office.po` and `.2mg` with sample documents. Bridge MVP limits: Word keeps paragraphs, headings, bold/italic/underline, centre alignment and simple tables; Grid keeps values, formulas the core can parse, number formats and merges; Deck keeps title/body/notes text and transition kind. PPTX export does not yet write speaker notes. The bridge is Python stdlib, not the Rust/Craft libraries described below; swapping in craft-libs remains the plan for fidelity.
 
 ## Why this is feasible
 

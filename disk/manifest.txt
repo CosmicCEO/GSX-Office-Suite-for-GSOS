@@ -1,0 +1,6 @@
+# Manifest for the GSX Office distribution volume (paths relative to this file)
+dir  /SAMPLES
+file README.TXT                      /README        04 0000
+file ../build/samples/WELCOME.gsx    /SAMPLES/WELCOME  F1 0001
+file ../build/samples/BUDGET.gsx     /SAMPLES/BUDGET   F2 0002
+file ../build/samples/INTRO.gsx      /SAMPLES/INTRO    F3 0003

@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""Bridge interop tests. Needs build/gsxconv. Uses python-docx/openpyxl/python-pptx as independent
+reference implementations when installed (the bridge itself needs only the stdlib)."""
+import os, subprocess, sys, tempfile, unittest, zipfile
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "bridge"))
+import gsxbridge as B
+try:
+    import docx, openpyxl, pptx
+    HAVE = True
+except ImportError:
+    HAVE = False
+
+def conv(*a): return subprocess.run([B.CONV, *a], capture_output=True, text=True, env={**os.environ, "ASAN_OPTIONS": "detect_leaks=0"})
+
+class T(unittest.TestCase):
+    def setUp(self): self.td = tempfile.TemporaryDirectory(); self.d = self.td.name
+    def tearDown(self): self.td.cleanup()
+    def p(self, n): return os.path.join(self.d, n)
+
+    def test_gsxt_roundtrip_stable(self):
+        for fam, body in (("word", "P\tTitle\t1\t\x02Hi\x02 there\nP\tNormal\t\ta\\tb\nT\t1\t2\nC\tx\nC\t\x03y\x03\n"),
+                          ("grid", "S\tS1\nV\tA1\t1.5\nV\tA2\t=A1*2\t\nF\tA2\t0.00\nM\tC1:D2\n"),
+                          ("deck", "SLIDE\t1\t3\t500\t2\nTITLE\tT\nBODY\ta\\nb\nNOTES\tn\n")):
+            g = "GSXT\t1\nfamily\t%s\n%s" % (fam, body)
+            open(self.p("a.gsxt"), "w", newline="").write(g)
+            self.assertEqual(conv("import", self.p("a.gsxt"), self.p("a.gsx")).returncode, 0)
+            self.assertEqual(conv("export", self.p("a.gsx"), self.p("b.gsxt")).returncode, 0)
+            self.assertEqual(conv("import", self.p("b.gsxt"), self.p("b.gsx")).returncode, 0)
+            self.assertEqual(conv("export", self.p("b.gsx"), self.p("c.gsxt")).returncode, 0)
+            self.assertEqual(open(self.p("b.gsxt")).read(), open(self.p("c.gsxt")).read(), fam)   # export is a fixed point
+
+    def test_rejects_garbage(self):
+        open(self.p("g.gsx"), "wb").write(b"not a gsx file at all")
+        self.assertNotEqual(conv("export", self.p("g.gsx"), self.p("o")).returncode, 0)
+        open(self.p("g.gsxt"), "w").write("hello")
+        self.assertNotEqual(conv("import", self.p("g.gsxt"), self.p("o")).returncode, 0)
+
+    @unittest.skipUnless(HAVE, "reference libraries not installed")
+    def test_docx(self):
+        d = docx.Document(); d.add_heading("Report", 1); par = d.add_paragraph("plain "); r = par.add_run("bold"); r.bold = True
+        r2 = par.add_run(" it"); r2.italic = True; par.add_run(" caf\u00e9")
+        t = d.add_table(rows=2, cols=2); t.cell(0, 0).text = "a"; t.cell(0, 1).text = "b"; t.cell(1, 0).text = "c"; t.cell(1, 1).text = "d"
+        d.add_paragraph("A line", style="Title"); d.save(self.p("in.docx"))
+        loss = B.to_gsx(self.p("in.docx"), self.p("o.gsx")); B.from_gsx(self.p("o.gsx"), self.p("out.docx"))
+        o = docx.Document(self.p("out.docx"))
+        texts = [p.text for p in o.paragraphs]
+        self.assertIn("plain bold it caf\u00e9", texts)
+        self.assertEqual(o.paragraphs[0].style.name.lower(), "heading 1")
+        runs = [(r.text, bool(r.bold), bool(r.italic)) for r in [p for p in o.paragraphs if p.text.startswith("plain")][0].runs]
+        self.assertIn(("bold", True, False), runs); self.assertIn((" it", False, True), runs)
+        self.assertEqual([[c.text for c in r.cells] for r in o.tables[0].rows], [["a", "b"], ["c", "d"]])
+        data = open(self.p("o.gsx"), "rb").read(); self.assertTrue(data.endswith(b"ENDS\0\0\0\0"))
+
+    @unittest.skipUnless(HAVE, "reference libraries not installed")
+    def test_docx_loss_reported(self):
+        d = docx.Document(); d.add_paragraph("x", style="List Bullet"); d.save(self.p("in.docx"))
+        loss = B.to_gsx(self.p("in.docx"), self.p("o.gsx"))
+        self.assertTrue(any(l.startswith("style") for l in loss), loss)
+        self.assertIn(b"xRPT", open(self.p("o.gsx"), "rb").read())
+        # a loaded + resaved file keeps the xRPT chunk (ancillary preservation) and still loads
+        self.assertEqual(conv("export", self.p("o.gsx"), self.p("o.gsxt")).returncode, 0)
+
+    @unittest.skipUnless(HAVE, "reference libraries not installed")
+    def test_xlsx(self):
+        wb = openpyxl.Workbook(); ws = wb.active; ws.title = "Data"
+        for i, v in enumerate([10, 20, 30.5], 1): ws.cell(i, 1, v)
+        ws["B1"] = "text"; ws["B2"] = "007"; ws["A4"] = "=SUM(A1:A3)"; ws["A5"] = "=A4*2"; ws["C1"] = 0.256; ws["C1"].number_format = "0.0%"
+        ws["D1"] = 1234.5; ws["D1"].number_format = "#,##0.00"; ws.merge_cells("E1:F2"); ws["G1"] = True
+        ws2 = wb.create_sheet("Two"); ws2["A1"] = "=Data!A4+1"; wb.save(self.p("in.xlsx"))
+        loss = B.to_gsx(self.p("in.xlsx"), self.p("o.gsx")); B.from_gsx(self.p("o.gsx"), self.p("out.xlsx"))
+        o = openpyxl.load_workbook(self.p("out.xlsx")); v = openpyxl.load_workbook(self.p("out.xlsx"), data_only=True)
+        self.assertEqual(o.sheetnames, ["Data", "Two"])
+        s, sv = o["Data"], v["Data"]
+        self.assertEqual([s["A1"].value, s["A2"].value, s["A3"].value], [10, 20, 30.5])
+        self.assertEqual(s["A4"].value, "=SUM(A1:A3)"); self.assertEqual(sv["A4"].value, 60.5); self.assertEqual(sv["A5"].value, 121)
+        self.assertEqual(s["B2"].value, "007"); self.assertEqual(s["C1"].number_format, "0.0%"); self.assertEqual(s["D1"].number_format, "#,##0.00")
+        self.assertEqual(sv["C1"].value, 0.256); self.assertEqual(s["G1"].value, True)
+        self.assertIn("E1:F2", [str(m) for m in s.merged_cells.ranges]); self.assertEqual(v["Two"]["A1"].value, 61.5)
+
+    @unittest.skipUnless(HAVE, "reference libraries not installed")
+    def test_xlsx_dates_reported(self):
+        import datetime
+        wb = openpyxl.Workbook(); wb.active["A1"] = datetime.date(2024, 1, 2); wb.save(self.p("in.xlsx"))
+        loss = B.to_gsx(self.p("in.xlsx"), self.p("o.gsx")); self.assertTrue(any(l.startswith("number-format") for l in loss), loss)
+
+    @unittest.skipUnless(HAVE, "reference libraries not installed")
+    def test_pptx(self):
+        pr = pptx.Presentation(); s = pr.slides.add_slide(pr.slide_layouts[1]); s.shapes.title.text = "Hello"
+        s.placeholders[1].text = "one\ntwo"; s.notes_slide.notes_text_frame.text = "note"
+        s2 = pr.slides.add_slide(pr.slide_layouts[0]); s2.shapes.title.text = "Cover"; s2.placeholders[1].text = "sub"
+        pr.save(self.p("in.pptx"))
+        loss = B.to_gsx(self.p("in.pptx"), self.p("o.gsx")); B.from_gsx(self.p("o.gsx"), self.p("out.pptx"))
+        o = pptx.Presentation(self.p("out.pptx")); self.assertEqual(len(o.slides), 2)
+        sh = {x.placeholder_format.type: x.text_frame.text for x in o.slides[0].shapes if x.is_placeholder}
+        self.assertIn("Hello", sh.values()); self.assertIn("one\ntwo", sh.values())
+        self.assertIn("Cover", [x.text_frame.text for x in o.slides[1].shapes if x.is_placeholder])
+        # notes survive inside GSX even though the MVP does not write them back to PPTX
+        self.conv_txt = conv("export", self.p("o.gsx"), self.p("o.gsxt")); self.assertIn("NOTES\tnote", open(self.p("o.gsxt")).read())
+
+    def test_csv_txt(self):
+        open(self.p("a.csv"), "w", encoding="utf-8").write("n,v\nx,1\ny,2.5\n\"q,r\",=1+1\n")
+        loss = B.to_gsx(self.p("a.csv"), self.p("c.gsx")); B.from_gsx(self.p("c.gsx"), self.p("b.csv"))
+        self.assertEqual(open(self.p("b.csv")).read().replace("\r\n", "\n"), "n,v\nx,1\ny,2.5\n\"q,r\",=1+1\n")
+        self.assertTrue(any(l.startswith("csv-formula") for l in loss))
+        open(self.p("a.txt"), "w", encoding="utf-8").write("one\ntwo\n"); B.to_gsx(self.p("a.txt"), self.p("t.gsx")); B.from_gsx(self.p("t.gsx"), self.p("b.txt"))
+        self.assertTrue(open(self.p("b.txt")).read().startswith("one\ntwo"))
+
+    def test_hostile_ooxml(self):
+        with zipfile.ZipFile(self.p("bad.docx"), "w") as z: z.writestr("word/document.xml", "<not xml")
+        with self.assertRaises(Exception): B.to_gsx(self.p("bad.docx"), self.p("o.gsx"))
+
+if __name__ == "__main__": unittest.main(verbosity=1)

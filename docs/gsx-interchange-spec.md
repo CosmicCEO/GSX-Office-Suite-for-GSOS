@@ -101,7 +101,7 @@ repeat count:
 | 30 | border | `u8 sides`, `u8 width`, `col` |
 | 32 | shading | `col` |
 
-### `META` (ancillary)
+### `meta` (ancillary)
 `pstr title`, `pstr author`, `u32 created`, `u32 modified` (GS/OS date-time-compatible or Unix-seconds, to be fixed in v0.2), plus a 16-byte document UUID.
 
 ### `IMAG` (critical if used)
@@ -172,7 +172,7 @@ Cell properties are TLV: borders, shading (`col`), vertical alignment, margins.
 
 ```
 GRID (GROUP)
-  SSTR   shared strings: vu count, then count × lstr
+  SSTR   shared strings: vu count, then count × (u8 enc, lstr); enc 0 = Mac OS Roman, 1 = UTF-8 (used when the text has characters outside Mac OS Roman)
   NFMT   number formats: vu count, then count × lstr (spreadsheet-style format code, e.g. "#,##0.00")
   XFMT   cell formats: vu count, then per format: u8 fontIdx, vu sizeEighthPts, u8 face, col fg, col bg,
          u8 hAlign, u8 vAlign, vu numFmtIdx, u8 borders (4 × 2-bit weights)
@@ -197,7 +197,7 @@ GRID (GROUP)
 | 4 error | `u8` (0 #DIV/0!, 1 #N/A, 2 #NAME?, 3 #NULL!, 4 #NUM!, 5 #REF!, 6 #VALUE!) |
 | 5 formula | `vu tokenLen`, tokens, cached value (a type 1–4 record without styling) |
 
-**Formula tokens (RPN, stack-based):** `0x01 f64`, `0x02 vu sstrIdx`, `0x03 {u16 col, u16 row, u8 absFlags}` (cell ref), `0x04 {ref, ref}` (range), `0x05 {u16 funcId, u8 argc}`, `0x06 {pstr name, u8 argc}` (function by name, **evaluates to #NAME?** but round-trips), operators `0x10..0x1F` (+ − × ÷ ^ & comparison…, unary −, %). Function ids come from a published registry; v0.1 supports a core set (arithmetic, SUM/AVERAGE/MIN/MAX/COUNT, IF/AND/OR/NOT, ROUND family, text basics, simple lookup, date basics). Cross-sheet refs add a `u8 sheetIdx` token prefix. Tables-as-ranges and structured references are flattened to plain ranges by the bridge.
+**Formula tokens (RPN, stack-based):** `0x01 f64`, `0x02 vu sstrIdx`, `0x03 {u16 col, u16 row, u8 absFlags}` (cell ref), `0x04 {ref, ref}` (range), `0x05 {u16 funcId, u8 argc}`, `0x06 {pstr name, u8 argc}` (function by name, **evaluates to #NAME?** but round-trips), operators `0x10..0x1F` (+ − × ÷ ^ & comparison…, unary −, %). Function ids come from a published registry; v0.1 supports a core set (arithmetic, SUM/AVERAGE/MIN/MAX/COUNT, IF/AND/OR/NOT, ROUND family, text basics, simple lookup; no date functions in v0.1). Cross-sheet refs add a `u8 sheetIdx` token prefix. Tables-as-ranges and structured references are flattened to plain ranges by the bridge.
 
 Cached values are always present so a file opens instantly and a bridge can show results without recomputing.
 
@@ -290,16 +290,17 @@ The bridge keeps the original package in a **sidecar store** keyed by UUID (a fo
 89 47 53 58 0D 0A 1A 0A                      magic
 48 45 41 44  0C 00 00 00                     HEAD, 12 bytes
    00 01  01 00  00 00 00 00  00 00 00 00      v0.1, family 1, no features, no flags
-53 54 52 59  0B 00 00 04                     STRY, size 11, flags GROUP (0x04 at bit 26)
-   54 45 58 54  03 00 00 00  48 69 0D            TEXT "Hi\r"
+53 54 52 59  18 00 00 04                     STRY, size 24, flags GROUP (0x04 at bit 26)
+   53 48 44 52  05 00 00 00  01 00 00 00 00        SHDR oid 1, role 0 (body)
+   54 45 58 54  03 00 00 00  48 69 0D               TEXT "Hi\r"
 45 4E 44 53  00 00 00 00                     ENDS
 ```
-A minimal reader loads this with no `PARS` or `RUNS` (default style, one run). Real files add `SHDR`, `PARS`, `RUNS` and `SECT`.
+A minimal reader loads this with no `PARS` or `RUNS` (default style, one run); `SHDR` is required. Real files add `PARS`, `RUNS` and `SECT`. (This byte sequence is checked by `tests/test_word.c`.)
 
 ## 13. Open questions
 
 1. **File type and auxtype allocation** for the three families. **[verify]** against the GS/OS File Type Notes and the community registry.
-2. **Date encoding** in `META`.
+2. **Date encoding** in `meta`.
 3. **SANE double compatibility** (§3 `f64`) and the cost of conversion to SANE extended for calculation.
 4. **PackBytes availability** as the image codec, and whether image data should use plain RLE instead.
 5. **Per-object flag placement:** v0.2 should put `objFlags` in each record header.
@@ -307,3 +308,10 @@ A minimal reader loads this with no `PARS` or `RUNS` (default style, one run). R
 7. **Marker order vs offsets:** order-based markers are compact but fragile if an editor loses sync; consider a checksum of the marker count per story.
 8. **Distribution image:** volume size and format (ProDOS 32 MB vs HFS), the file types and auxtypes shown in the Finder, and System 6.x redistribution rights.
 9. **Number format subset** the IIgs engine supports, and the fallback rule for unsupported codes.
+
+## 14. Implementation notes (host core, MVP)
+
+- Ancillary chunks are preserved at the top level and inside `STRY`, `TABL`, `SHET` and `SLID` only. Unknown ancillary chunks elsewhere are dropped on load.
+- `GM_OBJECT` marker payload (Word) is the 4-byte table oid, stored without a length prefix.
+- Deck chunks as implemented: `DHDR` (u16 w, u16 h, eighth-points), `MAST` group of `MSTR` (oid, bg, boxes), `LAYT` group of `LYUT` (oid, master, placeholders), `SLID` groups of `SHDR` / `BOXS` / `NOTE` / `TRAN`. A box record is `oid u32, kind u8, x s16, y s16, w u16, h u16, fill u8, line u8, lineWidth u8, role u8, ref u32`; `BOXS` is `u16 count` plus records.
+- File types for GSX files on disk are not allocated; the sample volume uses `$F1/$F2/$F3` (aux 1/2/3) as placeholders.

@@ -1,0 +1,10 @@
+GSXT	1
+family	word
+P	Title	1	Welcome to GSX Office
+P	Normal		This is a sample document with italic and underlined text.
+P	Heading 1		A table
+T	2	2
+C	Item
+C	Qty
+C	Apples
+C	3
