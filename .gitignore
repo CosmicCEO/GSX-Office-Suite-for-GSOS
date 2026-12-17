@@ -3,3 +3,5 @@ tests/test_grid
 tests/test_deck
 *.o
 build/
+__pycache__/
+*.pyc
