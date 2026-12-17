@@ -248,7 +248,7 @@ The bridge keeps the original package in a **sidecar store** keyed by UUID (a fo
 3. Structure and order come from GSX.
 4. If the sidecar is missing, fall back to embedded `xANC` blobs and generate the rest, with a loss report.
 
-**Loss report: `xRPT`** (ancillary, VOLATILE-free). A list of `{severity, pstr message}` the app can show on open: for example "Chart on slide 4 kept but not shown", "Theme font mapped to Times", "Tracked changes accepted".
+**Loss report: `xRPT`** (ancillary, VOLATILE-free). A list of `{severity, category u8, pstr message}` the app can show on open: for example "Chart on slide 4 kept but not shown", "Theme font mapped to Times", "Tracked changes accepted". Categories in v0.1: 1 font substitution, 2 color quantized, 3 layout flattened (floating to inline), 4 object preserved not shown (chart, SmartArt, equation, shape), 5 review content (comments, tracked changes), 6 right-to-left or complex-script text kept but not displayed correctly, 7 media or sound dropped to sidecar, 8 unknown spreadsheet function or formula form kept by name, 9 animation or transition effect mapped to the nearest supported kind.
 
 ## 9. What the bridge maps, and how it degrades
 
@@ -264,9 +264,13 @@ The bridge keeps the original package in a **sidecar store** keyed by UUID (a fo
 | Charts, SmartArt, equations | Placeholder box + `xANC` | Placeholder | Restored byte-for-byte |
 | Comments, tracked changes | `xANC` or accepted, with `xRPT` | Hidden / accepted | Restored or reported |
 | Macros, embedded objects | Sidecar | Not available | Restored |
-| Animations | `xANC` | Not available | Restored |
+| Animations and transition sounds | `xANC` | Not available (transition kind mapped to nearest) | Restored |
+| Right-to-left and complex-script text | Text bytes kept, direction recorded as a property | Not laid out correctly | Restored |
+| Python cells, dynamic-array and LET/LAMBDA formulas | Token 0x06 by name, cached value | Shows cached value | Original restored |
 | Non-Roman characters | 0x01 marker + UTF-8 | Placeholder box | Restored |
 | Spreadsheet functions beyond the core set | Token 0x06 by name, cached value | Shows cached value, recalculation gives #NAME? | Original formula restored |
+
+**Bridge stability note.** The bridge is built against a pinned revision of the shared craft-libs crates and keeps its mapping layer thin and fixture-driven, because upstream models keep growing (tracked table edits, anchored-object sizing, right-to-left text, PivotTable details). New upstream feature kinds should land as new loss-report categories and anchored blobs, never as new required chunks.
 
 ## 10. Size and robustness rules
 
@@ -301,4 +305,5 @@ A minimal reader loads this with no `PARS` or `RUNS` (default style, one run). R
 5. **Per-object flag placement:** v0.2 should put `objFlags` in each record header.
 6. **Size budget of previews vs originals** and where the sidecar store lives so it survives copying the document to another disk.
 7. **Marker order vs offsets:** order-based markers are compact but fragile if an editor loses sync; consider a checksum of the marker count per story.
-8. **Number format subset** the IIgs engine supports, and the fallback rule for unsupported codes.
+8. **Distribution image:** volume size and format (ProDOS 32 MB vs HFS), the file types and auxtypes shown in the Finder, and System 6.x redistribution rights.
+9. **Number format subset** the IIgs engine supports, and the fallback rule for unsupported codes.

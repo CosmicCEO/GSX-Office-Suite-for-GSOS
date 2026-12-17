@@ -68,6 +68,8 @@ The bridge maps each modern document model to GSX and back, degrading gracefully
 
 The open-source **Craft apps** by ArtCraft ([WordCraft](https://github.com/storytold/wordcraft), [GridCraft](https://github.com/storytold/gridcraft), [DeckCraft](https://github.com/storytold/deckcraft), with shared crates in [craft-libs](https://github.com/storytold/craft-libs)) are written in Rust under MIT or Apache-2.0 and already read and write `.docx`, `.xlsx`, `.pptx`, RTF, ODT and more. The plan is to reuse them as the **host-side conversion layer**, and to borrow their design ideas (strict layering, a command registry, snapshot undo, display lists, preserving unknown content, an explicit feature catalog). Their code does not run on a 65816: Rust has no usable target for it, and their models are far larger than this machine can hold. Reuse on the device is limited to behavior specifications and test cases (for example spreadsheet function semantics and number formats).
 
+**Pin and re-survey.** The Craft projects change quickly (hundreds to thousands of commits a week) and their models keep getting richer. The bridge is built against a **pinned revision** of the shared craft-libs crates (`wordmodel`, `docx`, `xlsx`, `pptx`, `odf`, `rtf`, `csv`, `codepage`) rather than app internals, is re-surveyed at each pin bump, and keeps its mapping layer thin and driven by fixture documents. Prefer calling the library crates directly over shelling out to the command-line converters, whose arguments have changed upstream.
+
 Clean-room note: no code or assets from AppleWorks GS or other proprietary products are used or copied.
 
 ## Build order
@@ -77,6 +79,18 @@ Clean-room note: no code or assets from AppleWorks GS or other proprietary produ
 3. Spreadsheet, with tables shared into Word
 4. Slides on top of the text engine
 5. Host bridge, built alongside from step 2 so round trips are tested early
+6. Distribution disk image, built reproducibly from the release artifacts (see below)
+
+## Distribution: GS/OS hard disk image
+
+The suite ships on a **bootable-capable GS/OS hard disk image** so it can be used on real hardware, flash-based drives and emulators without hand-copying files.
+
+- **Primary image:** a **ProDOS-format volume of up to 32 MB** (the ProDOS limit of 65,535 blocks of 512 bytes), as a raw block image in **ProDOS order** (`.hdv` / `.po`), plus the same image in a **2IMG (`.2mg`) wrapper** for emulators and tools that expect a header. A ProDOS volume works on any IIgs with System 6.x and with CompactFlash/SD hard-disk adapters. Long file names would need an HFS volume (31 characters instead of 15), which is an alternative if ProDOS names prove too tight.
+- **Contents:** the three apps (Word, Grid, Slides), shared resources, sample documents and templates in GSX, a bundle of host-converted sample files, and documentation. Folder layout, file types and auxtypes follow the file-type decisions still open in the spec.
+- **System software:** whether the image can include System 6.x depends on the redistribution rights for those files, which must be confirmed before shipping. If they cannot be included, ship an **apps-only volume** to be added to a user's own System disk, and document the install steps.
+- **Smaller variants:** an 800 KB 3.5-inch image for a minimal install, if the apps fit once built.
+- **Reproducible build:** the image is assembled in CI from release artifacts with cross-platform ProDOS image tools (for example Cadius or CiderPress II), checksummed, and smoke-tested in an emulator where headless testing allows.
+- **Naming:** the volume name, file types and auxtypes are registered consistently with the spec so the Finder shows the right icons and opens documents in the right app.
 
 ## Biggest risks
 
@@ -90,7 +104,7 @@ See section 13 of the spec. The main ones are file type and auxtype allocation, 
 
 ## Toolchain (planned)
 
-ORCA/C and ORCA/M for the native build (with 65816 assembly for hot paths), a host compiler for tests of the portable core, and a GS emulator for smoke tests. Disk images built with standard cross tools.
+ORCA/C and ORCA/M for the native build (with 65816 assembly for hot paths), a host compiler for tests of the portable core, and a GS emulator for smoke tests. Distribution images (ProDOS volume, 2IMG wrapper) built with standard cross tools.
 
 ## License
 
