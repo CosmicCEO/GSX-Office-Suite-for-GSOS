@@ -1,0 +1,70 @@
+#include "t.h"
+#include "../core/gsx_deck.h"
+
+static char *txt(const gx_deck *d, const gx_box *b) {
+  static char buf[512]; gx_wbuf w; gx_story *s = gx_deck_box_story(d, b); size_t n;
+  gx_wb_init(&w); if (s) gx_story_to_utf8(s, &w); if (w.len && w.p[w.len - 1] == '\n') w.len--; n = w.len < 511 ? w.len : 511; if (n) memcpy(buf, w.p, n); buf[n] = 0; gx_wb_free(&w); return buf;
+}
+static void test_build(void) {
+  gx_deck *d = gx_deck_new(); gx_u32 a, b, c; gx_slide *s; gx_trans t;
+  CHECK(d != NULL); CHECK_EQ(d->nlayouts, 2); CHECK_EQ(d->nslides, 0);
+  CHECK_EQ(gx_deck_add_slide(d, d->layouts[1].oid, 0, &a), 0); CHECK_EQ(gx_deck_add_slide(d, d->layouts[0].oid, 1, &b), 0); CHECK_EQ(gx_deck_add_slide(d, d->layouts[1].oid, 0, &c), 0);
+  CHECK_EQ(d->nslides, 3); CHECK_EQ(d->slides[0].oid, c); CHECK_EQ(d->slides[1].oid, a); CHECK_EQ(d->slides[2].oid, b);
+  CHECK(gx_deck_add_slide(d, 0xFFFF, 0, NULL) != 0);
+  CHECK_EQ(d->slides[0].nboxes, 2); CHECK_EQ(d->slides[0].boxes[0].role, GR_TITLE);
+  CHECK_EQ(gx_deck_move_slide(d, 0, 2), 0); CHECK_EQ(d->slides[2].oid, c); CHECK_EQ(d->slides[0].oid, a);
+  CHECK(gx_deck_move_slide(d, 0, 9) != 0);
+  s = gx_deck_find_slide(d, a); CHECK(s != NULL);
+  gx_story_set_utf8(gx_deck_box_story(d, &s->boxes[0]), "Hello deck", 10);
+  CHECK(!strcmp(txt(d, &s->boxes[0]), "Hello deck"));
+  { gx_box *bx; CHECK_EQ(gx_deck_add_box(d, s, GB_ELLIPSE, 10, 20, 300, 200, &bx), 0); CHECK_EQ(bx->kind, GB_ELLIPSE); CHECK_EQ(bx->ref, 0); CHECK_EQ(s->nboxes, 3); CHECK(gx_deck_add_box(d, s, 99, 0, 0, 1, 1, NULL) != 0); }
+  CHECK(gx_deck_notes(d, s, 0) == NULL); gx_story_set_utf8(gx_deck_notes(d, s, 1), "speak slowly", 12);
+  memset(&t, 0, sizeof t); t.kind = GT_PUSH; t.duration_ms = 500; t.dir = 2; CHECK_EQ(gx_deck_set_transition(d, s, &t), 0);
+  t.kind = 9; CHECK(gx_deck_set_transition(d, s, &t) != 0); CHECK_EQ(s->tran.kind, GT_PUSH);
+  { gx_u32 ns = d->c.nstories; CHECK_EQ(gx_deck_delete_slide(d, 2), 0); CHECK_EQ(d->nslides, 2); CHECK(d->c.nstories < ns); }
+  gx_deck_free(d);
+}
+static void test_roundtrip(void) {
+  gx_deck *d = gx_deck_new(), *h = NULL; gx_wbuf w, w2; gx_u32 a; gx_slide *s; gx_trans t; gx_node *x;
+  gx_deck_add_slide(d, d->layouts[1].oid, 0, &a); gx_deck_add_slide(d, d->layouts[0].oid, 1, NULL);
+  s = gx_deck_find_slide(d, a); gx_story_set_utf8(gx_deck_box_story(d, &s->boxes[1]), "bullet one\nbullet two", 21);
+  gx_story_set_utf8(gx_deck_notes(d, s, 1), "notes!", 6);
+  memset(&t, 0, sizeof t); t.kind = GT_WIPE; t.duration_ms = 400; t.advance = 1; t.delay_ms = 3000; t.dir = 1; gx_deck_set_transition(d, s, &t);
+  /* unknown ancillary chunk inside a slide survives */
+  x = gx_node_new("xFOO", 0); gx_node_set(x, "abc", 3); gx_node_append(&s->extras, x);
+  gx_wb_init(&w); CHECK_EQ(gx_deck_save(d, &w), 0);
+  CHECK_EQ(gx_deck_load(w.p, w.len, &h), 0);
+  if (h) {
+    gx_wb_init(&w2); CHECK_EQ(gx_deck_save(h, &w2), 0); CHECK(w.len == w2.len && !memcmp(w.p, w2.p, w.len));
+    CHECK_EQ(h->nslides, 2); s = &h->slides[0]; CHECK_EQ(s->tran.kind, GT_WIPE); CHECK_EQ(s->tran.delay_ms, 3000); CHECK(s->extras && !memcmp(s->extras->tag, "xFOO", 4));
+    CHECK(!strcmp(txt(h, &s->boxes[1]), "bullet one\nbullet two")); CHECK(gx_deck_notes(h, s, 0) != NULL);
+    gx_wb_free(&w2); gx_deck_free(h);
+  }
+  { int fam = 0; CHECK_EQ(gx_wdoc_peek_family(w.p, w.len, &fam), 0); CHECK_EQ(fam, GFAM_DECK); }
+  { gx_wdoc *wd = NULL; CHECK_EQ(gx_wdoc_load(w.p, w.len, &wd), GX_E_FAMILY); }
+  gx_wb_free(&w); gx_deck_free(d);
+}
+static void test_outline(void) {
+  gx_deck *d = gx_deck_new(); const char *o = "Intro\n\tfirst point\n\tsecond point\nMiddle\n\r\n\tonly point\nEnd\n"; gx_wbuf w;
+  CHECK_EQ(gx_deck_from_outline(d, o, (gx_u32)strlen(o)), 0); CHECK_EQ(d->nslides, 3);
+  CHECK(!strcmp(txt(d, &d->slides[0].boxes[0]), "Intro")); CHECK(!strcmp(txt(d, &d->slides[0].boxes[1]), "first point\nsecond point"));
+  CHECK(!strcmp(txt(d, &d->slides[1].boxes[1]), "only point")); CHECK(!strcmp(txt(d, &d->slides[2].boxes[0]), "End"));
+  gx_wb_init(&w); CHECK_EQ(gx_deck_to_text(d, &w), 0); CHECK(w.len > 20); gx_wb_free(&w);
+  gx_deck_free(d);
+}
+static void test_hostile(void) {
+  gx_deck *d = gx_deck_new(); gx_wbuf w; gx_u32 i; unsigned seed = 5; const char *o = "A\n\tx\nB\n\ty\n";
+  gx_deck_from_outline(d, o, (gx_u32)strlen(o)); gx_story_set_utf8(gx_deck_notes(d, &d->slides[0], 1), "n", 1);
+  { gx_trans t; memset(&t, 0, sizeof t); t.kind = GT_FADE; gx_deck_set_transition(d, &d->slides[1], &t); }
+  gx_wb_init(&w); gx_deck_save(d, &w); gx_deck_free(d);
+  for (i = 0; i < 6000; i++) {
+    gx_u8 *m = (gx_u8 *)malloc(w.len); gx_u32 len = w.len, k, nm = 1 + (i % 4); gx_deck *h = NULL;
+    memcpy(m, w.p, w.len);
+    for (k = 0; k < nm; k++) { seed = seed * 1103515245u + 12345u; m[(seed >> 8) % len] = (gx_u8)(seed >> 3); }
+    if (i % 7 == 0) { seed = seed * 1103515245u + 12345u; len = (seed >> 8) % w.len; }
+    if (!gx_deck_load(m, len, &h)) { gx_wbuf o2; gx_wb_init(&o2); gx_deck_save(h, &o2); gx_wb_free(&o2); gx_deck_free(h); }
+    free(m);
+  }
+  gx_wb_free(&w); CHECK(1);
+}
+int main(void) { RUN(test_build); RUN(test_roundtrip); RUN(test_outline); RUN(test_hostile); DONE(); }
