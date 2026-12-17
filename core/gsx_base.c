@@ -1,0 +1,314 @@
+#include "gsx_base.h"
+#include <stdlib.h>
+#include <string.h>
+
+const gx_u8 GX_MAGIC[8] = {0x89, 'G', 'S', 'X', 0x0D, 0x0A, 0x1A, 0x0A};
+
+const char *gx_errstr(int e) {
+  switch (e) {
+    case GX_OK: return "ok";
+    case GX_E_NOMEM: return "out of memory";
+    case GX_E_TRUNC: return "truncated or malformed data";
+    case GX_E_MAGIC: return "not a GSX file";
+    case GX_E_VERSION: return "unsupported version";
+    case GX_E_CRITICAL: return "unknown critical chunk";
+    case GX_E_FORMAT: return "invalid structure";
+    case GX_E_LIMIT: return "limit exceeded";
+    case GX_E_FAMILY: return "wrong document family";
+    case GX_E_IO: return "I/O error";
+  }
+  return "error";
+}
+
+/* ---------- memory ---------- */
+void *gx_alloc(gx_u32 n) { void *p = calloc(n ? n : 1, 1); return p; }
+void *gx_realloc(void *p, gx_u32 n) { return realloc(p, n ? n : 1); }
+void gx_free(void *p) { free(p); }
+char *gx_strdup(const char *s) {
+  size_t n = strlen(s) + 1; char *d = (char *)gx_alloc((gx_u32)n);
+  if (d) memcpy(d, s, n);
+  return d;
+}
+
+/* ---------- write buffer ---------- */
+void gx_wb_init(gx_wbuf *w) { w->p = NULL; w->len = w->cap = 0; w->err = 0; }
+void gx_wb_free(gx_wbuf *w) { gx_free(w->p); gx_wb_init(w); }
+static int wb_room(gx_wbuf *w, gx_u32 n) {
+  gx_u32 need;
+  if (w->err) return 0;
+  if (n > 0xFFFFFFFFu - w->len) { w->err = GX_E_LIMIT; return 0; }
+  need = w->len + n;
+  if (need > w->cap) {
+    gx_u32 nc = w->cap ? w->cap : 64; gx_u8 *np;
+    while (nc < need) { if (nc > 0x7FFFFFFFu) { nc = need; break; } nc *= 2; }
+    np = (gx_u8 *)gx_realloc(w->p, nc);
+    if (!np) { w->err = GX_E_NOMEM; return 0; }
+    w->p = np; w->cap = nc;
+  }
+  return 1;
+}
+void gx_wb_bytes(gx_wbuf *w, const void *d, gx_u32 n) {
+  if (!n || !wb_room(w, n)) return;
+  memcpy(w->p + w->len, d, n); w->len += n;
+}
+void gx_wb_u8(gx_wbuf *w, gx_u8 v) { if (wb_room(w, 1)) w->p[w->len++] = v; }
+void gx_wb_u16(gx_wbuf *w, gx_u16 v) { gx_wb_u8(w, (gx_u8)(v & 255)); gx_wb_u8(w, (gx_u8)(v >> 8)); }
+void gx_wb_s16(gx_wbuf *w, gx_s16 v) { gx_wb_u16(w, (gx_u16)v); }
+void gx_wb_u32(gx_wbuf *w, gx_u32 v) { gx_wb_u16(w, (gx_u16)(v & 0xFFFF)); gx_wb_u16(w, (gx_u16)(v >> 16)); }
+void gx_wb_vu(gx_wbuf *w, gx_u32 v) {
+  while (v >= 0x80) { gx_wb_u8(w, (gx_u8)((v & 0x7F) | 0x80)); v >>= 7; }
+  gx_wb_u8(w, (gx_u8)v);
+}
+void gx_wb_pstr(gx_wbuf *w, const char *s) {
+  size_t n = strlen(s); if (n > 255) n = 255;
+  gx_wb_u8(w, (gx_u8)n); gx_wb_bytes(w, s, (gx_u32)n);
+}
+void gx_wb_lstr(gx_wbuf *w, const void *d, gx_u32 n) { gx_wb_vu(w, n); gx_wb_bytes(w, d, n); }
+void gx_wb_f64(gx_wbuf *w, double v) {
+  gx_u8 b[8]; uint64_t u; int i;
+  memcpy(&u, &v, 8);
+  for (i = 0; i < 8; i++) b[i] = (gx_u8)(u >> (8 * i));
+  gx_wb_bytes(w, b, 8);
+}
+
+/* ---------- read buffer ---------- */
+void gx_rb_init(gx_rbuf *r, const void *p, gx_u32 len) { r->p = (const gx_u8 *)p; r->len = len; r->pos = 0; r->err = 0; }
+const gx_u8 *gx_rb_take(gx_rbuf *r, gx_u32 n) {
+  const gx_u8 *q;
+  if (r->err) return NULL;
+  if (n > r->len - r->pos) { r->err = GX_E_TRUNC; return NULL; }
+  q = r->p + r->pos; r->pos += n; return q;
+}
+gx_u8 gx_rb_u8(gx_rbuf *r) { const gx_u8 *q = gx_rb_take(r, 1); return q ? q[0] : 0; }
+gx_u16 gx_rb_u16(gx_rbuf *r) { const gx_u8 *q = gx_rb_take(r, 2); return q ? (gx_u16)(q[0] | (q[1] << 8)) : 0; }
+gx_s16 gx_rb_s16(gx_rbuf *r) { return (gx_s16)gx_rb_u16(r); }
+gx_u32 gx_rb_u32(gx_rbuf *r) {
+  const gx_u8 *q = gx_rb_take(r, 4);
+  return q ? ((gx_u32)q[0] | ((gx_u32)q[1] << 8) | ((gx_u32)q[2] << 16) | ((gx_u32)q[3] << 24)) : 0;
+}
+gx_u32 gx_rb_vu(gx_rbuf *r) {
+  gx_u32 v = 0; int shift = 0, i;
+  for (i = 0; i < 5; i++) {
+    gx_u8 b = gx_rb_u8(r);
+    if (r->err) return 0;
+    if (shift == 28 && (b & 0x70)) { r->err = GX_E_FORMAT; return 0; }  /* > 32 bits */
+    v |= (gx_u32)(b & 0x7F) << shift;
+    if (!(b & 0x80)) return v;
+    shift += 7;
+  }
+  r->err = GX_E_FORMAT; return 0;
+}
+double gx_rb_f64(gx_rbuf *r) {
+  const gx_u8 *q = gx_rb_take(r, 8); uint64_t u = 0; double d; int i;
+  if (!q) return 0;
+  for (i = 0; i < 8; i++) u |= (uint64_t)q[i] << (8 * i);
+  memcpy(&d, &u, 8); return d;
+}
+int gx_rb_pstr(gx_rbuf *r, char *out, gx_u32 outcap) {
+  gx_u8 n = gx_rb_u8(r); const gx_u8 *q = gx_rb_take(r, n);
+  if (r->err || !q) return GX_E_TRUNC;
+  if (outcap) { gx_u32 c = n < outcap - 1 ? n : outcap - 1; memcpy(out, q, c); out[c] = 0; }
+  return 0;
+}
+int gx_rb_eof(const gx_rbuf *r) { return r->pos >= r->len; }
+
+/* ---------- chunk tree ---------- */
+gx_node *gx_node_new(const char *tag, gx_u8 flags) {
+  gx_node *n = (gx_node *)gx_alloc(sizeof(gx_node));
+  if (!n) return NULL;
+  memcpy(n->tag, tag, 4); n->tag[4] = 0; n->flags = flags; return n;
+}
+int gx_node_set(gx_node *n, const void *d, gx_u32 len) {
+  gx_u8 *c = NULL;
+  if (len) { c = (gx_u8 *)gx_alloc(len); if (!c) return GX_E_NOMEM; memcpy(c, d, len); }
+  gx_free(n->data); n->data = c; n->len = len; return GX_OK;
+}
+void gx_node_append(gx_node **list, gx_node *n) {
+  gx_node **pp = list; while (*pp) pp = &(*pp)->next; *pp = n;
+}
+void gx_node_add_kid(gx_node *parent, gx_node *kid) { gx_node_append(&parent->kids, kid); }
+gx_node *gx_node_find(gx_node *list, const char *tag) {
+  for (; list; list = list->next) if (!memcmp(list->tag, tag, 4)) return list;
+  return NULL;
+}
+void gx_node_free_list(gx_node *n) {
+  while (n) { gx_node *nx = n->next; gx_node_free_list(n->kids); gx_free(n->data); gx_free(n); n = nx; }
+}
+gx_node *gx_node_clone(const gx_node *n) {
+  gx_node *c = gx_node_new(n->tag, n->flags);
+  if (!c) return NULL;
+  if (n->len && gx_node_set(c, n->data, n->len)) { gx_node_free_list(c); return NULL; }
+  if (n->kids) { c->kids = gx_node_clone_list(n->kids); if (!c->kids) { gx_node_free_list(c); return NULL; } }
+  return c;
+}
+gx_node *gx_node_clone_list(const gx_node *n) {
+  gx_node *head = NULL, **tail = &head;
+  for (; n; n = n->next) {
+    gx_node *c = gx_node_clone(n);
+    if (!c) { gx_node_free_list(head); return NULL; }
+    *tail = c; tail = &c->next;
+  }
+  return head;
+}
+int gx_tag_critical(const char *tag) { return tag[0] >= 'A' && tag[0] <= 'Z'; }
+
+static int tag_valid(const gx_u8 *t) {
+  int i; for (i = 0; i < 4; i++) { gx_u8 c = t[i]; if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'))) return 0; }
+  return 1;
+}
+
+static int parse_seq(const gx_u8 *p, gx_u32 len, int depth, gx_u32 *count, gx_node **out, int top, int *saw_end) {
+  gx_rbuf r; gx_node *head = NULL, **tail = &head; int rc = GX_OK;
+  gx_rb_init(&r, p, len);
+  while (!gx_rb_eof(&r)) {
+    const gx_u8 *tg = gx_rb_take(&r, 4); gx_u32 sf = gx_rb_u32(&r); gx_u32 size = sf & 0x00FFFFFFu; gx_u8 fl = (gx_u8)(sf >> 24);
+    const gx_u8 *pl; gx_node *n;
+    if (r.err) { rc = GX_E_TRUNC; break; }
+    if (!tag_valid(tg)) { rc = GX_E_FORMAT; break; }
+    if (fl & 0xF8) { rc = GX_E_FORMAT; break; }                    /* reserved flag bits */
+    pl = gx_rb_take(&r, size);
+    if (!pl && size) { rc = GX_E_TRUNC; break; }
+    if (++*count > GX_MAX_NODES) { rc = GX_E_LIMIT; break; }
+    if (top && !memcmp(tg, "ENDS", 4)) { *saw_end = 1; break; }
+    n = gx_node_new((const char *)tg, fl);
+    if (!n) { rc = GX_E_NOMEM; break; }
+    *tail = n; tail = &n->next;
+    if (fl & GX_F_GROUP) {
+      if (depth + 1 > GX_MAX_DEPTH) { rc = GX_E_LIMIT; break; }
+      rc = parse_seq(pl, size, depth + 1, count, &n->kids, 0, saw_end);
+      if (rc) break;
+    } else if (size) {
+      rc = gx_node_set(n, pl, size); if (rc) break;
+    }
+  }
+  if (rc) { gx_node_free_list(head); head = NULL; }
+  *out = head; return rc;
+}
+
+int gx_parse(const void *data, gx_u32 len, gx_node **out) {
+  const gx_u8 *p = (const gx_u8 *)data; gx_u32 count = 0; int saw_end = 0, rc;
+  *out = NULL;
+  if (len < 8 || memcmp(p, GX_MAGIC, 8)) return GX_E_MAGIC;
+  rc = parse_seq(p + 8, len - 8, 0, &count, out, 1, &saw_end);
+  if (!rc && !saw_end) { gx_node_free_list(*out); *out = NULL; rc = GX_E_TRUNC; }
+  return rc;
+}
+
+static void ser_list(const gx_node *n, gx_wbuf *w, int depth) {
+  for (; n; n = n->next) {
+    if (n->flags & GX_F_GROUP) {
+      gx_wbuf sub; gx_wb_init(&sub);
+      if (depth + 1 > GX_MAX_DEPTH) { w->err = GX_E_LIMIT; return; }
+      ser_list(n->kids, &sub, depth + 1);
+      if (sub.err) { w->err = sub.err; gx_wb_free(&sub); return; }
+      if (sub.len > GX_MAX_CHUNK) { w->err = GX_E_LIMIT; gx_wb_free(&sub); return; }
+      gx_wb_bytes(w, n->tag, 4); gx_wb_u32(w, sub.len | ((gx_u32)n->flags << 24));
+      gx_wb_bytes(w, sub.p, sub.len); gx_wb_free(&sub);
+    } else {
+      if (n->len > GX_MAX_CHUNK) { w->err = GX_E_LIMIT; return; }
+      gx_wb_bytes(w, n->tag, 4); gx_wb_u32(w, n->len | ((gx_u32)n->flags << 24));
+      gx_wb_bytes(w, n->data, n->len);
+    }
+    if (w->err) return;
+  }
+}
+int gx_serialize(const gx_node *list, gx_wbuf *w) {
+  gx_wb_bytes(w, GX_MAGIC, 8);
+  ser_list(list, w, 0);
+  gx_wb_bytes(w, "ENDS", 4); gx_wb_u32(w, 0);
+  return w->err;
+}
+
+/* ---------- property lists ---------- */
+void gx_props_free(gx_props *pr) { gx_free(pr->p); pr->p = NULL; pr->len = 0; }
+int gx_props_valid(const gx_u8 *p, gx_u32 len) {
+  gx_rbuf r;
+  gx_rb_init(&r, p, len);
+  while (!gx_rb_eof(&r)) { gx_u32 n; gx_rb_u8(&r); n = gx_rb_vu(&r); gx_rb_take(&r, n); if (r.err) return 0; }
+  return 1;
+}
+const gx_u8 *gx_props_get(const gx_props *pr, gx_u8 id, gx_u32 *vlen) {
+  gx_rbuf r; gx_rb_init(&r, pr->p, pr->len);
+  while (!gx_rb_eof(&r)) {
+    gx_u8 i = gx_rb_u8(&r); gx_u32 n = gx_rb_vu(&r); const gx_u8 *v = gx_rb_take(&r, n);
+    if (r.err) return NULL;
+    if (i == id) { if (vlen) *vlen = n; return v ? v : (const gx_u8 *)""; }
+    if (i > id) break;
+  }
+  return NULL;
+}
+int gx_props_set(gx_props *pr, gx_u8 id, const void *val, gx_u32 vlen) {
+  gx_wbuf w; gx_rbuf r; int placed = 0;
+  gx_wb_init(&w); gx_rb_init(&r, pr->p, pr->len);
+  while (!gx_rb_eof(&r)) {
+    gx_u8 i = gx_rb_u8(&r); gx_u32 n = gx_rb_vu(&r); const gx_u8 *v = gx_rb_take(&r, n);
+    if (r.err) { gx_wb_free(&w); return GX_E_FORMAT; }
+    if (!placed && i >= id) {
+      gx_wb_u8(&w, id); gx_wb_vu(&w, vlen); gx_wb_bytes(&w, val, vlen); placed = 1;
+      if (i == id) continue;
+    }
+    gx_wb_u8(&w, i); gx_wb_vu(&w, n); gx_wb_bytes(&w, v, n);
+  }
+  if (!placed) { gx_wb_u8(&w, id); gx_wb_vu(&w, vlen); gx_wb_bytes(&w, val, vlen); }
+  if (w.err) { int e = w.err; gx_wb_free(&w); return e; }
+  gx_free(pr->p); pr->p = w.p; pr->len = w.len; return GX_OK;
+}
+void gx_props_del(gx_props *pr, gx_u8 id) {
+  gx_wbuf w; gx_rbuf r; gx_wb_init(&w); gx_rb_init(&r, pr->p, pr->len);
+  while (!gx_rb_eof(&r)) {
+    gx_u8 i = gx_rb_u8(&r); gx_u32 n = gx_rb_vu(&r); const gx_u8 *v = gx_rb_take(&r, n);
+    if (r.err) break;
+    if (i != id) { gx_wb_u8(&w, i); gx_wb_vu(&w, n); gx_wb_bytes(&w, v, n); }
+  }
+  if (w.err) { gx_wb_free(&w); return; }
+  gx_free(pr->p); pr->p = w.p; pr->len = w.len;
+}
+int gx_props_copy(gx_props *dst, const gx_props *src) {
+  gx_u8 *c = NULL;
+  if (src->len) { c = (gx_u8 *)gx_alloc(src->len); if (!c) return GX_E_NOMEM; memcpy(c, src->p, src->len); }
+  gx_free(dst->p); dst->p = c; dst->len = src->len; return GX_OK;
+}
+int gx_props_equal(const gx_props *a, const gx_props *b) {
+  return a->len == b->len && (a->len == 0 || !memcmp(a->p, b->p, a->len));
+}
+gx_u16 gx_props_u16(const gx_props *pr, gx_u8 id, gx_u16 def) {
+  gx_u32 n; const gx_u8 *v = gx_props_get(pr, id, &n);
+  return (v && n >= 2) ? (gx_u16)(v[0] | (v[1] << 8)) : def;
+}
+gx_u8 gx_props_u8(const gx_props *pr, gx_u8 id, gx_u8 def) {
+  gx_u32 n; const gx_u8 *v = gx_props_get(pr, id, &n);
+  return (v && n >= 1) ? v[0] : def;
+}
+
+/* ---------- Mac OS Roman / UTF-8 ---------- */
+static const gx_u16 MR[256] = {
+#include "gsx_macroman.inc"
+};
+gx_u32 gx_macroman_to_unicode(gx_u8 b) { return MR[b]; }
+int gx_unicode_to_macroman(gx_u32 cp) {
+  int i;
+  if (cp < 0x80) return (int)cp;
+  if (cp > 0xFFFF) return -1;
+  for (i = 0x80; i < 256; i++) if (MR[i] == cp) return i;
+  return -1;
+}
+int gx_utf8_decode(const gx_u8 *s, gx_u32 n, gx_u32 *cp) {
+  gx_u8 c; int need, i; gx_u32 v;
+  if (!n) return 0;
+  c = s[0];
+  if (c < 0x80) { *cp = c; return 1; }
+  if (c >= 0xC2 && c < 0xE0) { need = 1; v = c & 0x1F; }
+  else if (c >= 0xE0 && c < 0xF0) { need = 2; v = c & 0x0F; }
+  else if (c >= 0xF0 && c < 0xF5) { need = 3; v = c & 0x07; }
+  else return 0;
+  if ((gx_u32)need >= n) return 0;
+  for (i = 1; i <= need; i++) { if ((s[i] & 0xC0) != 0x80) return 0; v = (v << 6) | (s[i] & 0x3F); }
+  if ((need == 2 && v < 0x800) || (need == 3 && (v < 0x10000 || v > 0x10FFFF)) || (v >= 0xD800 && v <= 0xDFFF)) return 0;
+  *cp = v; return need + 1;
+}
+int gx_utf8_encode(gx_u32 cp, gx_u8 out[4]) {
+  if (cp < 0x80) { out[0] = (gx_u8)cp; return 1; }
+  if (cp < 0x800) { out[0] = (gx_u8)(0xC0 | (cp >> 6)); out[1] = (gx_u8)(0x80 | (cp & 0x3F)); return 2; }
+  if (cp < 0x10000) { out[0] = (gx_u8)(0xE0 | (cp >> 12)); out[1] = (gx_u8)(0x80 | ((cp >> 6) & 0x3F)); out[2] = (gx_u8)(0x80 | (cp & 0x3F)); return 3; }
+  out[0] = (gx_u8)(0xF0 | (cp >> 18)); out[1] = (gx_u8)(0x80 | ((cp >> 12) & 0x3F)); out[2] = (gx_u8)(0x80 | ((cp >> 6) & 0x3F)); out[3] = (gx_u8)(0x80 | (cp & 0x3F)); return 4;
+}

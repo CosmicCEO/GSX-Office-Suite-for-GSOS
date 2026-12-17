@@ -1,0 +1,5 @@
+tests/test_word
+tests/test_grid
+tests/test_deck
+*.o
+build/

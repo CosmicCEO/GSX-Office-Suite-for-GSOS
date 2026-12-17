@@ -1,0 +1,150 @@
+/* GSX core: shared document parts, stories (text engine), Word documents. */
+#ifndef GSX_DOC_H
+#define GSX_DOC_H
+#include "gsx_base.h"
+
+/* property ids (spec 4.1) */
+enum {
+  GP_FONT = 1, GP_SIZE = 2, GP_FACE = 3, GP_COLOR = 4, GP_BG = 5,
+  GP_ALIGN = 10, GP_INDENT_L = 11, GP_INDENT_R = 12, GP_INDENT_FIRST = 13,
+  GP_SPACE_BEFORE = 14, GP_SPACE_AFTER = 15, GP_LINE_SPACING = 16, GP_TABS = 17,
+  GP_KEEP_NEXT = 18, GP_PAGE_BREAK_BEFORE = 19, GP_LIST = 20, GP_BORDER = 30, GP_SHADING = 32
+};
+/* face bits = QuickDraw II text face bits */
+enum { GF_BOLD = 1, GF_ITALIC = 2, GF_UNDERLINE = 4, GF_OUTLINE = 8, GF_SHADOW = 16 };
+enum { GA_LEFT = 0, GA_CENTER = 1, GA_RIGHT = 2, GA_JUSTIFY = 3 };
+/* marker bytes in story text */
+#define GM_FOREIGN 0x01
+#define GM_OBJECT  0x1C
+#define GM_FOOTREF 0x1D
+#define GM_FIELD   0x1E
+#define GM_SOFTHYPHEN 0x1F
+#define GM_CR 0x0D
+int gx_is_marker(gx_u8 b);
+
+/* feature bits */
+enum { GFT_TABLES = 1u<<0, GFT_FOOTNOTES = 1u<<1, GFT_FIELDS = 1u<<2, GFT_HEADFOOT = 1u<<3, GFT_LISTS = 1u<<4,
+       GFT_IMAGES = 1u<<5, GFT_FORMULAS = 1u<<6, GFT_MERGED = 1u<<7, GFT_TRANSITIONS = 1u<<8,
+       GFT_NOTES = 1u<<9, GFT_MASTERS = 1u<<10, GFT_KNOWN_MASK = 0x7FFu };
+enum { GFAM_WORD = 1, GFAM_GRID = 2, GFAM_DECK = 3 };
+
+/* ---------- story ---------- */
+typedef struct { gx_u32 len; gx_u8 style; gx_props props; } gx_par;
+typedef struct { gx_u32 len; gx_u8 style; gx_props props; } gx_run;
+typedef struct { gx_u8 *data; gx_u32 len; } gx_mark;          /* raw record incl. length prefixes */
+#define GX_UNDO_MAX 32
+
+typedef struct gx_story {
+  gx_u32 oid; gx_u8 role;
+  gx_u8 *text; gx_u32 tlen, tcap;
+  gx_par *pars; gx_u32 npars, cappars;
+  gx_run *runs; gx_u32 nruns, capruns;
+  gx_mark *marks; gx_u32 nmarks, capmarks;
+  gx_node *extras;                     /* unknown ancillary chunks inside STRY */
+  gx_node *undo[GX_UNDO_MAX]; int nundo;
+  gx_node *redo[GX_UNDO_MAX]; int nredo;
+  int undo_on;
+} gx_story;
+
+gx_story *gx_story_new(gx_u32 oid, gx_u8 role);
+void gx_story_free(gx_story *s);
+int  gx_story_check(const gx_story *s);                         /* invariants; 0 = ok */
+int  gx_story_insert(gx_story *s, gx_u32 off, const void *text, gx_u32 n);
+int  gx_story_insert_marker(gx_story *s, gx_u32 off, gx_u8 byte, const void *payload, gx_u32 plen);
+int  gx_story_delete(gx_story *s, gx_u32 off, gx_u32 n);
+int  gx_story_format(gx_story *s, gx_u32 off, gx_u32 n, gx_u8 id, const void *val, gx_u32 vlen); /* val NULL = remove */
+int  gx_story_set_run_style(gx_story *s, gx_u32 off, gx_u32 n, gx_u8 style);
+int  gx_story_par_prop(gx_story *s, gx_u32 off, gx_u8 id, const void *val, gx_u32 vlen);
+int  gx_story_par_style(gx_story *s, gx_u32 off, gx_u8 style);
+gx_u32 gx_story_par_index(const gx_story *s, gx_u32 off, gx_u32 *start);   /* paragraph containing off */
+gx_u32 gx_story_run_index(const gx_story *s, gx_u32 off, gx_u32 *start);
+gx_u32 gx_story_marker_index(const gx_story *s, gx_u32 off);               /* markers strictly before off */
+int  gx_story_undo(gx_story *s);
+int  gx_story_redo(gx_story *s);
+gx_node *gx_story_to_node(const gx_story *s, int *err);
+gx_story *gx_story_from_node(const gx_node *n, int *err);
+gx_story *gx_story_clone(const gx_story *s);
+/* text conversion */
+int  gx_story_set_utf8(gx_story *s, const char *utf8, gx_u32 n);           /* replaces contents */
+int  gx_story_to_utf8(const gx_story *s, gx_wbuf *w);                      /* markers: foreign -> its char, others skipped */
+int  gx_foreign_payload(const char *utf8, gx_u32 n, gx_wbuf *w);           /* builds a marker record */
+
+/* ---------- common document parts ---------- */
+typedef struct { char name[64]; gx_u8 nsubs; char subs[4][64]; } gx_font;
+typedef struct { gx_u8 id, kind, based, next; char name[64]; gx_props props; } gx_style;
+enum { GS_PARA = 0, GS_CHAR = 1, GS_TABLE = 2, GS_CELL = 3 };
+
+typedef struct {
+  gx_u8 major, minor; gx_u16 family; gx_u32 features, flags;
+  gx_u16 palette[32]; gx_u8 npalette;
+  gx_font *fonts; gx_u32 nfonts;
+  gx_style *styles; gx_u32 nstyles;
+  gx_story **stories; gx_u32 nstories, capstories;
+  gx_node *extras;                    /* unknown ancillary + known-but-unmodeled chunks, order kept */
+  gx_u32 next_oid;
+} gx_common;
+
+void gx_common_init(gx_common *c, gx_u16 family);
+void gx_common_free(gx_common *c);
+int  gx_common_take(gx_common *c, const gx_node *n, int *consumed);   /* HEAD COLR FONT STYL STRY */
+int  gx_common_emit(const gx_common *c, gx_u32 features, gx_node **list);  /* HEAD COLR FONT STYL (not STRY) */
+int  gx_common_emit_stories(const gx_common *c, gx_node **list);
+gx_u32 gx_common_new_oid(gx_common *c);
+gx_story *gx_common_new_story(gx_common *c, gx_u8 role);
+gx_story *gx_common_find_story(const gx_common *c, gx_u32 oid);
+int  gx_common_add_font(gx_common *c, const char *name);               /* returns index or -1 */
+int  gx_common_add_style(gx_common *c, gx_u8 kind, const char *name, gx_u8 based);   /* returns id or -1 */
+gx_style *gx_common_style(const gx_common *c, gx_u8 id);
+int  gx_common_add_color(gx_common *c, gx_u16 rgb444);                 /* returns index or -1 */
+void gx_common_oid_floor(gx_common *c, gx_u32 oid);
+int  gx_load_check_head(gx_common *c);                                  /* version/features guard */
+
+/* ---------- Word document ---------- */
+typedef struct { gx_u32 story_oid; gx_u16 colspan, rowspan; gx_u8 flags; gx_props props; } gx_cell;
+typedef struct {
+  gx_u32 oid; gx_u8 style, flags;
+  gx_u32 cols, rows;
+  gx_u16 *colw;             /* cols */
+  gx_u8 *rowflags; gx_u16 *rowh;   /* rows */
+  gx_cell *cells;           /* rows*cols */
+  gx_node *extras;
+} gx_table;
+typedef struct {
+  int present; gx_u16 pagew, pageh, mt, mb, ml, mr, gap; gx_u8 columns, flags;
+  gx_u32 header_oid, footer_oid;
+} gx_sect;
+typedef struct {
+  gx_common c;
+  gx_story *body;
+  gx_table **tables; gx_u32 ntables;
+  gx_sect sect;
+} gx_wdoc;
+
+gx_wdoc *gx_wdoc_new(void);                       /* blank doc: body story, default styles, US Letter */
+void gx_wdoc_free(gx_wdoc *d);
+gx_table *gx_wdoc_find_table(const gx_wdoc *d, gx_u32 oid);
+gx_table *gx_wdoc_insert_table(gx_wdoc *d, gx_u32 off, gx_u32 rows, gx_u32 cols);  /* own paragraph at off */
+int  gx_wdoc_save(const gx_wdoc *d, gx_wbuf *w);
+int  gx_wdoc_load(const void *data, gx_u32 len, gx_wdoc **out);
+int  gx_wdoc_to_text(const gx_wdoc *d, gx_wbuf *w);   /* UTF-8, tables as tab-separated rows */
+int  gx_wdoc_from_text(gx_wdoc *d, const char *utf8, gx_u32 n);
+int  gx_wdoc_peek_family(const void *data, gx_u32 len, int *family);
+
+/* ---------- layout ---------- */
+typedef gx_u16 (*gx_measure_fn)(void *ctx, gx_u8 font, gx_u16 size8, gx_u8 face, gx_u8 ch);  /* advance in eighth-points */
+typedef struct { gx_u8 font, face, align; gx_u16 size8; gx_s16 indent_l, indent_r, indent_first; gx_u16 space_before, space_after, line_pct; } gx_eff;
+void gx_eff_par(const gx_common *c, const gx_story *s, gx_u32 off, gx_eff *e);   /* paragraph level (align, indents, spacing, and its dominant char attrs) */
+void gx_eff_char(const gx_common *c, const gx_story *s, gx_u32 off, gx_eff *e);  /* char attrs at off, on top of paragraph */
+
+typedef struct { gx_u32 start, len; gx_u32 par; gx_s16 x; gx_u16 width; gx_u16 height; gx_u32 y; gx_u32 page; gx_u8 justify; gx_u32 table_oid; } gx_line;
+typedef struct { gx_line *lines; gx_u32 nlines, cap; gx_u32 npages; } gx_layout;
+void gx_layout_free(gx_layout *l);
+/* Lay out a story into width (eighth-points). line.y is relative to the top of the line's page content area.
+ * page_h = 0 means a single unbounded page. Tables (d may be NULL if none) are laid out as one block line per table.
+ * line.justify is set for justified lines that are not the last line of their paragraph. */
+int  gx_layout_story(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx_u16 width, gx_u16 page_h, gx_measure_fn m, void *ctx, gx_layout *out);
+/* Row heights for a table at its stored column widths (rows entries). */
+int  gx_table_row_heights(const gx_common *c, const gx_wdoc *d, const gx_table *t, gx_measure_fn m, void *ctx, gx_u16 *rowh);
+int  gx_layout_doc(const gx_wdoc *d, gx_measure_fn m, void *ctx, gx_layout *out);    /* uses SECT margins and page size */
+gx_u32 gx_layout_story_height(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx_u16 width, gx_measure_fn m, void *ctx);
+#endif

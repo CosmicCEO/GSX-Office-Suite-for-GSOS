@@ -1,0 +1,72 @@
+/* GSX core: spreadsheet model, formulas, number formats, CSV, GSX I/O. */
+#ifndef GSX_GRID_H
+#define GSX_GRID_H
+#include "gsx_doc.h"
+
+enum { GC_BLANK = 0, GC_NUM = 1, GC_STR = 2, GC_BOOL = 3, GC_ERR = 4, GC_FORMULA = 5 };
+enum { GE_DIV0 = 0, GE_NA = 1, GE_NAME = 2, GE_NULL = 3, GE_NUM = 4, GE_REF = 5, GE_VALUE = 6 };
+#define GX_MAX_ROWS 65535u
+#define GX_MAX_COLS 255u
+
+typedef struct {
+  gx_u32 row; gx_u16 col; gx_u8 type; gx_u32 xf;
+  double num; gx_u32 str;                 /* number / bool in num; str = shared-string index */
+  gx_u8 err;
+  gx_u8 *tok; gx_u32 ntok;                /* formula tokens (type == GC_FORMULA) */
+  gx_u8 ctype; double cnum; gx_u32 cstr; gx_u8 cerr;   /* cached result: GC_NUM/STR/BOOL/ERR/BLANK */
+  gx_u8 vis;                              /* transient: recalculation state */
+} gx_gcell;
+
+typedef struct { gx_u32 r1; gx_u16 c1; gx_u32 r2; gx_u16 c2; } gx_merge;
+typedef struct {
+  gx_u32 oid; char name[64];
+  gx_gcell *cells; gx_u32 ncells, cap;    /* sorted by (row, col) */
+  gx_u16 colw[GX_MAX_COLS]; gx_u16 defcolw;   /* 0 = unset: use defcolw */
+  gx_u16 *rowh; gx_u32 nrowh; gx_u16 defrowh;
+  gx_merge *merges; gx_u32 nmerges;
+  gx_u32 frozen_rows, frozen_cols;
+  gx_node *extras;
+} gx_sheet;
+
+typedef struct { gx_u8 font; gx_u16 size8; gx_u8 face, fg, bg, halign, valign; gx_u32 numfmt; gx_u8 borders; } gx_xf;
+
+typedef struct {
+  gx_common c;
+  char **sst; gx_u32 nsst, capsst;       /* shared strings, UTF-8 */
+  char **fmts; gx_u32 nfmts;             /* number format codes; index 0 = "General" */
+  gx_xf *xfs; gx_u32 nxfs;               /* index 0 = default */
+  gx_sheet **sheets; gx_u32 nsheets;
+} gx_grid;
+
+gx_grid *gx_grid_new(void);                    /* one empty sheet "Sheet1" */
+void gx_grid_free(gx_grid *g);
+gx_sheet *gx_grid_add_sheet(gx_grid *g, const char *name);
+gx_u32 gx_grid_sst_add(gx_grid *g, const char *s);        /* interned; returns index */
+int  gx_grid_fmt_add(gx_grid *g, const char *code);       /* interned; returns index */
+int  gx_grid_xf_add(gx_grid *g, const gx_xf *xf);         /* interned; returns index */
+const char *gx_grid_str(const gx_grid *g, gx_u32 idx);
+
+gx_gcell *gx_sheet_cell(const gx_sheet *sh, gx_u32 row, gx_u16 col);                 /* NULL if absent */
+gx_gcell *gx_sheet_touch(gx_sheet *sh, gx_u32 row, gx_u16 col);                      /* create blank if absent */
+int  gx_sheet_clear(gx_sheet *sh, gx_u32 row, gx_u16 col);
+int  gx_grid_set_number(gx_grid *g, gx_sheet *sh, gx_u32 row, gx_u16 col, double v);
+int  gx_grid_set_string(gx_grid *g, gx_sheet *sh, gx_u32 row, gx_u16 col, const char *utf8);
+int  gx_grid_set_bool(gx_grid *g, gx_sheet *sh, gx_u32 row, gx_u16 col, int v);
+int  gx_grid_set_formula(gx_grid *g, gx_sheet *sh, gx_u32 row, gx_u16 col, const char *text, int *errpos);  /* text without leading '=' */
+int  gx_grid_set_input(gx_grid *g, gx_sheet *sh, gx_u32 row, gx_u16 col, const char *text);   /* typed input: number, =formula, TRUE/FALSE, else text */
+int  gx_grid_recalc(gx_grid *g);
+int  gx_grid_formula_text(const gx_grid *g, const gx_gcell *c, gx_wbuf *w);          /* unparse (no '=') */
+int  gx_grid_display(const gx_grid *g, const gx_sheet *sh, const gx_gcell *c, gx_wbuf *w);  /* formatted text of the value */
+int  gx_grid_cell_ref(gx_wbuf *w, gx_u32 row, gx_u16 col);                           /* "A1" */
+int  gx_grid_parse_ref(const char *s, gx_u32 *row, gx_u16 *col);                     /* "A1" -> 0-based; 0 ok */
+int  gx_grid_sort(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2, gx_u16 keycol, int descending);
+int  gx_grid_set_merge(gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2);
+
+int  gx_numfmt(const char *code, double v, gx_wbuf *w);                              /* formatted number, UTF-8 */
+
+int  gx_grid_import_csv(gx_grid *g, gx_sheet *sh, const char *text, gx_u32 n, char delim);
+int  gx_grid_export_csv(const gx_grid *g, const gx_sheet *sh, gx_wbuf *w, char delim, int values);
+
+int  gx_grid_save(const gx_grid *g, gx_wbuf *w);
+int  gx_grid_load(const void *data, gx_u32 len, gx_grid **out);
+#endif

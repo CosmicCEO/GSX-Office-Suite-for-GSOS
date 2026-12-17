@@ -1,0 +1,644 @@
+#include "gsx_grid_int.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define GX_MAX_CELLS 1000000u
+
+/* ---------- model ---------- */
+static void sheet_free(gx_sheet *sh) {
+  gx_u32 i;
+  if (!sh) return;
+  for (i = 0; i < sh->ncells; i++) gx_free(sh->cells[i].tok);
+  gx_free(sh->cells); gx_free(sh->rowh); gx_free(sh->merges); gx_node_free_list(sh->extras); gx_free(sh);
+}
+gx_sheet *gx_grid_add_sheet(gx_grid *g, const char *name) {
+  gx_sheet *sh, **np; gx_u32 i;
+  if (g->nsheets >= 255) return NULL;
+  for (i = 0; i < g->nsheets; i++) if (!strcmp(g->sheets[i]->name, name)) return NULL;
+  sh = (gx_sheet *)gx_alloc(sizeof *sh); if (!sh) return NULL;
+  np = (gx_sheet **)gx_realloc(g->sheets, (g->nsheets + 1) * (gx_u32)sizeof(gx_sheet *));
+  if (!np) { gx_free(sh); return NULL; }
+  g->sheets = np; strncpy(sh->name, name, 63); sh->oid = gx_common_new_oid(&g->c);
+  g->sheets[g->nsheets++] = sh; return sh;
+}
+gx_grid *gx_grid_new(void) {
+  gx_grid *g = (gx_grid *)gx_alloc(sizeof *g); gx_xf xf;
+  if (!g) return NULL;
+  gx_common_init(&g->c, GFAM_GRID);
+  gx_common_add_font(&g->c, "Helvetica");
+  gx_grid_sst_add(g, "");                       /* index 0 = empty string */
+  gx_grid_fmt_add(g, "General");
+  memset(&xf, 0, sizeof xf); xf.size8 = 80; gx_grid_xf_add(g, &xf);
+  if (!gx_grid_add_sheet(g, "Sheet1")) { gx_grid_free(g); return NULL; }
+  return g;
+}
+void gx_grid_free(gx_grid *g) {
+  gx_u32 i;
+  if (!g) return;
+  for (i = 0; i < g->nsheets; i++) sheet_free(g->sheets[i]);
+  for (i = 0; i < g->nsst; i++) gx_free(g->sst[i]);
+  for (i = 0; i < g->nfmts; i++) gx_free(g->fmts[i]);
+  gx_free(g->sheets); gx_free(g->sst); gx_free(g->fmts); gx_free(g->xfs); gx_common_free(&g->c); gx_free(g);
+}
+gx_u32 gx_grid_sst_add(gx_grid *g, const char *s) {
+  gx_u32 i;
+  for (i = 0; i < g->nsst; i++) if (g->sst[i][0] == s[0] && !strcmp(g->sst[i], s)) return i;
+  if (g->nsst == g->capsst) {
+    gx_u32 nc = g->capsst ? g->capsst * 2 : 32; char **np = (char **)gx_realloc(g->sst, nc * (gx_u32)sizeof(char *));
+    if (!np) return 0; g->sst = np; g->capsst = nc;
+  }
+  g->sst[g->nsst] = gx_strdup(s); if (!g->sst[g->nsst]) return 0;
+  return g->nsst++;
+}
+const char *gx_grid_str(const gx_grid *g, gx_u32 idx) { return idx < g->nsst ? g->sst[idx] : ""; }
+int gx_grid_fmt_add(gx_grid *g, const char *code) {
+  gx_u32 i; char **np;
+  for (i = 0; i < g->nfmts; i++) if (!strcmp(g->fmts[i], code)) return (int)i;
+  np = (char **)gx_realloc(g->fmts, (g->nfmts + 1) * (gx_u32)sizeof(char *)); if (!np) return -1;
+  g->fmts = np; g->fmts[g->nfmts] = gx_strdup(code); if (!g->fmts[g->nfmts]) return -1;
+  return (int)g->nfmts++;
+}
+int gx_grid_xf_add(gx_grid *g, const gx_xf *xf) {
+  gx_u32 i; gx_xf *np;
+  for (i = 0; i < g->nxfs; i++) if (!memcmp(&g->xfs[i], xf, sizeof *xf)) return (int)i;
+  np = (gx_xf *)gx_realloc(g->xfs, (g->nxfs + 1) * (gx_u32)sizeof(gx_xf)); if (!np) return -1;
+  g->xfs = np; g->xfs[g->nxfs] = *xf; return (int)g->nxfs++;
+}
+
+static gx_u32 find_pos(const gx_sheet *sh, gx_u32 row, gx_u16 col, int *found) {
+  gx_u32 lo = 0, hi = sh->ncells;
+  while (lo < hi) {
+    gx_u32 mid = (lo + hi) / 2; const gx_gcell *c = &sh->cells[mid];
+    if (c->row < row || (c->row == row && c->col < col)) lo = mid + 1; else hi = mid;
+  }
+  *found = lo < sh->ncells && sh->cells[lo].row == row && sh->cells[lo].col == col;
+  return lo;
+}
+gx_gcell *gx_sheet_cell(const gx_sheet *sh, gx_u32 row, gx_u16 col) {
+  int f; gx_u32 p = find_pos(sh, row, col, &f); return f ? &sh->cells[p] : NULL;
+}
+gx_gcell *gx_sheet_touch(gx_sheet *sh, gx_u32 row, gx_u16 col) {
+  int f; gx_u32 p;
+  if (row >= GX_MAX_ROWS || col >= GX_MAX_COLS) return NULL;
+  p = find_pos(sh, row, col, &f);
+  if (f) return &sh->cells[p];
+  if (sh->ncells >= GX_MAX_CELLS) return NULL;
+  if (sh->ncells == sh->cap) {
+    gx_u32 nc = sh->cap ? sh->cap * 2 : 32; gx_gcell *np = (gx_gcell *)gx_realloc(sh->cells, nc * (gx_u32)sizeof(gx_gcell));
+    if (!np) return NULL; sh->cells = np; sh->cap = nc;
+  }
+  memmove(&sh->cells[p + 1], &sh->cells[p], (sh->ncells - p) * sizeof(gx_gcell));
+  memset(&sh->cells[p], 0, sizeof(gx_gcell)); sh->cells[p].row = row; sh->cells[p].col = col; sh->ncells++;
+  return &sh->cells[p];
+}
+int gx_sheet_clear(gx_sheet *sh, gx_u32 row, gx_u16 col) {
+  int f; gx_u32 p = find_pos(sh, row, col, &f);
+  if (!f) return GX_OK;
+  gx_free(sh->cells[p].tok);
+  memmove(&sh->cells[p], &sh->cells[p + 1], (sh->ncells - p - 1) * sizeof(gx_gcell)); sh->ncells--; return GX_OK;
+}
+static void reset_value(gx_gcell *c) { gx_free(c->tok); c->tok = NULL; c->ntok = 0; c->num = 0; c->str = 0; c->err = 0; c->ctype = 0; c->cnum = 0; c->cstr = 0; c->cerr = 0; }
+int gx_grid_set_number(gx_grid *g, gx_sheet *sh, gx_u32 row, gx_u16 col, double v) {
+  gx_gcell *c = gx_sheet_touch(sh, row, col); (void)g; if (!c) return GX_E_LIMIT;
+  reset_value(c); c->type = GC_NUM; c->num = v; return GX_OK;
+}
+int gx_grid_set_string(gx_grid *g, gx_sheet *sh, gx_u32 row, gx_u16 col, const char *s) {
+  gx_gcell *c = gx_sheet_touch(sh, row, col); if (!c) return GX_E_LIMIT;
+  reset_value(c); c->type = GC_STR; c->str = gx_grid_sst_add(g, s); return GX_OK;
+}
+int gx_grid_set_bool(gx_grid *g, gx_sheet *sh, gx_u32 row, gx_u16 col, int v) {
+  gx_gcell *c = gx_sheet_touch(sh, row, col); (void)g; if (!c) return GX_E_LIMIT;
+  reset_value(c); c->type = GC_BOOL; c->num = v ? 1 : 0; return GX_OK;
+}
+int gx_grid_set_formula(gx_grid *g, gx_sheet *sh, gx_u32 row, gx_u16 col, const char *text, int *errpos) {
+  gx_wbuf t; int rc; gx_gcell *c;
+  gx_wb_init(&t);
+  if ((rc = gx_formula_compile(g, text, &t, errpos))) { gx_wb_free(&t); return rc; }
+  c = gx_sheet_touch(sh, row, col); if (!c) { gx_wb_free(&t); return GX_E_LIMIT; }
+  reset_value(c); c->type = GC_FORMULA; c->tok = t.p; c->ntok = t.len;   /* take ownership */
+  return GX_OK;
+}
+static int looks_numeric(const char *s, double *out) {
+  char *end; const char *p = s; double d; int pct = 0; size_t n;
+  while (*p == ' ') p++;
+  if (!(*p == '-' || *p == '+' || *p == '.' || (*p >= '0' && *p <= '9'))) return 0;
+  d = strtod(p, &end); if (end == p) return 0;
+  if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) return 0;
+  if (*end == '%') { pct = 1; end++; }
+  while (*end == ' ') end++;
+  if (*end) return 0;
+  n = (size_t)(end - p); (void)n;
+  *out = pct ? d / 100.0 : d; return 1 + pct;
+}
+int gx_grid_set_input(gx_grid *g, gx_sheet *sh, gx_u32 row, gx_u16 col, const char *text) {
+  double d; int k;
+  if (!text[0]) return gx_sheet_clear(sh, row, col);
+  if (text[0] == '=' && text[1]) { int ep; return gx_grid_set_formula(g, sh, row, col, text + 1, &ep); }
+  if (text[0] == '\'') return gx_grid_set_string(g, sh, row, col, text + 1);
+  if (!strcmp(text, "TRUE") || !strcmp(text, "true")) return gx_grid_set_bool(g, sh, row, col, 1);
+  if (!strcmp(text, "FALSE") || !strcmp(text, "false")) return gx_grid_set_bool(g, sh, row, col, 0);
+  if ((k = looks_numeric(text, &d))) {
+    int rc = gx_grid_set_number(g, sh, row, col, d);
+    if (!rc && k == 2) { gx_gcell *c = gx_sheet_cell(sh, row, col); gx_xf xf = g->xfs[c->xf]; int f = gx_grid_fmt_add(g, "0%"); if (f >= 0) { xf.numfmt = (gx_u32)f; { int x = gx_grid_xf_add(g, &xf); if (x >= 0) c->xf = (gx_u32)x; } } }
+    return rc;
+  }
+  return gx_grid_set_string(g, sh, row, col, text);
+}
+int gx_grid_recalc(gx_grid *g) { return gx_formula_eval_all(g); }
+int gx_grid_formula_text(const gx_grid *g, const gx_gcell *c, gx_wbuf *w) {
+  if (c->type != GC_FORMULA) return GX_E_FORMAT;
+  return gx_formula_unparse(g, c->tok, c->ntok, w);
+}
+int gx_grid_cell_ref(gx_wbuf *w, gx_u32 row, gx_u16 col) {
+  char b[16]; char cn[4]; gx_col_name(col, cn); snprintf(b, sizeof b, "%s%u", cn, (unsigned)row + 1); gx_wb_bytes(w, b, (gx_u32)strlen(b)); return w->err;
+}
+int gx_grid_parse_ref(const char *s, gx_u32 *row, gx_u16 *col) {
+  unsigned c = 0; int nl = 0; gx_u32 r = 0; int nd = 0;
+  while ((*s >= 'A' && *s <= 'Z') || (*s >= 'a' && *s <= 'z')) { c = c * 26 + (unsigned)((*s & 0xDF) - 'A' + 1); nl++; s++; if (nl > 3) return 1; }
+  while (*s >= '0' && *s <= '9') { r = r * 10 + (gx_u32)(*s - '0'); nd++; s++; if (nd > 6) return 1; }
+  if (*s || !nl || !nd || !r || r > GX_MAX_ROWS || !c || c > GX_MAX_COLS) return 1;
+  *row = r - 1; *col = (gx_u16)(c - 1); return 0;
+}
+int gx_grid_set_merge(gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2) {
+  gx_u32 i; gx_merge *np;
+  if (r1 > r2 || c1 > c2 || r2 >= GX_MAX_ROWS || c2 >= GX_MAX_COLS || (r1 == r2 && c1 == c2)) return GX_E_FORMAT;
+  for (i = 0; i < sh->nmerges; i++) { const gx_merge *m = &sh->merges[i]; if (!(r2 < m->r1 || r1 > m->r2 || c2 < m->c1 || c1 > m->c2)) return GX_E_FORMAT; }
+  np = (gx_merge *)gx_realloc(sh->merges, (sh->nmerges + 1) * (gx_u32)sizeof(gx_merge)); if (!np) return GX_E_NOMEM;
+  sh->merges = np; sh->merges[sh->nmerges].r1 = r1; sh->merges[sh->nmerges].c1 = c1; sh->merges[sh->nmerges].r2 = r2; sh->merges[sh->nmerges].c2 = c2; sh->nmerges++;
+  return GX_OK;
+}
+
+/* ---------- number formats ---------- */
+static void digits_round(double a, int maxdec, char *ip, size_t ipcap, char *fp, size_t fpcap, int *carry_zero) {
+  char buf[64]; int exp10, i, iplen; char dg[16]; char ipb[400]; char fpb[64]; int round_idx;
+  (void)ipcap; (void)fpcap; *carry_zero = 0;
+  if (maxdec > 30) maxdec = 30;
+  if (a == 0) { strcpy(ip, "0"); memset(fp, '0', (size_t)maxdec); fp[maxdec] = 0; *carry_zero = 1; return; }
+  snprintf(buf, sizeof buf, "%.14e", a);
+  dg[0] = buf[0]; for (i = 0; i < 14; i++) dg[1 + i] = buf[2 + i]; dg[15] = 0;
+  exp10 = atoi(strchr(buf, 'e') + 1);
+  iplen = exp10 >= 0 ? exp10 + 1 : 1; if (iplen > 300) iplen = 300;
+  memset(ipb, '0', (size_t)iplen); ipb[iplen] = 0; memset(fpb, '0', (size_t)maxdec); fpb[maxdec] = 0;
+  for (i = 0; i < 15; i++) {
+    int p = exp10 - i;
+    if (p >= 0) { int idx = iplen - 1 - p; if (idx >= 0 && idx < iplen) ipb[idx] = dg[i]; }
+    else { int idx = -p - 1; if (idx < maxdec) fpb[idx] = dg[i]; }
+  }
+  round_idx = exp10 + maxdec + 1;
+  if (round_idx >= 0 && round_idx < 15 && dg[round_idx] >= '5') {
+    int k = maxdec - 1, carry = 1;
+    while (carry && k >= 0) { if (fpb[k] == '9') { fpb[k] = '0'; k--; } else { fpb[k]++; carry = 0; } }
+    k = iplen - 1; while (carry && k >= 0) { if (ipb[k] == '9') { ipb[k] = '0'; k--; } else { ipb[k]++; carry = 0; } }
+    if (carry) { memmove(ipb + 1, ipb, (size_t)iplen + 1); ipb[0] = '1'; }
+  }
+  strcpy(ip, ipb); strcpy(fp, fpb);
+  { int allz = 1; for (i = 0; ip[i]; i++) if (ip[i] != '0') allz = 0; for (i = 0; fp[i]; i++) if (fp[i] != '0') allz = 0; *carry_zero = allz; }
+}
+
+static void general_text(double v, gx_wbuf *w) {
+  char b[64];
+  if (!isfinite(v)) { gx_wb_bytes(w, "#NUM!", 5); return; }
+  if (v == floor(v) && fabs(v) < 1e15) snprintf(b, sizeof b, "%.0f", v); else snprintf(b, sizeof b, "%.11g", v);
+  if (!strcmp(b, "-0")) strcpy(b, "0");
+  gx_wb_bytes(w, b, (gx_u32)strlen(b));
+}
+
+int gx_numfmt(const char *code, double v, gx_wbuf *w) {
+  char sec[3][128]; int nsec = 0; size_t i = 0, k = 0; int inq = 0; const char *use; int neg = v < 0, showminus = 0;
+  if (!code || !*code || !strcmp(code, "General")) { general_text(v, w); return w->err; }
+  memset(sec, 0, sizeof sec);
+  for (i = 0; code[i]; i++) {
+    if (code[i] == '"') inq = !inq;
+    if (code[i] == ';' && !inq) { if (nsec >= 2) break; sec[nsec][k] = 0; nsec++; k = 0; continue; }
+    if (k < 127) sec[nsec][k++] = code[i];
+  }
+  sec[nsec][k] = 0; nsec++;
+  if (neg && nsec >= 2) { use = sec[1]; v = -v; }
+  else if (v == 0 && nsec >= 3) use = sec[2];
+  else { use = sec[0]; if (neg) { showminus = 1; v = -v; } }
+  {
+    char prefix[128], suffix[128]; size_t pl = 0, sl = 0; int seen_digit = 0, seen_dot = 0, thousands = 0, pct = 0, int_min = 0, dec_min = 0, dec_max = 0, after_digits = 0;
+    char ip[420], fp[64]; int zeroflag; gx_wbuf tmp; const char *p;
+    for (p = use; *p; p++) if (*p == '%') pct = 1;
+    for (p = use; *p; p++) {
+      char ch = *p;
+      if (ch == '"') { const char *q = ++p; while (*q && *q != '"') q++; { size_t n = (size_t)(q - p); char *dst = after_digits ? suffix : prefix; size_t *dl = after_digits ? &sl : &pl; if (*dl + n < 120) { memcpy(dst + *dl, p, n); *dl += n; } } p = q; if (!*p) break; continue; }
+      if (ch == '\\' && p[1]) { p++; ch = *p; { char *dst = after_digits ? suffix : prefix; size_t *dl = after_digits ? &sl : &pl; if (*dl < 120) dst[(*dl)++] = ch; } continue; }
+      if (ch == '0' || ch == '#' || ch == '?') {
+        if (after_digits) after_digits = 0, seen_digit = 1;        /* digits after literal: treat as continuing */
+        seen_digit = 1;
+        if (!seen_dot) { if (ch == '0') int_min++; } else { dec_max++; if (ch == '0') dec_min++; }
+        continue;
+      }
+      if (ch == ',' && seen_digit && !seen_dot) { thousands = 1; continue; }
+      if (ch == '.' && !seen_dot) { seen_dot = 1; seen_digit = 1; continue; }
+      if (ch == '%') { char *dst = seen_digit ? suffix : prefix; size_t *dl = seen_digit ? &sl : &pl; if (*dl < 120) dst[(*dl)++] = '%'; if (seen_digit) after_digits = 1; continue; }
+      if (ch == 'E' || ch == 'e') { general_text(neg ? -v : v, w); return w->err; }     /* scientific: not supported, falls back */
+      if (ch == '_' || ch == '*') { if (p[1]) p++; if (ch == '_') { char *dst = seen_digit ? suffix : prefix; size_t *dl = seen_digit ? &sl : &pl; if (*dl < 120) dst[(*dl)++] = ' '; } continue; }
+      if (ch == '@') continue;
+      { char *dst = seen_digit ? suffix : prefix; size_t *dl = seen_digit ? &sl : &pl; if (*dl < 120) dst[(*dl)++] = ch; if (seen_digit) after_digits = 1; }
+    }
+    prefix[pl] = 0; suffix[sl] = 0;
+    if (!seen_digit) { gx_wb_bytes(w, prefix, (gx_u32)pl); gx_wb_bytes(w, suffix, (gx_u32)sl); return w->err; }
+    if (pct) v *= 100.0;
+    if (!isfinite(v) || v > 1e299) { gx_wb_bytes(w, "#NUM!", 5); return w->err; }
+    digits_round(v, dec_max, ip, sizeof ip, fp, sizeof fp, &zeroflag);
+    if (zeroflag) showminus = 0;
+    /* trim optional decimals */
+    { int fl = (int)strlen(fp); while (fl > dec_min && fp[fl - 1] == '0') fp[--fl] = 0; }
+    /* integer digits */
+    { size_t il = strlen(ip), lead = 0; while (lead + 1 < il && ip[lead] == '0') lead++;
+      memmove(ip, ip + lead, il - lead + 1); il -= lead;
+      if (il == 1 && ip[0] == '0' && int_min == 0 && fp[0]) { ip[0] = 0; il = 0; }
+      while ((int)il < int_min) { memmove(ip + 1, ip, il + 1); ip[0] = '0'; il++; } }
+    gx_wb_init(&tmp);
+    if (showminus) gx_wb_u8(&tmp, '-');
+    gx_wb_bytes(&tmp, prefix, (gx_u32)pl);
+    if (thousands) { size_t il = strlen(ip), q; for (q = 0; q < il; q++) { if (q && (il - q) % 3 == 0) gx_wb_u8(&tmp, ','); gx_wb_u8(&tmp, (gx_u8)ip[q]); } }
+    else gx_wb_bytes(&tmp, ip, (gx_u32)strlen(ip));
+    if (fp[0]) { gx_wb_u8(&tmp, '.'); gx_wb_bytes(&tmp, fp, (gx_u32)strlen(fp)); }
+    gx_wb_bytes(&tmp, suffix, (gx_u32)sl);
+    if (tmp.err) { int e = tmp.err; gx_wb_free(&tmp); return e; }
+    /* a '-' typed first in the prefix (e.g. "-0.0") would double up, keep as is */
+    gx_wb_bytes(w, tmp.p, tmp.len); gx_wb_free(&tmp);
+  }
+  return w->err;
+}
+
+int gx_grid_display(const gx_grid *g, const gx_sheet *sh, const gx_gcell *c, gx_wbuf *w) {
+  static const char *E[] = {"#DIV/0!", "#N/A", "#NAME?", "#NULL!", "#NUM!", "#REF!", "#VALUE!"};
+  gx_u8 t = c->type, er = c->err; double n = c->num; gx_u32 s = c->str; const char *fmt = "General";
+  (void)sh;
+  if (c->xf < g->nxfs && g->xfs[c->xf].numfmt < g->nfmts) fmt = g->fmts[g->xfs[c->xf].numfmt];
+  if (t == GC_FORMULA) { t = c->ctype; er = c->cerr; n = c->cnum; s = c->cstr; }
+  switch (t) {
+    case GC_NUM: return gx_numfmt(fmt, n, w);
+    case GC_STR: { const char *x = gx_grid_str(g, s); gx_wb_bytes(w, x, (gx_u32)strlen(x)); break; }
+    case GC_BOOL: gx_wb_bytes(w, n != 0 ? "TRUE" : "FALSE", n != 0 ? 4 : 5); break;
+    case GC_ERR: { const char *x = er < 7 ? E[er] : "#VALUE!"; gx_wb_bytes(w, x, (gx_u32)strlen(x)); break; }
+    default: break;
+  }
+  return w->err;
+}
+
+/* ---------- sort ---------- */
+typedef struct { gx_gcell *cells; gx_u32 n; gx_u32 orig; double kn; const char *ks; int kt; } RowSl;
+static const gx_grid *sort_g; static int sort_desc;
+static int row_cmp(const void *a, const void *b) {
+  const RowSl *x = (const RowSl *)a, *y = (const RowSl *)b; int c;
+  if (x->kt == 9 || y->kt == 9) { if (x->kt == y->kt) return x->orig < y->orig ? -1 : 1; return x->kt == 9 ? 1 : -1; }   /* blanks last */
+  if (x->kt != y->kt) c = x->kt < y->kt ? -1 : 1;
+  else if (x->kt == 1) { const char *p = x->ks, *q = y->ks; for (;; p++, q++) { int u = (gx_u8)*p, v = (gx_u8)*q; if (u >= 'A' && u <= 'Z') u += 32; if (v >= 'A' && v <= 'Z') v += 32; if (u != v) { c = u < v ? -1 : 1; break; } if (!u) { c = 0; break; } } }
+  else c = x->kn < y->kn ? -1 : x->kn > y->kn ? 1 : 0;
+  if (sort_desc) c = -c;
+  if (!c) return x->orig < y->orig ? -1 : 1;
+  return c;
+}
+int gx_grid_sort(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2, gx_u16 keycol, int descending) {
+  gx_u32 nrows, i, k; RowSl *rows; gx_gcell *tmp; gx_u32 ntmp = 0, first = 0, last; int f;
+  if (r2 < r1 || c2 < c1 || keycol < c1 || keycol > c2) return GX_E_FORMAT;
+  nrows = r2 - r1 + 1;
+  rows = (RowSl *)gx_alloc(nrows * (gx_u32)sizeof(RowSl)); tmp = (gx_gcell *)gx_alloc((sh->ncells + 1) * (gx_u32)sizeof(gx_gcell));
+  if (!rows || !tmp) { gx_free(rows); gx_free(tmp); return GX_E_NOMEM; }
+  for (i = 0; i < nrows; i++) { rows[i].orig = i; rows[i].kt = 9; }
+  /* extract block cells (moving ownership), compact the sheet */
+  { gx_u32 o = 0; gx_gcell *keep = sh->cells;
+    for (i = 0; i < sh->ncells; i++) {
+      gx_gcell *c = &sh->cells[i];
+      if (c->row >= r1 && c->row <= r2 && c->col >= c1 && c->col <= c2) tmp[ntmp++] = *c; else keep[o++] = *c;
+    }
+    sh->ncells = o; }
+  /* group tmp by row (tmp is sorted by row, col) */
+  for (i = 0; i < ntmp; i = last) {
+    gx_u32 r = tmp[i].row - r1; last = i; while (last < ntmp && tmp[last].row == tmp[i].row) last++;
+    rows[r].cells = &tmp[i]; rows[r].n = last - i;
+    for (k = i; k < last; k++) if (tmp[k].col == keycol) {
+      const gx_gcell *c = &tmp[k]; gx_u8 t = c->type; double n = c->num; gx_u32 s = c->str;
+      if (t == GC_FORMULA) { t = c->ctype; n = c->cnum; s = c->cstr; }
+      if (t == GC_NUM || t == GC_BOOL) { rows[r].kt = t == GC_NUM ? 0 : 2; rows[r].kn = n; }
+      else if (t == GC_STR) { rows[r].kt = 1; rows[r].ks = gx_grid_str(g, s); }
+    }
+  }
+  (void)first; (void)f;
+  sort_g = g; sort_desc = descending; qsort(rows, nrows, sizeof(RowSl), row_cmp);
+  for (i = 0; i < nrows; i++) {
+    gx_u32 dst = r1 + i;
+    for (k = 0; k < rows[i].n; k++) {
+      gx_gcell *nc = gx_sheet_touch(sh, dst, rows[i].cells[k].col);
+      if (!nc) { gx_free(rows); gx_free(tmp); return GX_E_LIMIT; }
+      gx_free(nc->tok); *nc = rows[i].cells[k]; nc->row = dst;
+    }
+  }
+  gx_free(rows); gx_free(tmp); return GX_OK;
+}
+
+/* ---------- CSV ---------- */
+int gx_grid_import_csv(gx_grid *g, gx_sheet *sh, const char *t, gx_u32 n, char delim) {
+  gx_u32 i = 0, row = 0; int rc = GX_OK;
+  if (n >= 3 && !memcmp(t, "\xEF\xBB\xBF", 3)) i = 3;
+  while (i < n) {
+    gx_u32 col = 0; int eol = 0;
+    while (!eol) {
+      gx_wbuf f; int quoted = 0; gx_wb_init(&f);
+      if (i < n && t[i] == '"') {
+        quoted = 1; i++;
+        for (;;) {
+          if (i >= n) break;
+          if (t[i] == '"') { if (i + 1 < n && t[i + 1] == '"') { gx_wb_u8(&f, '"'); i += 2; continue; } i++; break; }
+          gx_wb_u8(&f, (gx_u8)t[i]); i++;
+        }
+        while (i < n && t[i] != delim && t[i] != '\n' && t[i] != '\r') { gx_wb_u8(&f, (gx_u8)t[i]); i++; }   /* tolerate junk after the closing quote */
+      } else {
+        while (i < n && t[i] != delim && t[i] != '\n' && t[i] != '\r') { gx_wb_u8(&f, (gx_u8)t[i]); i++; }
+      }
+      gx_wb_u8(&f, 0);
+      if (f.err) { gx_wb_free(&f); return f.err; }
+      if (f.len > 1) {
+        if (col >= GX_MAX_COLS || row >= GX_MAX_ROWS) { gx_wb_free(&f); return GX_E_LIMIT; }
+        { double d; const char *s = (const char *)f.p;
+          /* imported text is never evaluated as a formula */
+          if (!quoted && looks_numeric(s, &d) == 1) rc = gx_grid_set_number(g, sh, row, (gx_u16)col, d);
+          else rc = gx_grid_set_string(g, sh, row, (gx_u16)col, s); }
+        if (rc) { gx_wb_free(&f); return rc; }
+      }
+      gx_wb_free(&f);
+      if (i < n && t[i] == delim) { i++; col++; if (i >= n) eol = 1; continue; }
+      eol = 1;
+    }
+    if (i < n && t[i] == '\r') i++;
+    if (i < n && t[i] == '\n') i++;
+    row++;
+  }
+  return rc;
+}
+int gx_grid_export_csv(const gx_grid *g, const gx_sheet *sh, gx_wbuf *w, char delim, int values) {
+  gx_u32 maxr = 0, i; gx_u16 maxc = 0; int any = 0; gx_u32 ci = 0, r, c;
+  for (i = 0; i < sh->ncells; i++) { any = 1; if (sh->cells[i].row > maxr) maxr = sh->cells[i].row; if (sh->cells[i].col > maxc) maxc = sh->cells[i].col; }
+  if (!any) return GX_OK;
+  for (r = 0; r <= maxr; r++) {
+    for (c = 0; c <= maxc; c++) {
+      gx_wbuf f; const gx_gcell *cell; gx_u32 q; int need;
+      gx_wb_init(&f);
+      while (ci < sh->ncells && (sh->cells[ci].row < r || (sh->cells[ci].row == r && sh->cells[ci].col < c))) ci++;
+      cell = (ci < sh->ncells && sh->cells[ci].row == r && sh->cells[ci].col == c) ? &sh->cells[ci] : NULL;
+      if (cell) {
+        if (values) {
+          gx_u8 t = cell->type == GC_FORMULA ? cell->ctype : cell->type; double nn = cell->type == GC_FORMULA ? cell->cnum : cell->num;
+          if (t == GC_NUM) { char b[40]; gx_fmt_double(nn, b, sizeof b); gx_wb_bytes(&f, b, (gx_u32)strlen(b)); }
+          else gx_grid_display(g, sh, cell, &f);
+        } else gx_grid_display(g, sh, cell, &f);
+      }
+      need = 0; for (q = 0; q < f.len; q++) { gx_u8 ch = f.p[q]; if (ch == (gx_u8)delim || ch == '"' || ch == '\n' || ch == '\r') need = 1; }
+      if (f.len && (f.p[0] == ' ' || f.p[f.len - 1] == ' ')) need = 1;
+      if (c) gx_wb_u8(w, (gx_u8)delim);
+      if (need) { gx_wb_u8(w, '"'); for (q = 0; q < f.len; q++) { if (f.p[q] == '"') gx_wb_u8(w, '"'); gx_wb_u8(w, f.p[q]); } gx_wb_u8(w, '"'); }
+      else gx_wb_bytes(w, f.p, f.len);
+      gx_wb_free(&f);
+    }
+    gx_wb_u8(w, '\n');
+  }
+  return w->err;
+}
+
+/* ---------- save / load ---------- */
+static gx_u32 grid_features(const gx_grid *g) {
+  gx_u32 f = 0, s, i;
+  for (s = 0; s < g->nsheets; s++) { if (g->sheets[s]->nmerges) f |= GFT_MERGED; for (i = 0; i < g->sheets[s]->ncells; i++) if (g->sheets[s]->cells[i].type == GC_FORMULA) f |= GFT_FORMULAS; }
+  return f;
+}
+static int utf8_is_roman(const char *s) {
+  const gx_u8 *p = (const gx_u8 *)s;
+  while (*p) { gx_u32 cp; int u; if (*p < 0x80) { p++; continue; } u = gx_utf8_decode(p, (gx_u32)strlen((const char *)p), &cp); if (!u || gx_unicode_to_macroman(cp) < 0) return 0; p += u; }
+  return 1;
+}
+static void put_cached(gx_wbuf *w, const gx_gcell *c) {
+  gx_wb_u8(w, c->ctype);
+  switch (c->ctype) { case GC_NUM: gx_wb_f64(w, c->cnum); break; case GC_STR: gx_wb_vu(w, c->cstr); break; case GC_BOOL: gx_wb_u8(w, c->cnum != 0); break; case GC_ERR: gx_wb_u8(w, c->cerr); break; default: break; }
+}
+static int addk(gx_node *g, const char *tag, gx_wbuf *w) {
+  gx_node *k = gx_node_new(tag, 0); int rc;
+  if (!k) { gx_wb_free(w); return GX_E_NOMEM; }
+  rc = w->err ? w->err : gx_node_set(k, w->p, w->len); gx_wb_free(w);
+  if (rc) { gx_node_free_list(k); return rc; }
+  gx_node_add_kid(g, k); return GX_OK;
+}
+int gx_grid_save(const gx_grid *g, gx_wbuf *out) {
+  gx_node *list = NULL, *grp = NULL; gx_wbuf w; gx_u32 i, s, k; int rc;
+  if ((rc = gx_common_emit(&g->c, grid_features(g), &list))) goto done;
+  grp = gx_node_new("GRID", GX_F_GROUP); if (!grp) { rc = GX_E_NOMEM; goto done; }
+  gx_wb_init(&w); gx_wb_vu(&w, g->nsst);
+  for (i = 0; i < g->nsst; i++) {
+    const char *str = g->sst[i];
+    if (utf8_is_roman(str)) {
+      gx_wbuf m; const gx_u8 *p = (const gx_u8 *)str; gx_wb_init(&m);
+      while (*p) { gx_u32 cp; int u; if (*p < 0x80) { gx_wb_u8(&m, *p++); continue; } u = gx_utf8_decode(p, (gx_u32)strlen((const char *)p), &cp); gx_wb_u8(&m, (gx_u8)gx_unicode_to_macroman(cp)); p += u; }
+      gx_wb_u8(&w, 0); gx_wb_lstr(&w, m.p, m.len); gx_wb_free(&m);
+    } else { gx_wb_u8(&w, 1); gx_wb_lstr(&w, str, (gx_u32)strlen(str)); }
+  }
+  if ((rc = addk(grp, "SSTR", &w))) goto done;
+  gx_wb_init(&w); gx_wb_vu(&w, g->nfmts); for (i = 0; i < g->nfmts; i++) gx_wb_lstr(&w, g->fmts[i], (gx_u32)strlen(g->fmts[i]));
+  if ((rc = addk(grp, "NFMT", &w))) goto done;
+  gx_wb_init(&w); gx_wb_vu(&w, g->nxfs);
+  for (i = 0; i < g->nxfs; i++) { const gx_xf *x = &g->xfs[i]; gx_wb_u8(&w, x->font); gx_wb_vu(&w, x->size8); gx_wb_u8(&w, x->face); gx_wb_u8(&w, x->fg); gx_wb_u8(&w, x->bg); gx_wb_u8(&w, x->halign); gx_wb_u8(&w, x->valign); gx_wb_vu(&w, x->numfmt); gx_wb_u8(&w, x->borders); }
+  if ((rc = addk(grp, "XFMT", &w))) goto done;
+  for (s = 0; s < g->nsheets; s++) {
+    const gx_sheet *sh = g->sheets[s]; gx_node *sg = gx_node_new("SHET", GX_F_GROUP); gx_u32 usedr = 0, usedc = 0, lastcol = 0, lastrow;
+    if (!sg) { rc = GX_E_NOMEM; goto done; }
+    for (i = 0; i < sh->ncells; i++) { if (sh->cells[i].row + 1 > usedr) usedr = sh->cells[i].row + 1; if (sh->cells[i].col + 1u > usedc) usedc = sh->cells[i].col + 1u; }
+    gx_wb_init(&w); gx_wb_u32(&w, sh->oid); gx_wb_pstr(&w, sh->name); gx_wb_vu(&w, usedr); gx_wb_vu(&w, usedc);
+    if ((rc = addk(sg, "SHDR", &w))) { gx_node_free_list(sg); goto done; }
+    for (i = 0; i < GX_MAX_COLS; i++) if (sh->colw[i]) lastcol = i + 1;
+    if (lastcol) {
+      gx_wb_init(&w); { gx_wbuf runs; gx_u32 nr = 0; gx_wb_init(&runs);
+        for (i = 0; i < lastcol;) { gx_u32 j = i; while (j < lastcol && sh->colw[j] == sh->colw[i]) j++; gx_wb_vu(&runs, j - i); gx_wb_u16(&runs, sh->colw[i]); nr++; i = j; }
+        gx_wb_vu(&w, nr); gx_wb_bytes(&w, runs.p, runs.len); gx_wb_free(&runs); }
+      if ((rc = addk(sg, "COLS", &w))) { gx_node_free_list(sg); goto done; }
+    }
+    lastrow = sh->nrowh;
+    if (lastrow) {
+      gx_wb_init(&w); { gx_wbuf runs; gx_u32 nr = 0; gx_wb_init(&runs);
+        for (i = 0; i < lastrow;) { gx_u32 j = i; while (j < lastrow && sh->rowh[j] == sh->rowh[i]) j++; gx_wb_vu(&runs, j - i); gx_wb_u16(&runs, sh->rowh[i]); nr++; i = j; }
+        gx_wb_vu(&w, nr); gx_wb_bytes(&w, runs.p, runs.len); gx_wb_free(&runs); }
+      if ((rc = addk(sg, "ROWS", &w))) { gx_node_free_list(sg); goto done; }
+    }
+    gx_wb_init(&w);
+    for (i = 0; i < sh->ncells;) {
+      gx_u32 j = i, prev = 0; int first = 1;
+      while (j < sh->ncells && sh->cells[j].row == sh->cells[i].row) j++;
+      gx_wb_vu(&w, sh->cells[i].row); gx_wb_vu(&w, j - i);
+      for (k = i; k < j; k++) {
+        const gx_gcell *c = &sh->cells[k];
+        gx_wb_vu(&w, first ? (gx_u32)c->col + 1u : (gx_u32)c->col - prev); first = 0; prev = c->col;
+        gx_wb_vu(&w, c->xf); gx_wb_u8(&w, c->type);
+        switch (c->type) {
+          case GC_NUM: gx_wb_f64(&w, c->num); break;
+          case GC_STR: gx_wb_vu(&w, c->str); break;
+          case GC_BOOL: gx_wb_u8(&w, c->num != 0); break;
+          case GC_ERR: gx_wb_u8(&w, c->err); break;
+          case GC_FORMULA: gx_wb_vu(&w, c->ntok); gx_wb_bytes(&w, c->tok, c->ntok); put_cached(&w, c); break;
+          default: break;
+        }
+      }
+      i = j;
+    }
+    if ((rc = addk(sg, "CELL", &w))) { gx_node_free_list(sg); goto done; }
+    if (sh->nmerges) {
+      gx_wb_init(&w); gx_wb_vu(&w, sh->nmerges);
+      for (i = 0; i < sh->nmerges; i++) { gx_wb_vu(&w, sh->merges[i].r1); gx_wb_vu(&w, sh->merges[i].c1); gx_wb_vu(&w, sh->merges[i].r2); gx_wb_vu(&w, sh->merges[i].c2); }
+      if ((rc = addk(sg, "MERG", &w))) { gx_node_free_list(sg); goto done; }
+    }
+    if (sh->frozen_rows || sh->frozen_cols) {
+      gx_wb_init(&w); gx_wb_vu(&w, sh->frozen_rows); gx_wb_vu(&w, sh->frozen_cols);
+      if ((rc = addk(sg, "FRZN", &w))) { gx_node_free_list(sg); goto done; }
+    }
+    if (sh->extras) { gx_node *x = gx_node_clone_list(sh->extras); if (!x) { gx_node_free_list(sg); rc = GX_E_NOMEM; goto done; } { gx_node **pp = &sg->kids; while (*pp) pp = &(*pp)->next; *pp = x; } }
+    gx_node_add_kid(grp, sg);
+  }
+  gx_node_append(&list, grp); grp = NULL;
+  if (g->c.extras) { gx_node *x = gx_node_clone_list(g->c.extras); if (!x) { rc = GX_E_NOMEM; goto done; } gx_node_append(&list, x); }
+  rc = gx_serialize(list, out);
+done:
+  gx_node_free_list(grp); gx_node_free_list(list); return rc;
+}
+
+static int load_sheet(gx_grid *g, const gx_node *sg) {
+  const gx_node *k; gx_sheet *sh = NULL; gx_rbuf r; gx_u32 i, j, prevrow = 0; int havehdr = 0, rc = GX_OK; char name[64];
+  for (k = sg->kids; k; k = k->next) {
+    if (!memcmp(k->tag, "SHDR", 4) && !havehdr) {
+      gx_u32 oid; gx_rb_init(&r, k->data, k->len); oid = gx_rb_u32(&r);
+      if (gx_rb_pstr(&r, name, sizeof name)) return GX_E_FORMAT;
+      gx_rb_vu(&r); gx_rb_vu(&r); if (r.err) return GX_E_FORMAT;
+      sh = gx_grid_add_sheet(g, name); if (!sh) return GX_E_FORMAT;
+      sh->oid = oid; gx_common_oid_floor(&g->c, oid); havehdr = 1;
+    }
+  }
+  if (!sh) return GX_E_FORMAT;
+  for (k = sg->kids; k; k = k->next) {
+    if (!memcmp(k->tag, "SHDR", 4)) continue;
+    if (!memcmp(k->tag, "COLS", 4)) {
+      gx_u32 nr, pos = 0; gx_rb_init(&r, k->data, k->len); nr = gx_rb_vu(&r);
+      for (i = 0; i < nr && !r.err; i++) { gx_u32 cnt = gx_rb_vu(&r); gx_u16 wd = gx_rb_u16(&r); if (r.err || pos + cnt > GX_MAX_COLS) return GX_E_FORMAT; for (j = 0; j < cnt; j++) sh->colw[pos++] = wd; }
+      if (r.err) return GX_E_FORMAT;
+    } else if (!memcmp(k->tag, "ROWS", 4)) {
+      gx_u32 nr, pos = 0; gx_rb_init(&r, k->data, k->len); nr = gx_rb_vu(&r);
+      for (i = 0; i < nr && !r.err; i++) {
+        gx_u32 cnt = gx_rb_vu(&r); gx_u16 hv = gx_rb_u16(&r);
+        if (r.err || cnt > GX_MAX_ROWS || pos + cnt > GX_MAX_ROWS) return GX_E_FORMAT;
+        { gx_u16 *np = (gx_u16 *)gx_realloc(sh->rowh, (pos + cnt) * 2u); if (!np) return GX_E_NOMEM; sh->rowh = np; }
+        for (j = 0; j < cnt; j++) sh->rowh[pos++] = hv; sh->nrowh = pos;
+      }
+      if (r.err) return GX_E_FORMAT;
+    } else if (!memcmp(k->tag, "CELL", 4)) {
+      int firstrow = 1; gx_rb_init(&r, k->data, k->len);
+      while (!gx_rb_eof(&r)) {
+        gx_u32 row = gx_rb_vu(&r), cnt = gx_rb_vu(&r), prevcol = 0; int firstcell = 1;
+        if (r.err || row >= GX_MAX_ROWS || cnt == 0 || cnt > GX_MAX_COLS) return GX_E_FORMAT;
+        if (!firstrow && row <= prevrow) return GX_E_FORMAT;
+        firstrow = 0; prevrow = row;
+        for (i = 0; i < cnt; i++) {
+          gx_u32 delta = gx_rb_vu(&r), xf = gx_rb_vu(&r), col; gx_u8 t = gx_rb_u8(&r); gx_gcell *c;
+          if (r.err) return GX_E_FORMAT;
+          col = firstcell ? delta - 1u : prevcol + delta;
+          if ((firstcell && delta == 0) || (!firstcell && delta == 0) || col >= GX_MAX_COLS) return GX_E_FORMAT;
+          firstcell = 0; prevcol = col;
+          if (xf >= g->nxfs) return GX_E_FORMAT;
+          c = gx_sheet_touch(sh, row, (gx_u16)col); if (!c) return GX_E_LIMIT;
+          c->xf = xf; c->type = t;
+          switch (t) {
+            case GC_BLANK: break;
+            case GC_NUM: c->num = gx_rb_f64(&r); break;
+            case GC_STR: c->str = gx_rb_vu(&r); if (c->str >= g->nsst) return GX_E_FORMAT; break;
+            case GC_BOOL: c->num = gx_rb_u8(&r) ? 1 : 0; break;
+            case GC_ERR: c->err = gx_rb_u8(&r); if (c->err > 6) return GX_E_FORMAT; break;
+            case GC_FORMULA: {
+              gx_u32 tl = gx_rb_vu(&r); const gx_u8 *tp = gx_rb_take(&r, tl);
+              if (r.err || !tl) return GX_E_FORMAT;
+              c->tok = (gx_u8 *)gx_alloc(tl); if (!c->tok) return GX_E_NOMEM; memcpy(c->tok, tp, tl); c->ntok = tl;
+              c->ctype = gx_rb_u8(&r);
+              switch (c->ctype) { case GC_BLANK: break; case GC_NUM: c->cnum = gx_rb_f64(&r); break; case GC_STR: c->cstr = gx_rb_vu(&r); if (c->cstr >= g->nsst) return GX_E_FORMAT; break;
+                case GC_BOOL: c->cnum = gx_rb_u8(&r) ? 1 : 0; break; case GC_ERR: c->cerr = gx_rb_u8(&r); if (c->cerr > 6) return GX_E_FORMAT; break; default: return GX_E_FORMAT; }
+              break; }
+            default: return GX_E_FORMAT;
+          }
+          if (r.err) return GX_E_FORMAT;
+        }
+      }
+    } else if (!memcmp(k->tag, "MERG", 4)) {
+      gx_u32 nm; gx_rb_init(&r, k->data, k->len); nm = gx_rb_vu(&r);
+      for (i = 0; i < nm && !r.err; i++) { gx_u32 a = gx_rb_vu(&r), b = gx_rb_vu(&r), c2 = gx_rb_vu(&r), d = gx_rb_vu(&r); if (r.err) break; if ((rc = gx_grid_set_merge(sh, a, (gx_u16)b, c2, (gx_u16)d))) return rc; }
+      if (r.err) return GX_E_FORMAT;
+    } else if (!memcmp(k->tag, "FRZN", 4)) {
+      gx_rb_init(&r, k->data, k->len); sh->frozen_rows = gx_rb_vu(&r); sh->frozen_cols = gx_rb_vu(&r); if (r.err) return GX_E_FORMAT;
+    } else if (gx_tag_critical(k->tag)) return GX_E_CRITICAL;
+    else { gx_node *x = gx_node_clone(k); if (!x) return GX_E_NOMEM; gx_node_append(&sh->extras, x); }
+  }
+  return GX_OK;
+}
+
+int gx_grid_load(const void *data, gx_u32 len, gx_grid **out) {
+  gx_node *list = NULL, *n; gx_grid *g; int rc, seen_head = 0, seen_grid = 0; gx_u32 i;
+  *out = NULL;
+  if ((rc = gx_parse(data, len, &list))) return rc;
+  g = (gx_grid *)gx_alloc(sizeof *g); if (!g) { gx_node_free_list(list); return GX_E_NOMEM; }
+  gx_common_init(&g->c, GFAM_GRID);
+  for (n = list; n; n = n->next) {
+    int consumed = 0;
+    if (!seen_head && memcmp(n->tag, "HEAD", 4)) { rc = GX_E_FORMAT; goto bad; }
+    if ((rc = gx_common_take(&g->c, n, &consumed))) goto bad;
+    if (!memcmp(n->tag, "HEAD", 4)) { seen_head = 1; if (g->c.family != GFAM_GRID) { rc = GX_E_FAMILY; goto bad; } if ((rc = gx_load_check_head(&g->c))) goto bad; }
+    if (consumed) continue;
+    if (!memcmp(n->tag, "GRID", 4) && (n->flags & GX_F_GROUP) && !seen_grid) {
+      const gx_node *k; seen_grid = 1;
+      for (k = n->kids; k; k = k->next) {
+        gx_rbuf r;
+        if (!memcmp(k->tag, "SSTR", 4)) {
+          gx_u32 cnt; gx_rb_init(&r, k->data, k->len); cnt = gx_rb_vu(&r);
+          if (cnt > 0x400000u) { rc = GX_E_LIMIT; goto bad; }
+          for (i = 0; i < g->nsst; i++) gx_free(g->sst[i]); g->nsst = 0;
+          for (i = 0; i < cnt; i++) {
+            gx_u8 enc = gx_rb_u8(&r); gx_u32 sl = gx_rb_vu(&r); const gx_u8 *sp = gx_rb_take(&r, sl); gx_wbuf u;
+            if (r.err) { rc = GX_E_FORMAT; goto bad; }
+            if (g->nsst == g->capsst) { gx_u32 nc = g->capsst ? g->capsst * 2 : 32; char **np = (char **)gx_realloc(g->sst, nc * (gx_u32)sizeof(char *)); if (!np) { rc = GX_E_NOMEM; goto bad; } g->sst = np; g->capsst = nc; }
+            gx_wb_init(&u);
+            if (enc == 0) { gx_u32 q; for (q = 0; q < sl; q++) { gx_u8 o[4]; int ul = gx_utf8_encode(gx_macroman_to_unicode(sp[q]), o); gx_wb_bytes(&u, o, (gx_u32)ul); } }
+            else if (enc == 1) gx_wb_bytes(&u, sp, sl);
+            else { gx_wb_free(&u); rc = GX_E_FORMAT; goto bad; }
+            gx_wb_u8(&u, 0); if (u.err) { rc = u.err; gx_wb_free(&u); goto bad; }
+            g->sst[g->nsst++] = (char *)u.p;      /* ownership moves to the table */
+          }
+          if (!gx_rb_eof(&r)) { rc = GX_E_FORMAT; goto bad; }
+        } else if (!memcmp(k->tag, "NFMT", 4)) {
+          gx_u32 cnt; gx_rb_init(&r, k->data, k->len); cnt = gx_rb_vu(&r);
+          if (cnt > 4096) { rc = GX_E_LIMIT; goto bad; }
+          for (i = 0; i < g->nfmts; i++) gx_free(g->fmts[i]); g->nfmts = 0; gx_free(g->fmts); g->fmts = NULL;
+          g->fmts = (char **)gx_alloc((cnt + 1) * (gx_u32)sizeof(char *)); if (!g->fmts) { rc = GX_E_NOMEM; goto bad; }
+          for (i = 0; i < cnt; i++) { gx_u32 sl = gx_rb_vu(&r); const gx_u8 *sp = gx_rb_take(&r, sl); char *s; if (r.err) { rc = GX_E_FORMAT; goto bad; }
+            s = (char *)gx_alloc(sl + 1); if (!s) { rc = GX_E_NOMEM; goto bad; } memcpy(s, sp, sl); g->fmts[g->nfmts++] = s; }
+          if (!gx_rb_eof(&r)) { rc = GX_E_FORMAT; goto bad; }
+        } else if (!memcmp(k->tag, "XFMT", 4)) {
+          gx_u32 cnt; gx_rb_init(&r, k->data, k->len); cnt = gx_rb_vu(&r);
+          if (cnt > 65536) { rc = GX_E_LIMIT; goto bad; }
+          gx_free(g->xfs); g->xfs = (gx_xf *)gx_alloc((cnt + 1) * (gx_u32)sizeof(gx_xf)); g->nxfs = 0; if (!g->xfs) { rc = GX_E_NOMEM; goto bad; }
+          for (i = 0; i < cnt; i++) { gx_xf *x = &g->xfs[g->nxfs++]; x->font = gx_rb_u8(&r); x->size8 = (gx_u16)gx_rb_vu(&r); x->face = gx_rb_u8(&r); x->fg = gx_rb_u8(&r); x->bg = gx_rb_u8(&r); x->halign = gx_rb_u8(&r); x->valign = gx_rb_u8(&r); x->numfmt = gx_rb_vu(&r); x->borders = gx_rb_u8(&r); }
+          if (r.err || !gx_rb_eof(&r)) { rc = GX_E_FORMAT; goto bad; }
+        } else if (!memcmp(k->tag, "SHET", 4) && (k->flags & GX_F_GROUP)) {
+          /* sheets are loaded after the tables above; SHET follows them in files we write, but accept any order via a second pass */
+        } else if (gx_tag_critical(k->tag)) { rc = GX_E_CRITICAL; goto bad; }
+      }
+      /* the constructor created Sheet1: drop it, then load sheets */
+      if (g->nsheets) { sheet_free(g->sheets[0]); gx_free(g->sheets); g->sheets = NULL; g->nsheets = 0; }
+      if (!g->nsst) { rc = GX_E_FORMAT; goto bad; }
+      if (!g->nfmts || !g->nxfs) { rc = GX_E_FORMAT; goto bad; }
+      for (i = 0; i < g->nxfs; i++) if (g->xfs[i].numfmt >= g->nfmts) { rc = GX_E_FORMAT; goto bad; }
+      for (k = n->kids; k; k = k->next) if (!memcmp(k->tag, "SHET", 4) && (k->flags & GX_F_GROUP)) { if ((rc = load_sheet(g, k))) goto bad; }
+    } else if (!gx_tag_critical(n->tag) || !memcmp(n->tag, "IMAG", 4)) {
+      gx_node *x = gx_node_clone(n); if (!x) { rc = GX_E_NOMEM; goto bad; } gx_node_append(&g->c.extras, x);
+    } else { rc = GX_E_CRITICAL; goto bad; }
+  }
+  if (!seen_head || !seen_grid || !g->nsheets) { rc = GX_E_FORMAT; goto bad; }
+  gx_node_free_list(list); *out = g; return GX_OK;
+bad:
+  gx_node_free_list(list); gx_grid_free(g); return rc;
+}

@@ -1,0 +1,161 @@
+#include "gsx_doc.h"
+#include <string.h>
+
+void gx_common_init(gx_common *c, gx_u16 family) {
+  memset(c, 0, sizeof *c); c->major = 0; c->minor = 1; c->family = family; c->next_oid = 1;
+}
+void gx_common_free(gx_common *c) {
+  gx_u32 i;
+  for (i = 0; i < c->nstyles; i++) gx_props_free(&c->styles[i].props);
+  for (i = 0; i < c->nstories; i++) gx_story_free(c->stories[i]);
+  gx_free(c->fonts); gx_free(c->styles); gx_free(c->stories); gx_node_free_list(c->extras);
+  memset(c, 0, sizeof *c);
+}
+gx_u32 gx_common_new_oid(gx_common *c) { return c->next_oid++; }
+void gx_common_oid_floor(gx_common *c, gx_u32 oid) { if (oid >= c->next_oid) c->next_oid = oid + 1; }
+
+gx_story *gx_common_new_story(gx_common *c, gx_u8 role) {
+  gx_story *s = gx_story_new(gx_common_new_oid(c), role);
+  if (!s) return NULL;
+  if (c->nstories == c->capstories) {
+    gx_u32 nc = c->capstories ? c->capstories * 2 : 8; gx_story **np = (gx_story **)gx_realloc(c->stories, nc * (gx_u32)sizeof(gx_story *));
+    if (!np) { gx_story_free(s); return NULL; }
+    c->stories = np; c->capstories = nc;
+  }
+  c->stories[c->nstories++] = s; return s;
+}
+gx_story *gx_common_find_story(const gx_common *c, gx_u32 oid) {
+  gx_u32 i; for (i = 0; i < c->nstories; i++) if (c->stories[i]->oid == oid) return c->stories[i];
+  return NULL;
+}
+int gx_common_add_font(gx_common *c, const char *name) {
+  gx_u32 i; gx_font *np;
+  for (i = 0; i < c->nfonts; i++) if (!strcmp(c->fonts[i].name, name)) return (int)i;
+  if (c->nfonts >= 255) return -1;
+  np = (gx_font *)gx_realloc(c->fonts, (c->nfonts + 1) * (gx_u32)sizeof(gx_font)); if (!np) return -1;
+  c->fonts = np; memset(&c->fonts[c->nfonts], 0, sizeof(gx_font));
+  strncpy(c->fonts[c->nfonts].name, name, 63); return (int)c->nfonts++;
+}
+int gx_common_add_style(gx_common *c, gx_u8 kind, const char *name, gx_u8 based) {
+  gx_style *np; gx_u8 id = 0; gx_u32 i;
+  if (c->nstyles >= 254) return -1;
+  for (i = 0; i < c->nstyles; i++) if (c->styles[i].id >= id) id = (gx_u8)(c->styles[i].id + 1);
+  if (c->nstyles == 0) id = 0;
+  np = (gx_style *)gx_realloc(c->styles, (c->nstyles + 1) * (gx_u32)sizeof(gx_style)); if (!np) return -1;
+  c->styles = np; memset(&c->styles[c->nstyles], 0, sizeof(gx_style));
+  c->styles[c->nstyles].id = id; c->styles[c->nstyles].kind = kind; c->styles[c->nstyles].based = based;
+  c->styles[c->nstyles].next = 255; strncpy(c->styles[c->nstyles].name, name, 63);
+  c->nstyles++; return id;
+}
+gx_style *gx_common_style(const gx_common *c, gx_u8 id) {
+  gx_u32 i; for (i = 0; i < c->nstyles; i++) if (c->styles[i].id == id) return &c->styles[i];
+  return NULL;
+}
+int gx_common_add_color(gx_common *c, gx_u16 rgb) {
+  gx_u32 i; rgb &= 0x0FFF;
+  for (i = 0; i < c->npalette; i++) if (c->palette[i] == rgb) return (int)i;
+  if (c->npalette >= 32) return -1;
+  c->palette[c->npalette] = rgb; return c->npalette++;
+}
+
+int gx_load_check_head(gx_common *c) {
+  if (c->major > 0) return GX_E_VERSION;
+  if (c->features & ~GFT_KNOWN_MASK) return GX_E_VERSION;
+  return GX_OK;
+}
+
+int gx_common_take(gx_common *c, const gx_node *n, int *consumed) {
+  gx_rbuf r; int rc = GX_OK; *consumed = 1;
+  if (!memcmp(n->tag, "HEAD", 4)) {
+    gx_rb_init(&r, n->data, n->len);
+    c->major = gx_rb_u8(&r); c->minor = gx_rb_u8(&r); c->family = gx_rb_u16(&r); c->features = gx_rb_u32(&r); c->flags = gx_rb_u32(&r);
+    if (r.err) return GX_E_FORMAT;
+    return GX_OK;
+  }
+  if (!memcmp(n->tag, "COLR", 4)) {
+    gx_u8 cnt, i; gx_rb_init(&r, n->data, n->len); cnt = gx_rb_u8(&r);
+    if (cnt > 32) return GX_E_LIMIT;
+    for (i = 0; i < cnt; i++) c->palette[i] = (gx_u16)(gx_rb_u16(&r) & 0x0FFF);
+    c->npalette = cnt; return r.err ? GX_E_FORMAT : GX_OK;
+  }
+  if (!memcmp(n->tag, "FONT", 4)) {
+    gx_u8 cnt, i, j; gx_rb_init(&r, n->data, n->len); cnt = gx_rb_u8(&r);
+    c->fonts = (gx_font *)gx_alloc((gx_u32)(cnt + 1) * (gx_u32)sizeof(gx_font)); if (!c->fonts) return GX_E_NOMEM;
+    for (i = 0; i < cnt; i++) {
+      gx_u8 ns;
+      if (gx_rb_pstr(&r, c->fonts[i].name, 64)) return GX_E_FORMAT;
+      ns = gx_rb_u8(&r); if (ns > 4) { rc = GX_E_LIMIT; }
+      for (j = 0; j < ns; j++) { char tmp[64]; if (gx_rb_pstr(&r, tmp, 64)) return GX_E_FORMAT; if (j < 4) strcpy(c->fonts[i].subs[j], tmp); }
+      c->fonts[i].nsubs = ns > 4 ? 4 : ns;
+    }
+    c->nfonts = cnt; return rc ? rc : (r.err ? GX_E_FORMAT : GX_OK);
+  }
+  if (!memcmp(n->tag, "STYL", 4)) {
+    gx_u8 cnt, i; gx_rb_init(&r, n->data, n->len); cnt = gx_rb_u8(&r);
+    c->styles = (gx_style *)gx_alloc((gx_u32)(cnt + 1) * (gx_u32)sizeof(gx_style)); if (!c->styles) return GX_E_NOMEM;
+    for (i = 0; i < cnt; i++) {
+      gx_style *st = &c->styles[i]; gx_u32 pl; const gx_u8 *pv;
+      st->id = gx_rb_u8(&r); st->kind = gx_rb_u8(&r); st->based = gx_rb_u8(&r); st->next = gx_rb_u8(&r);
+      if (gx_rb_pstr(&r, st->name, 64)) return GX_E_FORMAT;
+      pl = gx_rb_vu(&r); pv = gx_rb_take(&r, pl);
+      if (r.err) { c->nstyles = i; return GX_E_FORMAT; }
+      if (pl && !gx_props_valid(pv, pl)) { c->nstyles = i; return GX_E_FORMAT; }
+      if (pl) { st->props.p = (gx_u8 *)gx_alloc(pl); if (!st->props.p) { c->nstyles = i; return GX_E_NOMEM; } memcpy(st->props.p, pv, pl); st->props.len = pl; }
+      c->nstyles = (gx_u32)i + 1;
+    }
+    return GX_OK;
+  }
+  if (!memcmp(n->tag, "STRY", 4)) {
+    int err = 0; gx_story *s = gx_story_from_node(n, &err);
+    if (!s) return err ? err : GX_E_FORMAT;
+    if (c->nstories == c->capstories) {
+      gx_u32 nc = c->capstories ? c->capstories * 2 : 8; gx_story **np = (gx_story **)gx_realloc(c->stories, nc * (gx_u32)sizeof(gx_story *));
+      if (!np) { gx_story_free(s); return GX_E_NOMEM; }
+      c->stories = np; c->capstories = nc;
+    }
+    c->stories[c->nstories++] = s; gx_common_oid_floor(c, s->oid); return GX_OK;
+  }
+  *consumed = 0; return GX_OK;
+}
+
+static int add(gx_node **list, gx_node *n, gx_wbuf *w) {
+  int e = w->err; if (!n) { gx_wb_free(w); return GX_E_NOMEM; }
+  if (!e) e = gx_node_set(n, w->p, w->len);
+  gx_wb_free(w);
+  if (e) { gx_node_free_list(n); return e; }
+  gx_node_append(list, n); return GX_OK;
+}
+
+int gx_common_emit(const gx_common *c, gx_u32 features, gx_node **list) {
+  gx_wbuf w; gx_u32 i, j; int rc;
+  gx_wb_init(&w); gx_wb_u8(&w, c->major); gx_wb_u8(&w, c->minor); gx_wb_u16(&w, c->family); gx_wb_u32(&w, features); gx_wb_u32(&w, c->flags);
+  if ((rc = add(list, gx_node_new("HEAD", 0), &w))) return rc;
+  if (c->npalette) {
+    gx_wb_init(&w); gx_wb_u8(&w, c->npalette); for (i = 0; i < c->npalette; i++) gx_wb_u16(&w, c->palette[i]);
+    if ((rc = add(list, gx_node_new("COLR", 0), &w))) return rc;
+  }
+  if (c->nfonts) {
+    gx_wb_init(&w); gx_wb_u8(&w, (gx_u8)c->nfonts);
+    for (i = 0; i < c->nfonts; i++) { gx_wb_pstr(&w, c->fonts[i].name); gx_wb_u8(&w, c->fonts[i].nsubs); for (j = 0; j < c->fonts[i].nsubs; j++) gx_wb_pstr(&w, c->fonts[i].subs[j]); }
+    if ((rc = add(list, gx_node_new("FONT", 0), &w))) return rc;
+  }
+  if (c->nstyles) {
+    gx_wb_init(&w); gx_wb_u8(&w, (gx_u8)c->nstyles);
+    for (i = 0; i < c->nstyles; i++) {
+      const gx_style *st = &c->styles[i];
+      gx_wb_u8(&w, st->id); gx_wb_u8(&w, st->kind); gx_wb_u8(&w, st->based); gx_wb_u8(&w, st->next); gx_wb_pstr(&w, st->name);
+      gx_wb_vu(&w, st->props.len); gx_wb_bytes(&w, st->props.p, st->props.len);
+    }
+    if ((rc = add(list, gx_node_new("STYL", 0), &w))) return rc;
+  }
+  return GX_OK;
+}
+int gx_common_emit_stories(const gx_common *c, gx_node **list) {
+  gx_u32 i;
+  for (i = 0; i < c->nstories; i++) {
+    int err = 0; gx_node *n = gx_story_to_node(c->stories[i], &err);
+    if (!n) return err ? err : GX_E_NOMEM;
+    gx_node_append(list, n);
+  }
+  return GX_OK;
+}
