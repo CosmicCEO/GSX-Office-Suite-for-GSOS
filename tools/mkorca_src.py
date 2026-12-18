@@ -97,7 +97,9 @@ def main():
     files.append(("READ.ME", "04", "0000"))
     man = os.path.join(a.out, "manifest.txt")
     with open(man, "w") as m:
-        for n, t, x in files: m.write("file %s /%s %s %s\n" % (n, n, t, x))
+        # Everything goes in /SRC: a ProDOS root directory holds at most 51 entries and compile output fills it.
+        m.write("dir /SRC\n")
+        for n, t, x in files: m.write("file %s /SRC/%s %s %s\n" % (n, n, t, x))
     print("staged %d files in %s" % (len(files), a.out))
     if a.image:
         subprocess.check_call([sys.executable, os.path.join(ROOT, "tools", "mkprodos.py"), "--volume", a.volume, "--size", "8M",
