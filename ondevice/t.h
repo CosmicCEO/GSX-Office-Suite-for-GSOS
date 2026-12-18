@@ -4,6 +4,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+/* memmem is a GNU extension; ORCA's string.h has no such function. Same behaviour, device-safe. */
+static const void *t_memmem(const void *h, size_t hl, const void *n, size_t nl) {
+  const unsigned char *p = (const unsigned char *)h; size_t i;
+  if (nl == 0) return h;
+  if (hl < nl) return NULL;
+  for (i = 0; i + nl <= hl; i++) if (p[i] == ((const unsigned char *)n)[0] && memcmp(p + i, n, nl) == 0) return p + i;
+  return NULL;
+}
+#define memmem t_memmem
 static int t_fail = 0, t_count = 0;
 #define CHECK(c) do { t_count++; if (!(c)) { t_fail++; printf("  FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 #define CHECK_EQ(a, b) do { long a_ = (long)(a), b_ = (long)(b); t_count++; if (a_ != b_) { t_fail++; printf("  FAIL %s:%d: %s == %s (%ld vs %ld)\n", __FILE__, __LINE__, #a, #b, a_, b_); } } while (0)

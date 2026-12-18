@@ -40,7 +40,7 @@ static void test_arith(void) {
 static void test_refs_funcs(void) {
   int i; char b[32];
   G = gx_grid_new();
-  for (i = 1; i <= 5; i++) { snprintf(b, sizeof b, "A%d", i); IN(b, (char[]){(char)('0' + i), 0}); }
+  for (i = 1; i <= 5; i++) { char v[2]; sprintf(b, "A%d", i); v[0] = (char)('0' + i); v[1] = 0; IN(b, v); }
   IN("B1", "hello"); IN("B2", "world");
   F("C1", "SUM(A1:A5)"); F("C2", "AVERAGE(A1:A5)"); F("C3", "MIN(A1:A5)"); F("C4", "MAX(A1:A5)"); F("C5", "COUNT(A1:B5)"); F("C6", "COUNTA(A1:B5)");
   F("D1", "IF(A1>2,10,20)"); F("D2", "IF(A5>2,10,20)"); F("D3", "AND(A1<A2,A2<A3)"); F("D4", "OR(A1>A2,FALSE)"); F("D5", "NOT(TRUE)");
