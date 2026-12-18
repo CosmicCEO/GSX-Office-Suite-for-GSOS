@@ -64,10 +64,13 @@ void gx_wb_pstr(gx_wbuf *w, const char *s) {
   gx_wb_u8(w, (gx_u8)n); gx_wb_bytes(w, s, (gx_u32)n);
 }
 void gx_wb_lstr(gx_wbuf *w, const void *d, gx_u32 n) { gx_wb_vu(w, n); gx_wb_bytes(w, d, n); }
+/* IEEE binary64 <-> 8 little-endian bytes without 64-bit integer arithmetic (16-bit-int compilers such as
+ * ORCA/C handle it poorly): copy the bytes, reversing them on a big-endian host. */
+static int gx_is_little(void) { gx_u16 one = 1; return *(const gx_u8 *)&one == 1; }
 void gx_wb_f64(gx_wbuf *w, double v) {
-  gx_u8 b[8]; uint64_t u; int i;
-  memcpy(&u, &v, 8);
-  for (i = 0; i < 8; i++) b[i] = (gx_u8)(u >> (8 * i));
+  gx_u8 t[8], b[8]; int i;
+  memcpy(t, &v, 8);
+  for (i = 0; i < 8; i++) b[i] = gx_is_little() ? t[i] : t[7 - i];
   gx_wb_bytes(w, b, 8);
 }
 
@@ -99,10 +102,10 @@ gx_u32 gx_rb_vu(gx_rbuf *r) {
   r->err = GX_E_FORMAT; return 0;
 }
 double gx_rb_f64(gx_rbuf *r) {
-  const gx_u8 *q = gx_rb_take(r, 8); uint64_t u = 0; double d; int i;
+  const gx_u8 *q = gx_rb_take(r, 8); gx_u8 t[8]; double d; int i;
   if (!q) return 0;
-  for (i = 0; i < 8; i++) u |= (uint64_t)q[i] << (8 * i);
-  memcpy(&d, &u, 8); return d;
+  for (i = 0; i < 8; i++) t[i] = gx_is_little() ? q[i] : q[7 - i];
+  memcpy(&d, t, 8); return d;
 }
 int gx_rb_pstr(gx_rbuf *r, char *out, gx_u32 outcap) {
   gx_u8 n = gx_rb_u8(r); const gx_u8 *q = gx_rb_take(r, n);

@@ -32,6 +32,11 @@ static double numat(const char *ref) {
   return x->num;
 }
 static int near_(double a, double b) { return fabs(a - b) < 1e-9; }
+static void show(int line, const char *what, double got, double want) {
+  /* prints what the device computed, so a failure says more than "FAIL" */
+  printf("  line %d %s: got %.12g want %.12g\n", line, what, got, want);
+}
+#define NEAR(ref, want) do { double g_ = numat(ref); checks++; if (!near_(g_, (want))) { fails++; show(__LINE__, ref, g_, (want)); } } while (0)
 
 static void numf(const char *code, double v, char *out) {
   gx_wbuf w; unsigned n;
@@ -63,17 +68,26 @@ int main(void) {
   F("D3", "SQRT(2)");
   gx_grid_recalc(G);
 
-  CHECK(near_(numat("A1"), 7.0));
-  CHECK(near_(numat("A2"), 4.0));
-  CHECK(near_(numat("A3"), 64.0));
-  CHECK(near_(numat("A4"), 2.5));
-  CHECK(near_(numat("A5"), 1.01));
-  CHECK(near_(numat("C1"), 60.0));
-  CHECK(near_(numat("C2"), 20.0));
-  CHECK(near_(numat("C3"), 1.0));
-  CHECK(near_(numat("C4"), 30.0));
-  CHECK(near_(numat("D2"), 10000000000.0));
-  CHECK(near_(numat("D3"), 1.4142135623731));
+  NEAR("A1", 7.0);
+  NEAR("A2", 4.0);
+  NEAR("A3", 64.0);
+  NEAR("A4", 2.5);
+  NEAR("A5", 1.01);
+  NEAR("C1", 60.0);
+  NEAR("C2", 20.0);
+  NEAR("C3", 1.0);
+  NEAR("C4", 30.0);
+  NEAR("D2", 10000000000.0);
+  NEAR("D3", 1.4142135623731);
+
+  /* raw double <-> bytes: 1.0 is 00 00 00 00 00 00 F0 3F in IEEE binary64, little-endian */
+  { gx_wbuf d; gx_rbuf rb; double back; static const gx_u8 one[8] = {0,0,0,0,0,0,0xF0,0x3F};
+    gx_wb_init(&d); gx_wb_f64(&d, 1.0);
+    CHECK(d.len == 8 && memcmp(d.p, one, 8) == 0);
+    printf("1.0 bytes: %02x %02x %02x %02x %02x %02x %02x %02x\n", d.p[0], d.p[1], d.p[2], d.p[3], d.p[4], d.p[5], d.p[6], d.p[7]);
+    gx_wb_f64(&d, 7.0); gx_wb_f64(&d, 1.01); gx_rb_init(&rb, d.p, d.len); gx_rb_f64(&rb);
+    back = gx_rb_f64(&rb); CHECK(back == 7.0); back = gx_rb_f64(&rb); CHECK(back == 1.01);
+    gx_wb_free(&d); }
 
   numf("0.00", 3.14159, buf);        CHECK(strcmp(buf, "3.14") == 0);
   numf("#,##0", 1234567.0, buf);     CHECK(strcmp(buf, "1,234,567") == 0);
@@ -88,9 +102,9 @@ int main(void) {
     gx_sheet *saved = S;
     G = H; S = H->sheets[0];
     gx_grid_recalc(H);
-    CHECK(near_(numat("A1"), 7.0));
-    CHECK(near_(numat("C1"), 60.0));
-    CHECK(near_(numat("D2"), 10000000000.0));
+    NEAR("A1", 7.0);
+    NEAR("C1", 60.0);
+    NEAR("D2", 10000000000.0);
     G = H; (void)saved;
     gx_grid_free(H);
   }
