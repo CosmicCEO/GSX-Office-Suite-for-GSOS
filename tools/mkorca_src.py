@@ -22,6 +22,31 @@ def pname(fn):
     return n
 
 
+SEGS = {"gsx_base": "GXBASE", "gsx_story": "GXSTORY", "gsx_common": "GXCOMMON", "gsx_word": "GXWORD",
+        "gsx_layout": "GXLAYOUT", "gsx_grid": "GXGRID", "gsx_formula": "GXFORMULA", "gsx_deck": "GXDECK", "gsxsmoke": "GXSMOKE"}
+SPLIT = {"gsx_grid": 2, "gsx_formula": 2}      # object code per file is ~50-60 KB; a segment may not pass 64 KB
+
+
+def add_segments(stem, text):
+    """Put each file in its own code segment (ORCA/C `segment "NAME";`), splitting big files at function
+    boundaries. Needed because the 65816 linker cannot place more than 64 KB of code in one segment."""
+    name = SEGS[stem]; n = SPLIT.get(stem, 1)
+    lines = text.split("\n"); cuts = []
+    if n > 1:
+        cand = [i for i in range(1, len(lines)) if lines[i - 1] == "}" and lines[i] and lines[i][0] not in " \t#/}"]
+        for k in range(1, n):
+            target = len(lines) * k // n
+            cuts.append(min(cand, key=lambda i: abs(i - target)))
+    out = []
+    for i, ln in enumerate(lines):
+        if i in cuts: out.append('segment "%s%d";' % (name[:9], cuts.index(i) + 2))
+        out.append(ln)
+    # first segment statement goes after the leading #include lines so the headers stay plain
+    last_inc = max((i for i, l in enumerate(out[:40]) if l.startswith("#include")), default=-1)
+    out.insert(last_inc + 1, 'segment "%s";' % name)
+    return "\n".join(out)
+
+
 def stage(text):
     def inc(m): return '#include "%s"' % pname(m.group(1))
     text = re.sub(r'#include "([a-z_]+\.(?:h|inc))"', inc, text)
@@ -32,7 +57,7 @@ def stage(text):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out", required=True); ap.add_argument("--image")
+    ap.add_argument("--out", required=True); ap.add_argument("--image"); ap.add_argument("--volume", default="GSX.SRC")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     files = []   # (staged name, type, aux)
@@ -42,7 +67,10 @@ def main():
         fn = os.path.basename(p)
         if fn == "gsxsmoke.c": name = "GSXSMOKE.CC"
         else: name = pname(fn)
-        open(os.path.join(a.out, name), "w", newline="").write(stage(open(p).read()))
+        text = open(p).read()
+        stem = fn[:-2] if fn.endswith(".c") else None
+        if stem in SEGS: text = add_segments(stem, text)
+        open(os.path.join(a.out, name), "w", newline="").write(stage(text))
         files.append((name, "B0", "0008"))
     objs = [pname(c + ".c")[:-3] for c in CORE]        # GSXBASE etc. (no extension)
     # Plain commands only: no comments and no dashed echo text (the shell reads a leading '-' as a flag).
@@ -61,7 +89,7 @@ def main():
         for n, t, x in files: m.write("file %s /%s %s %s\n" % (n, n, t, x))
     print("staged %d files in %s" % (len(files), a.out))
     if a.image:
-        subprocess.check_call([sys.executable, os.path.join(ROOT, "tools", "mkprodos.py"), "--volume", "GSX.SRC", "--size", "8M",
+        subprocess.check_call([sys.executable, os.path.join(ROOT, "tools", "mkprodos.py"), "--volume", a.volume, "--size", "8M",
                                "--manifest", man, "--out", a.image.replace(".2mg", ".po"), "--2mg", a.image])
         subprocess.check_call([sys.executable, os.path.join(ROOT, "tools", "mkprodos.py"), "--verify", a.image, "--list"])
 
