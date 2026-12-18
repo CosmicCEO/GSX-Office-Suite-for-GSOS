@@ -95,7 +95,8 @@ class T(unittest.TestCase):
         sh = {x.placeholder_format.type: x.text_frame.text for x in o.slides[0].shapes if x.is_placeholder}
         self.assertIn("Hello", sh.values()); self.assertIn("one\ntwo", sh.values())
         self.assertIn("Cover", [x.text_frame.text for x in o.slides[1].shapes if x.is_placeholder])
-        # notes survive inside GSX even though the MVP does not write them back to PPTX
+        self.assertEqual(o.slides[0].notes_slide.notes_text_frame.text, "note")     # notes are written back
+        self.assertFalse(o.slides[1].has_notes_slide)
         self.conv_txt = conv("export", self.p("o.gsx"), self.p("o.gsxt")); self.assertIn("NOTES\tnote", open(self.p("o.gsxt")).read())
 
     def test_csv_txt(self):
