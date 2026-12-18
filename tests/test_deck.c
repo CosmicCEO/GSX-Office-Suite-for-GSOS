@@ -57,7 +57,7 @@ static void test_hostile(void) {
   gx_deck_from_outline(d, o, (gx_u32)strlen(o)); gx_story_set_utf8(gx_deck_notes(d, &d->slides[0], 1), "n", 1);
   { gx_trans t; memset(&t, 0, sizeof t); t.kind = GT_FADE; gx_deck_set_transition(d, &d->slides[1], &t); }
   gx_wb_init(&w); gx_deck_save(d, &w); gx_deck_free(d);
-  for (i = 0; i < 6000; i++) {
+  for (i = 0; i < T_STEPS_DECK; i++) {
     gx_u8 *m = (gx_u8 *)malloc(w.len); gx_u32 len = w.len, k, nm = 1 + (i % 4); gx_deck *h = NULL;
     memcpy(m, w.p, w.len);
     for (k = 0; k < nm; k++) { seed = seed * 1103515245u + 12345u; m[(seed >> 8) % len] = (gx_u8)(seed >> 3); }

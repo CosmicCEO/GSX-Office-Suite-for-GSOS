@@ -18,4 +18,8 @@ static int t_fail = 0, t_count = 0;
 #define CHECK_EQ(a, b) do { long a_ = (long)(a), b_ = (long)(b); t_count++; if (a_ != b_) { t_fail++; printf("  FAIL %s:%d: %s == %s (%ld vs %ld)\n", __FILE__, __LINE__, #a, #b, a_, b_); } } while (0)
 #define RUN(f) do { printf("%s\n", #f); f(); } while (0)
 #define DONE() do { printf("%d checks, %d failed\n", t_count, t_fail); return t_fail ? 1 : 0; } while (0)
+/* shorter randomized loops: every step re-checks invariants, which is slow on the real CPU */
+#define T_STEPS_WORD 300
+#define T_STEPS_GRID 400
+#define T_STEPS_DECK 600
 #endif

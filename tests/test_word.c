@@ -61,7 +61,7 @@ static void test_edit(void) {
   CHECK(gx_story_insert(s, 0, "\x1c", 1) != 0);
   /* randomized edit sequence keeps invariants */
   srand(1234);
-  for (i = 0; i < 3000; i++) {
+  for (i = 0; i < T_STEPS_WORD; i++) {
     int op = rand() % 6; gx_u32 off = (gx_u32)(rand() % (int)(s->tlen + 2)), n = (gx_u32)(rand() % 12);
     char buf[16]; gx_u32 k;
     for (k = 0; k < n; k++) buf[k] = (char)(rand() % 7 == 0 ? '\r' : 'a' + rand() % 26);

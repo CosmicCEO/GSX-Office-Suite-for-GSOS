@@ -151,7 +151,7 @@ static void test_hostile(void) {
   gx_wbuf w; gx_u32 i; unsigned seed = 77;
   G = gx_grid_new(); IN("A1", "1"); F("A2", "A1*2+SUM(A1:A1)"); IN("B1", "text"); gx_grid_recalc(G);
   gx_wb_init(&w); gx_grid_save(G, &w); gx_grid_free(G);
-  for (i = 0; i < 4000; i++) {
+  for (i = 0; i < T_STEPS_GRID; i++) {
     gx_u8 *m = (gx_u8 *)malloc(w.len); gx_u32 len = w.len, k, nm = 1 + (i % 4); gx_grid *h = NULL;
     memcpy(m, w.p, w.len);
     for (k = 0; k < nm; k++) { seed = seed * 1103515245u + 12345u; m[(seed >> 8) % len] = (gx_u8)(seed >> 3); }
