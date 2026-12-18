@@ -5,3 +5,4 @@ tests/test_deck
 build/
 __pycache__/
 *.pyc
+tests/test_fuzz
