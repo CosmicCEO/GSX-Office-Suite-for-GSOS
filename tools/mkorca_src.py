@@ -23,7 +23,7 @@ def pname(fn):
 
 
 SEGS = {"gsx_base": "GXBASE", "gsx_story": "GXSTORY", "gsx_common": "GXCOMMON", "gsx_word": "GXWORD",
-        "gsx_layout": "GXLAYOUT", "gsx_grid": "GXGRID", "gsx_formula": "GXFORMULA", "gsx_deck": "GXDECK", "gsxsmoke": "GXSMOKE", "test_word": "GXTWORD", "test_grid": "GXTGRID", "test_deck": "GXTDECK"}
+        "gsx_layout": "GXLAYOUT", "gsx_grid": "GXGRID", "gsx_formula": "GXFORMULA", "gsx_deck": "GXDECK", "gsxsmoke": "GXSMOKE", "gsxview": "GXVIEW", "test_word": "GXTWORD", "test_grid": "GXTGRID", "test_deck": "GXTDECK"}
 SPLIT = {"gsx_grid": 2, "gsx_formula": 2}      # object code per file is ~50-60 KB; a segment may not pass 64 KB
 
 
@@ -85,6 +85,11 @@ def main():
         lines += ["echo compiling %s" % o.lower(), "compile %s.cc keep=%s" % (o.lower(), o.lower())]
     lines += ["echo compiling gsxsmoke", "compile gsxsmoke.cc keep=gsxsmoke"]
     lines += ["echo linking", "link gsxsmoke " + " ".join(o.lower() for o in objs) + " keep=gsxsmoke.exe", "echo done"]
+    vtxt = add_segments("gsxview", open(os.path.join(ROOT, "platform", "gsxview.c")).read())
+    open(os.path.join(a.out, "GSXVIEW.CC"), "w", newline="").write(stage(vtxt)); files.append(("GSXVIEW.CC", "B0", "0008"))
+    vl = ["echo compiling gsxview", "compile gsxview.cc keep=gsxview",
+          "link gsxview " + " ".join(o.lower() for o in objs) + " keep=gsxview", "echo done"]
+    open(os.path.join(a.out, "BUILDVIEW"), "w", newline="").write("\r".join(vl) + "\r"); files.append(("BUILDVIEW", "B0", "0006"))
     tl = []
     for t in ("tword", "tgrid", "tdeck"):
         tl += ["echo compiling " + t, "compile %s.cc keep=%s" % (t, t), "link %s %s keep=%s.exe" % (t, " ".join(o.lower() for o in objs), t)]

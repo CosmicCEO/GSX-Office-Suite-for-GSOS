@@ -85,6 +85,14 @@ The open-source **Craft apps** by ArtCraft ([WordCraft](https://github.com/story
 
 Clean-room note: no code or assets from AppleWorks GS or other proprietary products are used or copied.
 
+## UI mockup
+
+A design reference for the look and feel (640 mode, black, white and two grays, menus and Apple-key shortcuts, no toolbar). These are pictures of static HTML pages, not the running app. The HTML sources are in [`docs/mockup/`](docs/mockup/) and the decisions behind them are in [`docs/ui-decisions.md`](docs/ui-decisions.md).
+
+| Word (Style menu) | Grid (Number Format) | Slides (Transition) |
+|---|---|---|
+| ![Word mockup](docs/mockup/word.png) | ![Grid mockup](docs/mockup/grid.png) | ![Slides mockup](docs/mockup/slides.png) |
+
 ## Build order
 
 1. Core and text engine, plus the GSX format
