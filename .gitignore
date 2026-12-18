@@ -6,3 +6,4 @@ build/
 __pycache__/
 *.pyc
 tests/test_fuzz
+tests/test_f64

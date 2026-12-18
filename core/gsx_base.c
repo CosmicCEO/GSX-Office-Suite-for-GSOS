@@ -1,6 +1,7 @@
 #include "gsx_base.h"
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 
 const gx_u8 GX_MAGIC[8] = {0x89, 'G', 'S', 'X', 0x0D, 0x0A, 0x1A, 0x0A};
 
@@ -64,13 +65,23 @@ void gx_wb_pstr(gx_wbuf *w, const char *s) {
   gx_wb_u8(w, (gx_u8)n); gx_wb_bytes(w, s, (gx_u32)n);
 }
 void gx_wb_lstr(gx_wbuf *w, const void *d, gx_u32 n) { gx_wb_vu(w, n); gx_wb_bytes(w, d, n); }
-/* IEEE binary64 <-> 8 little-endian bytes without 64-bit integer arithmetic (16-bit-int compilers such as
- * ORCA/C handle it poorly): copy the bytes, reversing them on a big-endian host. */
-static int gx_is_little(void) { gx_u16 one = 1; return *(const gx_u8 *)&one == 1; }
+/* IEEE binary64 <-> 8 little-endian bytes, by arithmetic only. A byte copy of a double is not portable: ORCA/C
+ * passes doubles in the wider SANE extended form, so the bytes at &v are not IEEE (seen on a real run: 1.0 came
+ * out as 00 00 00 00 00 00 00 80). frexp/ldexp/floor work on the value, whatever its in-memory layout.
+ * Negative zero is written as positive zero. NaN is written as a quiet NaN and read back as 0. */
 void gx_wb_f64(gx_wbuf *w, double v) {
-  gx_u8 t[8], b[8]; int i;
-  memcpy(t, &v, 8);
-  for (i = 0; i < 8; i++) b[i] = gx_is_little() ? t[i] : t[7 - i];
+  gx_u8 b[8]; int i, neg = 0, be = 0, e = 0; double f = 0.0, m, q;
+  for (i = 0; i < 8; i++) b[i] = 0;
+  if (v != v) { b[7] = 0x7F; b[6] = 0xF8; gx_wb_bytes(w, b, 8); return; }
+  if (v < 0.0) { neg = 1; v = -v; }
+  if (v - v != 0.0) { be = 0x7FF; }                         /* infinity */
+  else if (v != 0.0) {
+    m = frexp(v, &e); be = e + 1022;
+    if (be >= 1) f = ldexp(m * 2.0 - 1.0, 52); else { be = 0; f = ldexp(v, 1074); }   /* normal / subnormal */
+  }
+  for (i = 0; i < 6; i++) { q = floor(f / 256.0); b[i] = (gx_u8)(int)(f - q * 256.0); f = q; }
+  b[6] = (gx_u8)(((int)f & 15) | ((be & 15) << 4));
+  b[7] = (gx_u8)((neg ? 0x80 : 0) | (be >> 4));
   gx_wb_bytes(w, b, 8);
 }
 
@@ -102,10 +113,15 @@ gx_u32 gx_rb_vu(gx_rbuf *r) {
   r->err = GX_E_FORMAT; return 0;
 }
 double gx_rb_f64(gx_rbuf *r) {
-  const gx_u8 *q = gx_rb_take(r, 8); gx_u8 t[8]; double d; int i;
+  const gx_u8 *q = gx_rb_take(r, 8); double f = 0.0, v; int i, be, neg;
   if (!q) return 0;
-  for (i = 0; i < 8; i++) t[i] = gx_is_little() ? q[i] : q[7 - i];
-  memcpy(&d, t, 8); return d;
+  neg = q[7] >> 7; be = ((q[7] & 0x7F) << 4) | (q[6] >> 4);
+  for (i = 5; i >= 0; i--) f = f * 256.0 + (double)q[i];
+  f += (double)(q[6] & 15) * 281474976710656.0;             /* bits 48..51 */
+  if (be == 0x7FF) v = (f == 0.0) ? HUGE_VAL : 0.0;
+  else if (be == 0) v = ldexp(f, -1074);
+  else v = ldexp(f + 4503599627370496.0, be - 1075);
+  return neg ? -v : v;
 }
 int gx_rb_pstr(gx_rbuf *r, char *out, gx_u32 outcap) {
   gx_u8 n = gx_rb_u8(r); const gx_u8 *q = gx_rb_take(r, n);
