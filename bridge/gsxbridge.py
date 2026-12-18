@@ -202,7 +202,8 @@ def gsxt_to_docx(gsxt, path):
         z.writestr("word/document.xml", doc); z.writestr("word/styles.xml", styles)
 
 # ================= XLSX =================
-BUILTIN_FMT = {0: "General", 1: "0", 2: "0.00", 3: "#,##0", 4: "#,##0.00", 9: "0%", 10: "0.00%"}
+BUILTIN_FMT = {0: "General", 1: "0", 2: "0.00", 3: "#,##0", 4: "#,##0.00", 9: "0%", 10: "0.00%",
+               14: "m/d/yyyy", 15: "d-mmm-yy", 16: "d-mmm", 17: "mmm-yy", 18: "h:mm AM/PM", 19: "h:mm:ss AM/PM", 20: "h:mm", 21: "h:mm:ss", 22: "m/d/yyyy h:mm", 45: "mm:ss", 46: "[h]:mm:ss"}
 def col_name(c):
     s = ""; c += 1
     while c: c, r = divmod(c - 1, 26); s = chr(65 + r) + s
@@ -248,8 +249,8 @@ def xlsx_to_gsxt(path, loss):
                 code = fmts.get(fid, BUILTIN_FMT.get(fid))
                 if fid and code is None: loss.add("number-format", "builtin id %d" % fid)
                 elif code and code != "General":
-                    if re.search(r"[ymdhs]{1,}", re.sub(r'"[^"]*"|\\.|\[[^\]]*\]', "", code), re.I) and not re.search(r"E[+-]", code):
-                        loss.add("number-format", "date/time %s shown as number" % code)
+                    if "[" in re.sub(r'"[^"]*"|\\.', "", code) and re.search(r"\[[hms]", code, re.I):
+                        loss.add("number-format", "elapsed-time %s shown as number" % code)
                     else: out.append("F\t%s\t%s" % (ref, esc(code)))
                 if f is not None and (f.text or f.get("t") == "shared"):
                     if f.get("t") in ("shared", "array") and not f.text: loss.add("formula", "shared formula body missing"); 

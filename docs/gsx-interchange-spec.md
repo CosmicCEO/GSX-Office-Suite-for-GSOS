@@ -197,7 +197,7 @@ GRID (GROUP)
 | 4 error | `u8` (0 #DIV/0!, 1 #N/A, 2 #NAME?, 3 #NULL!, 4 #NUM!, 5 #REF!, 6 #VALUE!) |
 | 5 formula | `vu tokenLen`, tokens, cached value (a type 1–4 record without styling) |
 
-**Formula tokens (RPN, stack-based):** `0x01 f64`, `0x02 vu sstrIdx`, `0x03 {u16 col, u16 row, u8 absFlags}` (cell ref), `0x04 {ref, ref}` (range), `0x05 {u16 funcId, u8 argc}`, `0x06 {pstr name, u8 argc}` (function by name, **evaluates to #NAME?** but round-trips), operators `0x10..0x1F` (+ − × ÷ ^ & comparison…, unary −, %). Function ids come from a published registry; v0.1 supports a core set (arithmetic, SUM/AVERAGE/MIN/MAX/COUNT, IF/AND/OR/NOT, ROUND family, text basics, simple lookup; no date functions in v0.1). Cross-sheet refs add a `u8 sheetIdx` token prefix. Tables-as-ranges and structured references are flattened to plain ranges by the bridge.
+**Formula tokens (RPN, stack-based):** `0x01 f64`, `0x02 vu sstrIdx`, `0x03 {u16 col, u16 row, u8 absFlags}` (cell ref), `0x04 {ref, ref}` (range), `0x05 {u16 funcId, u8 argc}`, `0x06 {pstr name, u8 argc}` (function by name, **evaluates to #NAME?** but round-trips), operators `0x10..0x1F` (+ − × ÷ ^ & comparison…, unary −, %). Function ids come from a published registry; v0.1 supports a core set (arithmetic, SUM/AVERAGE/MIN/MAX/COUNT, IF/AND/OR/NOT, ROUND family, text basics, simple lookup; no date functions in v0.1; number formats do cover date and time codes, shown from the Excel 1900 serial system, display only). Cross-sheet refs add a `u8 sheetIdx` token prefix. Tables-as-ranges and structured references are flattened to plain ranges by the bridge.
 
 Cached values are always present so a file opens instantly and a bridge can show results without recomputing.
 

@@ -205,8 +205,80 @@ static void general_text(double v, gx_wbuf *w) {
   gx_wb_bytes(w, b, (gx_u32)strlen(b));
 }
 
+
+/* ---- date/time formats: serial numbers in the Excel 1900 system (serial 1 = 1900-01-01, serial 60 = the
+ * fictional 1900-02-29, serial 61 = 1900-03-01). Display only: there are no date functions. ---- */
+static int fmt_is_date(const char *s) {
+  for (; *s; s++) {
+    if (*s == '"') { s++; while (*s && *s != '"') s++; if (!*s) break; continue; }
+    if (*s == '\\' || *s == '_' || *s == '*') { if (!s[1]) break; s++; continue; }
+    if (*s == '[') { while (*s && *s != ']') s++; if (!*s) break; continue; }
+    if (strchr("yYmMdDhHsS", *s)) return 1;
+  }
+  return 0;
+}
+static void civil_from_days(long z, long *y, int *m, int *d) {   /* z = days since 1970-01-01 */
+  long era, doe, yoe, doy, mp;
+  z += 719468L; era = (z >= 0 ? z : z - 146096L) / 146097L; doe = z - era * 146097L;
+  yoe = (doe - doe / 1460 + doe / 36524L - doe / 146096L) / 365; *y = yoe + era * 400;
+  doy = doe - (365 * yoe + yoe / 4 - yoe / 100); mp = (5 * doy + 2) / 153;
+  *d = (int)(doy - (153 * mp + 2) / 5 + 1); *m = (int)(mp < 10 ? mp + 3 : mp - 9); if (*m <= 2) (*y)++;
+}
+static int ci_prefix(const char *s, const char *pre) {
+  while (*pre) { char a = *s, b = *pre; if (a >= 'A' && a <= 'Z') a = (char)(a + 32); if (b >= 'A' && b <= 'Z') b = (char)(b + 32); if (a != b) return 0; s++; pre++; }
+  return 1;
+}
+static int date_text(const char *fmt, double v, gx_wbuf *w) {
+  static const char *MON[12] = {"January","February","March","April","May","June","July","August","September","October","November","December"};
+  static const char *DAY[7] = {"Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"};
+  long days, y = 1900; long secs; int mo = 1, dd = 0, wd, hh, mi, ss, ampm = 0, last_h = 0; char b[24]; const char *p;
+  if (!(v >= 0.0) || v >= 2958466.0) { gx_wb_bytes(w, "#NUM!", 5); return w->err; }
+  days = (long)floor(v); secs = (long)floor((v - (double)days) * 86400.0 + 0.5);
+  if (secs >= 86400L) { days++; secs -= 86400L; }
+  if (days < 61) {
+    if (days == 0) { mo = 1; dd = 0; } else if (days <= 31) { mo = 1; dd = (int)days; } else if (days <= 59) { mo = 2; dd = (int)(days - 31); } else { mo = 2; dd = 29; }
+  } else civil_from_days(days - 25569L, &y, &mo, &dd);
+  wd = (int)(((days - 1) % 7 + 7) % 7);
+  hh = (int)(secs / 3600); mi = (int)((secs / 60) % 60); ss = (int)(secs % 60);
+  for (p = fmt; *p; p++) if (ci_prefix(p, "am/pm") || ci_prefix(p, "a/p")) { ampm = 1; break; }
+  for (p = fmt; *p; p++) {
+    char ch = *p; int run = 1;
+    if (ch == '"') { const char *q = ++p; while (*q && *q != '"') q++; gx_wb_bytes(w, p, (gx_u32)(q - p)); p = q; if (!*p) break; continue; }
+    if (ch == '\\') { if (p[1]) { p++; gx_wb_u8(w, (gx_u8)*p); } continue; }
+    if (ch == '_') { if (p[1]) p++; gx_wb_u8(w, ' '); continue; }
+    if (ch == '*') { if (p[1]) p++; continue; }
+    if (ch == '[') { while (*p && *p != ']') p++; if (!*p) break; continue; }
+    if (ci_prefix(p, "am/pm")) { gx_wb_bytes(w, hh >= 12 ? "PM" : "AM", 2); p += 4; last_h = 0; continue; }
+    if (ci_prefix(p, "a/p")) { gx_wb_u8(w, hh >= 12 ? 'P' : 'A'); p += 2; last_h = 0; continue; }
+    if (strchr("yYmMdDhHsS", ch)) {
+      char lc = (char)(ch | 32);
+      while (p[run] == ch) run++;
+      p += run - 1;
+      switch (lc) {
+        case 'y': if (run >= 3) snprintf(b, sizeof b, "%04ld", y); else snprintf(b, sizeof b, "%02ld", y % 100); gx_wb_bytes(w, b, (gx_u32)strlen(b)); last_h = 0; break;
+        case 'd':
+          if (run <= 2) { snprintf(b, sizeof b, run == 1 ? "%d" : "%02d", dd); gx_wb_bytes(w, b, (gx_u32)strlen(b)); }
+          else { const char *n = DAY[wd]; gx_wb_bytes(w, n, (gx_u32)(run == 3 ? 3 : strlen(n))); }
+          last_h = 0; break;
+        case 'h': { int h = hh; if (ampm) { h %= 12; if (!h) h = 12; } snprintf(b, sizeof b, run == 1 ? "%d" : "%02d", h); gx_wb_bytes(w, b, (gx_u32)strlen(b)); last_h = 1; break; }
+        case 's': snprintf(b, sizeof b, run == 1 ? "%d" : "%02d", ss); gx_wb_bytes(w, b, (gx_u32)strlen(b)); last_h = 0; break;
+        default: {   /* 'm': minutes after an hour or before seconds, otherwise month */
+          int minute = last_h; const char *q = p + 1;
+          if (!minute) { while (*q && !strchr("yYmMdDhHsS", *q)) { if (*q == '"') { q++; while (*q && *q != '"') q++; if (!*q) break; } q++; } minute = (*q == 's' || *q == 'S'); }
+          if (minute) { snprintf(b, sizeof b, run == 1 ? "%d" : "%02d", mi); gx_wb_bytes(w, b, (gx_u32)strlen(b)); }
+          else if (run <= 2) { snprintf(b, sizeof b, run == 1 ? "%d" : "%02d", mo); gx_wb_bytes(w, b, (gx_u32)strlen(b)); }
+          else { const char *n = MON[mo - 1]; gx_wb_bytes(w, n, (gx_u32)(run == 3 ? 3 : run == 5 ? 1 : strlen(n))); }
+          last_h = 0; break; }
+      }
+      continue;
+    }
+    gx_wb_u8(w, (gx_u8)ch);
+  }
+  return w->err;
+}
+
 int gx_numfmt(const char *code, double v, gx_wbuf *w) {
-  char sec[3][128]; int nsec = 0; size_t i = 0, k = 0; int inq = 0; const char *use; int neg = v < 0, showminus = 0;
+  char sec[3][128]; int nsec = 0; size_t i = 0, k = 0; int inq = 0; const char *use; int neg = v < 0, showminus = 0; double v0 = v;
   if (!code || !*code || !strcmp(code, "General")) { general_text(v, w); return w->err; }
   memset(sec, 0, sizeof sec);
   for (i = 0; code[i]; i++) {
@@ -218,6 +290,7 @@ int gx_numfmt(const char *code, double v, gx_wbuf *w) {
   if (neg && nsec >= 2) { use = sec[1]; v = -v; }
   else if (v == 0 && nsec >= 3) use = sec[2];
   else { use = sec[0]; if (neg) { showminus = 1; v = -v; } }
+  if (fmt_is_date(use)) return date_text(use, v0, w);
   {
     char prefix[128], suffix[128]; size_t pl = 0, sl = 0; int seen_digit = 0, seen_dot = 0, thousands = 0, pct = 0, int_min = 0, dec_min = 0, dec_max = 0, after_digits = 0;
     char ip[420], fp[64]; int zeroflag; gx_wbuf tmp; const char *p;

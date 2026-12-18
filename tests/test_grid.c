@@ -18,6 +18,17 @@ static char *disp(const char *ref) {
 }
 static char *numf(const char *code, double v) { static char b[128]; gx_wbuf w; gx_wb_init(&w); gx_numfmt(code, v, &w); { size_t n = w.len < 127 ? w.len : 127; if (n) memcpy(b, w.p, n); b[n] = 0; } gx_wb_free(&w); return b; }
 
+static void test_dates(void) {
+  CHECK(!strcmp(numf("yyyy-mm-dd", 45658), "2025-01-01")); CHECK(!strcmp(numf("yyyy-mm-dd", 36526), "2000-01-01")); CHECK(!strcmp(numf("yyyy-mm-dd", 44197), "2021-01-01"));
+  CHECK(!strcmp(numf("m/d/yy", 45658), "1/1/25")); CHECK(!strcmp(numf("mmm d, yyyy", 45658), "Jan 1, 2025")); CHECK(!strcmp(numf("mmmm", 45658), "January"));
+  CHECK(!strcmp(numf("dddd", 45658), "Wednesday")); CHECK(!strcmp(numf("ddd", 36526), "Sat")); CHECK(!strcmp(numf("ddd", 1), "Sun"));
+  CHECK(!strcmp(numf("yyyy-mm-dd", 60), "1900-02-29")); CHECK(!strcmp(numf("yyyy-mm-dd", 61), "1900-03-01")); CHECK(!strcmp(numf("yyyy-mm-dd", 1), "1900-01-01")); CHECK(!strcmp(numf("ddd", 61), "Thu"));
+  CHECK(!strcmp(numf("yyyy-mm-dd", 2958465), "9999-12-31")); CHECK(!strcmp(numf("yyyy-mm-dd", 2958466), "#NUM!")); CHECK(!strcmp(numf("yyyy-mm-dd", -1), "#NUM!"));
+  CHECK(!strcmp(numf("yyyy-mm-dd hh:mm", 45658.5), "2025-01-01 12:00")); CHECK(!strcmp(numf("h:mm AM/PM", 0.75), "6:00 PM")); CHECK(!strcmp(numf("h:mm AM/PM", 0.0), "12:00 AM"));
+  CHECK(!strcmp(numf("hh:mm:ss", 86399.0 / 86400.0), "23:59:59")); CHECK(!strcmp(numf("hh:mm:ss", 0.9999999999), "00:00:00")); CHECK(!strcmp(numf("mm:ss", 90.0 / 86400.0), "01:30"));
+  CHECK(!strcmp(numf("d \"of\" mmmm", 45658), "1 of January")); CHECK(!strcmp(numf("0.00", 3.14159), "3.14"));
+  CHECK(!strcmp(numf("yyyy-mm-dd;@", 45658), "2025-01-01"));
+}
 static void test_arith(void) {
   G = gx_grid_new();
   F("A1", "1+2*3"); F("A2", "-2^2"); F("A3", "2^3^2"); F("A4", "(1+2)*3"); F("A5", "10/4"); F("A6", "5%"); F("A7", "2*3%"); F("A8", "1/0"); F("A9", "10-3-2");
@@ -150,4 +161,4 @@ static void test_hostile(void) {
   }
   gx_wb_free(&w); CHECK(1);
 }
-int main(void) { RUN(test_arith); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }
+int main(void) { RUN(test_arith); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }

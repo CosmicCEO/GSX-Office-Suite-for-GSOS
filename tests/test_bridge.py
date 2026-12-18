@@ -79,10 +79,17 @@ class T(unittest.TestCase):
         self.assertIn("E1:F2", [str(m) for m in s.merged_cells.ranges]); self.assertEqual(v["Two"]["A1"].value, 61.5)
 
     @unittest.skipUnless(HAVE, "reference libraries not installed")
-    def test_xlsx_dates_reported(self):
+    def test_xlsx_dates_roundtrip(self):
         import datetime
-        wb = openpyxl.Workbook(); wb.active["A1"] = datetime.date(2024, 1, 2); wb.save(self.p("in.xlsx"))
-        loss = B.to_gsx(self.p("in.xlsx"), self.p("o.gsx")); self.assertTrue(any(l.startswith("number-format") for l in loss), loss)
+        wb = openpyxl.Workbook(); ws = wb.active; ws["A1"] = datetime.date(2024, 1, 2); ws["A2"] = datetime.datetime(2024, 1, 2, 18, 30)
+        ws["A2"].number_format = "yyyy-mm-dd hh:mm"; ws["A3"] = 0.75; ws["A3"].number_format = "[h]:mm:ss"; wb.save(self.p("in.xlsx"))
+        loss = B.to_gsx(self.p("in.xlsx"), self.p("o.gsx"))
+        self.assertFalse(any("date/time" in l for l in loss), loss)            # dates are kept now
+        self.assertTrue(any(l.startswith("number-format") and "elapsed" in l for l in loss), loss)   # [h]:mm:ss is not supported
+        B.from_gsx(self.p("o.gsx"), self.p("out.xlsx"))
+        w2 = openpyxl.load_workbook(self.p("out.xlsx")).active
+        self.assertEqual(w2["A1"].value, datetime.datetime(2024, 1, 2)); self.assertEqual(w2["A2"].value, datetime.datetime(2024, 1, 2, 18, 30))
+        self.assertEqual(w2["A2"].number_format, "yyyy-mm-dd hh:mm")
 
     @unittest.skipUnless(HAVE, "reference libraries not installed")
     def test_pptx(self):
