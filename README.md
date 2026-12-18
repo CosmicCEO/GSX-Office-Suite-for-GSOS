@@ -8,12 +8,13 @@ A concept for a **native office suite for the Apple IIgs** (65816 CPU, GS/OS) bu
 
 | Piece | Where | Check |
 |---|---|---|
-| Portable C core: GSX container, Word story engine, layout, tables, Grid (formulas, number formats, CSV, sort), Deck (slides, notes, transitions, outline import) | `core/` | `make check`: 3 suites (364 + 279 + 53 checks) under ASan/UBSan, including loader mutation fuzzing |
+| Portable C core: GSX container, Word story engine, layout, tables, Grid (formulas, number formats, CSV, sort), Deck (slides, notes, transitions, outline import) | `core/` | `make check`: 4 suites (364 + 279 + 53 + 5 checks) under ASan/UBSan, including random-byte and mutation fuzzing of every loader and the formula parser |
 | `gsxconv` CLI (GSX <-> `gsxt` text, see `docs/gsxt.md`) | `tools/gsxconv.c` | `make build/gsxconv`, used by the bridge tests |
 | Host bridge: docx/xlsx/pptx/csv/txt <-> GSX with loss report (`xRPT` chunk + `.loss.txt`) | `bridge/gsxbridge.py` (stdlib only) | `tests/test_bridge.py`, cross-checked by reading its output with python-docx, openpyxl and python-pptx |
+| Toolbox front end sketch | `platform/gsxword.c` | **None: never compiled.** Written from memory of the Toolbox; needs ORCA/C and CiderGS (see `platform/README.md`) |
 | ProDOS image builder (`.po`/`.hdv` + `.2mg`, up to 32 MiB) and verifier | `tools/mkprodos.py` | `tests/test_prodos.py`: round trips, tree files, subdirectories, corruption detection. **Self-consistency only; not yet mounted by an independent ProDOS tool or GS/OS.** |
 
-`make check-host` runs the bridge and image tests; `make disk` builds `build/gsx-office.po` and `.2mg` with sample documents. Bridge MVP limits: Word keeps paragraphs, headings, bold/italic/underline, centre alignment and simple tables; Grid keeps values, formulas the core can parse, number formats and merges; Deck keeps title/body/notes text and transition kind. PPTX export does not yet write speaker notes. The bridge is Python stdlib, not the Rust/Craft libraries described below; swapping in craft-libs remains the plan for fidelity.
+`make check-host` runs the bridge and image tests; `make disk` builds `build/gsx-office.po` and `.2mg` with sample documents. Bridge MVP limits: Word keeps paragraphs, headings, bold/italic/underline, centre alignment and simple tables; Grid keeps values, formulas the core can parse, number formats and merges; Deck keeps title/body/notes text and transition kind. PPTX export does not yet write speaker notes. Test target for on-device work is the CiderGS emulator on the lab Mac (not yet reachable from the session that wrote this). The bridge is Python stdlib, not the Rust/Craft libraries described below; swapping in craft-libs remains the plan for fidelity.
 
 ## Why this is feasible
 
