@@ -45,14 +45,12 @@ def main():
         open(os.path.join(a.out, name), "w", newline="").write(stage(open(p).read()))
         files.append((name, "B0", "0008"))
     objs = [pname(c + ".c")[:-3] for c in CORE]        # GSXBASE etc. (no extension)
-    lines = ["* COMPALL: compile every GSX core file with ORCA/C, then the smoke test",
-             "* Run from the shell:  exec compall   (the volume holding these files must be the prefix)",
-             "* [verify] command names and keep= syntax were written from memory"]
+    # Plain commands only: no comments and no dashed echo text (the shell reads a leading '-' as a flag).
+    lines = []
     for o in objs:
-        lines += ["echo --- compiling %s" % o, "compile %s.cc keep=%s" % (o.lower(), o.lower())]
-    lines += ["echo --- compiling GSXSMOKE", "compile gsxsmoke.cc keep=gsxsmoke"]
-    lines += ["echo --- linking", "link gsxsmoke " + " ".join(o.lower() for o in objs) + " keep=gsxsmoke.exe",
-              "echo --- done. run with:  gsxsmoke.exe"]
+        lines += ["echo compiling %s" % o.lower(), "compile %s.cc keep=%s" % (o.lower(), o.lower())]
+    lines += ["echo compiling gsxsmoke", "compile gsxsmoke.cc keep=gsxsmoke"]
+    lines += ["echo linking", "link gsxsmoke " + " ".join(o.lower() for o in objs) + " keep=gsxsmoke.exe", "echo done"]
     open(os.path.join(a.out, "COMPALL"), "w", newline="").write("\r".join(lines) + "\r")
     files.append(("COMPALL", "B0", "0006"))
     # Single-file variant per module so a failure in one does not hide the rest.
