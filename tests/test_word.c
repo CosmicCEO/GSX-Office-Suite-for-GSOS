@@ -41,31 +41,31 @@ static void test_worked_example(void) {   /* the spec's section 12 bytes load as
 
 static void test_edit(void) {
   gx_story *s = gx_story_new(1, 0); gx_u8 b = 1; gx_u32 i;
-  CHECK_EQ(gx_story_insert(s, 0, "hello world", 11), 0); CHECK_EQ(gx_story_check(s), 0);
-  CHECK_EQ(gx_story_format(s, 0, 5, GP_FACE, &b, 1), 0); CHECK_EQ(s->nruns, 2); CHECK_EQ(gx_story_check(s), 0);
-  CHECK_EQ(gx_story_insert(s, 5, "\rnew para\r", 10), 0); CHECK_EQ(gx_story_check(s), 0); CHECK_EQ(s->npars, 3);
-  CHECK_EQ(gx_story_par_style(s, 0, 1), 0);
-  CHECK_EQ(gx_story_delete(s, 3, 6), 0); CHECK_EQ(gx_story_check(s), 0);   /* removes the first CR: merges paragraphs */
+  T_STEP(1); CHECK_EQ(gx_story_insert(s, 0, "hello world", 11), 0); CHECK_EQ(gx_story_check(s), 0);
+  T_STEP(2); CHECK_EQ(gx_story_format(s, 0, 5, GP_FACE, &b, 1), 0); CHECK_EQ(s->nruns, 2); CHECK_EQ(gx_story_check(s), 0);
+  T_STEP(3); CHECK_EQ(gx_story_insert(s, 5, "\rnew para\r", 10), 0); CHECK_EQ(gx_story_check(s), 0); CHECK_EQ(s->npars, 3);
+  T_STEP(4); CHECK_EQ(gx_story_par_style(s, 0, 1), 0);
+  T_STEP(5); CHECK_EQ(gx_story_delete(s, 3, 6), 0); CHECK_EQ(gx_story_check(s), 0);   /* removes the first CR: merges paragraphs */
   CHECK_EQ(s->npars, 2);
   CHECK_EQ(s->pars[0].style, 1);                                         /* merged paragraph keeps the first one's style */
   /* delete everything possible: only the final CR remains */
-  CHECK_EQ(gx_story_delete(s, 0, 1000), 0); CHECK_EQ(gx_story_check(s), 0); CHECK_EQ(s->tlen, 1);
+  T_STEP(6); CHECK_EQ(gx_story_delete(s, 0, 1000), 0); CHECK_EQ(gx_story_check(s), 0); CHECK_EQ(s->tlen, 1);
   /* undo restores */
-  CHECK_EQ(gx_story_undo(s), 0); CHECK(s->tlen > 1); CHECK_EQ(gx_story_check(s), 0);
-  CHECK_EQ(gx_story_redo(s), 0); CHECK_EQ(s->tlen, 1);
+  T_STEP(7); CHECK_EQ(gx_story_undo(s), 0); CHECK(s->tlen > 1); CHECK_EQ(gx_story_check(s), 0);
+  T_STEP(8); CHECK_EQ(gx_story_redo(s), 0); CHECK_EQ(s->tlen, 1);
   /* marker bookkeeping */
-  CHECK_EQ(gx_story_insert(s, 0, "abc", 3), 0);
+  T_STEP(9); CHECK_EQ(gx_story_insert(s, 0, "abc", 3), 0);
   { gx_u8 pl[4] = {7,0,0,0}; CHECK_EQ(gx_story_insert_marker(s, 1, GM_OBJECT, pl, 4), 0); CHECK_EQ(s->nmarks, 1); CHECK_EQ(gx_story_check(s), 0);
     CHECK_EQ(gx_story_delete(s, 0, 3), 0); CHECK_EQ(s->nmarks, 0); CHECK_EQ(gx_story_check(s), 0); }
   /* a rejected marker byte in plain insert */
-  CHECK(gx_story_insert(s, 0, "\x1c", 1) != 0);
+  T_STEP(10); CHECK(gx_story_insert(s, 0, "\x1c", 1) != 0);
   /* randomized edit sequence keeps invariants */
-  srand(1234);
+  T_STEP(11); srand(1234);
   for (i = 0; i < T_STEPS_WORD; i++) {
     int op = rand() % 6; gx_u32 off = (gx_u32)(rand() % (int)(s->tlen + 2)), n = (gx_u32)(rand() % 12);
     char buf[16]; gx_u32 k;
     for (k = 0; k < n; k++) buf[k] = (char)(rand() % 7 == 0 ? '\r' : 'a' + rand() % 26);
-    s->undo_on = (i % 50 == 0);
+    T_OP(i, op, off, n); s->undo_on = (i % 50 == 0);
     switch (op) {
       case 0: case 1: gx_story_insert(s, off, buf, n); break;
       case 2: gx_story_delete(s, off, n); break;
