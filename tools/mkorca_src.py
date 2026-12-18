@@ -23,7 +23,7 @@ def pname(fn):
 
 
 SEGS = {"gsx_base": "GXBASE", "gsx_story": "GXSTORY", "gsx_common": "GXCOMMON", "gsx_word": "GXWORD",
-        "gsx_layout": "GXLAYOUT", "gsx_grid": "GXGRID", "gsx_formula": "GXFORMULA", "gsx_deck": "GXDECK", "gsxsmoke": "GXSMOKE"}
+        "gsx_layout": "GXLAYOUT", "gsx_grid": "GXGRID", "gsx_formula": "GXFORMULA", "gsx_deck": "GXDECK", "gsxsmoke": "GXSMOKE", "test_word": "GXTWORD", "test_grid": "GXTGRID", "test_deck": "GXTDECK"}
 SPLIT = {"gsx_grid": 2, "gsx_formula": 2}      # object code per file is ~50-60 KB; a segment may not pass 64 KB
 
 
@@ -49,7 +49,7 @@ def add_segments(stem, text):
 
 def stage(text):
     def inc(m): return '#include "%s"' % pname(m.group(1))
-    text = re.sub(r'#include "([a-z_]+\.(?:h|inc))"', inc, text)
+    text = re.sub(r'#include "(?:\.\./core/)?([a-z_]+\.(?:h|inc))"', inc, text)
     assert "\r" not in text
     assert all(ord(ch) < 128 for ch in text), "non-ASCII source"
     return text.replace("\n", "\r")
@@ -72,6 +72,12 @@ def main():
         if stem in SEGS: text = add_segments(stem, text)
         open(os.path.join(a.out, name), "w", newline="").write(stage(text))
         files.append((name, "B0", "0008"))
+    for t in ("test_word", "test_grid", "test_deck"):
+        tx = open(os.path.join(ROOT, "tests", t + ".c")).read()
+        tx = add_segments(t, tx.replace('#include "t.h"', '#include "T.H"'))
+        nm = "T" + t.split("_")[1].upper() + ".CC"
+        open(os.path.join(a.out, nm), "w", newline="").write(stage(tx)); files.append((nm, "B0", "0008"))
+    open(os.path.join(a.out, "T.H"), "w", newline="").write(stage(open(os.path.join(ROOT, "ondevice", "t.h")).read())); files.append(("T.H", "B0", "0008"))
     objs = [pname(c + ".c")[:-3] for c in CORE]        # GSXBASE etc. (no extension)
     # Plain commands only: no comments and no dashed echo text (the shell reads a leading '-' as a flag).
     lines = []
@@ -79,6 +85,11 @@ def main():
         lines += ["echo compiling %s" % o.lower(), "compile %s.cc keep=%s" % (o.lower(), o.lower())]
     lines += ["echo compiling gsxsmoke", "compile gsxsmoke.cc keep=gsxsmoke"]
     lines += ["echo linking", "link gsxsmoke " + " ".join(o.lower() for o in objs) + " keep=gsxsmoke.exe", "echo done"]
+    tl = []
+    for t in ("tword", "tgrid", "tdeck"):
+        tl += ["echo compiling " + t, "compile %s.cc keep=%s" % (t, t), "link %s %s keep=%s.exe" % (t, " ".join(o.lower() for o in objs), t)]
+    tl.append("echo done")
+    open(os.path.join(a.out, "TESTALL"), "w", newline="").write("\r".join(tl) + "\r"); files.append(("TESTALL", "B0", "0006"))
     open(os.path.join(a.out, "COMPALL"), "w", newline="").write("\r".join(lines) + "\r")
     files.append(("COMPALL", "B0", "0006"))
     # Single-file variant per module so a failure in one does not hide the rest.

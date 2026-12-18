@@ -69,8 +69,9 @@ void gx_wb_lstr(gx_wbuf *w, const void *d, gx_u32 n) { gx_wb_vu(w, n); gx_wb_byt
  * passes doubles in the wider SANE extended form, so the bytes at &v are not IEEE (seen on a real run: 1.0 came
  * out as 00 00 00 00 00 00 00 80). frexp/ldexp/floor work on the value, whatever its in-memory layout.
  * Negative zero is written as positive zero. NaN is written as a quiet NaN and read back as 0. */
-void gx_wb_f64(gx_wbuf *w, double v) {
+void gx_wb_f64(gx_wbuf *w, double v0) {
   gx_u8 b[8]; int i, neg = 0, be = 0, e = 0; double f = 0.0, m, q;
+  double v = v0;          /* assignment rounds an extended-precision argument to a true double */
   for (i = 0; i < 8; i++) b[i] = 0;
   if (v != v) { b[7] = 0x7F; b[6] = 0xF8; gx_wb_bytes(w, b, 8); return; }
   if (v < 0.0) { neg = 1; v = -v; }

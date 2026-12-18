@@ -81,12 +81,12 @@ int main(void) {
   NEAR("D3", 1.4142135623731);
 
   /* raw double <-> bytes: 1.0 is 00 00 00 00 00 00 F0 3F in IEEE binary64, little-endian */
-  { gx_wbuf d; gx_rbuf rb; double back; static const gx_u8 one[8] = {0,0,0,0,0,0,0xF0,0x3F};
+  { gx_wbuf d; gx_rbuf rb; double back, want101 = 1.01; static const gx_u8 one[8] = {0,0,0,0,0,0,0xF0,0x3F};
     gx_wb_init(&d); gx_wb_f64(&d, 1.0);
     CHECK(d.len == 8 && memcmp(d.p, one, 8) == 0);
     printf("1.0 bytes: %02x %02x %02x %02x %02x %02x %02x %02x\n", d.p[0], d.p[1], d.p[2], d.p[3], d.p[4], d.p[5], d.p[6], d.p[7]);
-    gx_wb_f64(&d, 7.0); gx_wb_f64(&d, 1.01); gx_rb_init(&rb, d.p, d.len); gx_rb_f64(&rb);
-    back = gx_rb_f64(&rb); CHECK(back == 7.0); back = gx_rb_f64(&rb); CHECK(back == 1.01);
+    gx_wb_f64(&d, 7.0); gx_wb_f64(&d, want101); gx_rb_init(&rb, d.p, d.len); gx_rb_f64(&rb);
+    back = gx_rb_f64(&rb); CHECK(back == 7.0); back = gx_rb_f64(&rb); CHECK(back == want101);
     gx_wb_free(&d); }
 
   numf("0.00", 3.14159, buf);        CHECK(strcmp(buf, "3.14") == 0);
