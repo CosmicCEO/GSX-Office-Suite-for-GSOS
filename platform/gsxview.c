@@ -614,7 +614,7 @@ static void TypeKey(int c, unsigned mods) {
   if (cellStory) {
     gx_u32 ncell = cellTab->rows * cellTab->cols;
     if (c == 0x09) {                               /* Tab: next cell (shift-Tab: previous) */
-      if (ext) { if (cellIdx > 0) EnterCell(cellTab, cellIdx - 1, 0); }
+      if (ext || (mods & 0x0900)) { if (cellIdx > 0) EnterCell(cellTab, cellIdx - 1, 0); }   /* Shift, Option or Apple + Tab: previous */
       else if (cellIdx + 1 < ncell) EnterCell(cellTab, cellIdx + 1, 0);
       return;
     }
