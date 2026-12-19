@@ -75,7 +75,7 @@ typedef struct { gx_u8 id, kind, based, next; char name[64]; gx_props props; } g
 enum { GS_PARA = 0, GS_CHAR = 1, GS_TABLE = 2, GS_CELL = 3 };
 
 typedef struct {
-  gx_u8 major, minor; gx_u16 family; gx_u32 features, flags;
+  gx_u8 major, minor; gx_u16 fam; gx_u32 features, flags;
   gx_u16 palette[32]; gx_u8 npalette;
   gx_font *fonts; gx_u32 nfonts;
   gx_style *styles; gx_u32 nstyles;
@@ -84,7 +84,7 @@ typedef struct {
   gx_u32 next_oid;
 } gx_common;
 
-void gx_common_init(gx_common *c, gx_u16 family);
+void gx_common_init(gx_common *c, gx_u16 fam);
 void gx_common_free(gx_common *c);
 int  gx_common_take(gx_common *c, const gx_node *n, int *consumed);   /* HEAD COLR FONT STYL STRY */
 int  gx_common_emit(const gx_common *c, gx_u32 features, gx_node **list);  /* HEAD COLR FONT STYL (not STRY) */
@@ -128,7 +128,7 @@ int  gx_wdoc_save(const gx_wdoc *d, gx_wbuf *w);
 int  gx_wdoc_load(const void *data, gx_u32 len, gx_wdoc **out);
 int  gx_wdoc_to_text(const gx_wdoc *d, gx_wbuf *w);   /* UTF-8, tables as tab-separated rows */
 int  gx_wdoc_from_text(gx_wdoc *d, const char *utf8, gx_u32 n);
-int  gx_wdoc_peek_family(const void *data, gx_u32 len, int *family);
+int  gx_wdoc_peek_family(const void *data, gx_u32 len, int *fam);
 
 /* ---------- layout ---------- */
 typedef gx_u16 (*gx_measure_fn)(void *ctx, gx_u8 font, gx_u16 size8, gx_u8 face, gx_u8 ch);  /* advance in eighth-points */

@@ -289,7 +289,7 @@ int gx_deck_load(const void *data, gx_u32 len, gx_deck **out) {
     int consumed = 0;
     if (!seen_head && memcmp(n->tag, "HEAD", 4)) { rc = GX_E_FORMAT; goto bad; }
     if ((rc = gx_common_take(&d->c, n, &consumed))) goto bad;
-    if (!memcmp(n->tag, "HEAD", 4)) { seen_head = 1; if (d->c.family != GFAM_DECK) { rc = GX_E_FAMILY; goto bad; } if ((rc = gx_load_check_head(&d->c))) goto bad; }
+    if (!memcmp(n->tag, "HEAD", 4)) { seen_head = 1; if (d->c.fam != GFAM_DECK) { rc = GX_E_FAMILY; goto bad; } if ((rc = gx_load_check_head(&d->c))) goto bad; }
     if (consumed) continue;
     if (!memcmp(n->tag, "DECK", 4)) { if (seen_deck) { rc = GX_E_FORMAT; goto bad; } if ((rc = load_deck(d, n))) goto bad; seen_deck = 1; }
     else if (!memcmp(n->tag, "IMAG", 4) || !gx_tag_critical(n->tag)) { gx_node *x = gx_node_clone(n); if (!x) { rc = GX_E_NOMEM; goto bad; } gx_node_append(&d->c.extras, x); }

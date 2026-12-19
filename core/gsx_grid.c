@@ -660,7 +660,7 @@ int gx_grid_load(const void *data, gx_u32 len, gx_grid **out) {
     int consumed = 0;
     if (!seen_head && memcmp(n->tag, "HEAD", 4)) { rc = GX_E_FORMAT; goto bad; }
     if ((rc = gx_common_take(&g->c, n, &consumed))) goto bad;
-    if (!memcmp(n->tag, "HEAD", 4)) { seen_head = 1; if (g->c.family != GFAM_GRID) { rc = GX_E_FAMILY; goto bad; } if ((rc = gx_load_check_head(&g->c))) goto bad; }
+    if (!memcmp(n->tag, "HEAD", 4)) { seen_head = 1; if (g->c.fam != GFAM_GRID) { rc = GX_E_FAMILY; goto bad; } if ((rc = gx_load_check_head(&g->c))) goto bad; }
     if (consumed) continue;
     if (!memcmp(n->tag, "GRID", 4) && (n->flags & GX_F_GROUP) && !seen_grid) {
       const gx_node *k; seen_grid = 1;

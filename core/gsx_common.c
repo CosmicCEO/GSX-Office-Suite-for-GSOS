@@ -1,8 +1,8 @@
 #include "gsx_doc.h"
 #include <string.h>
 
-void gx_common_init(gx_common *c, gx_u16 family) {
-  memset(c, 0, sizeof *c); c->major = 0; c->minor = 1; c->family = family; c->next_oid = 1;
+void gx_common_init(gx_common *c, gx_u16 fam) {
+  memset(c, 0, sizeof *c); c->major = 0; c->minor = 1; c->fam = fam; c->next_oid = 1;
 }
 void gx_common_free(gx_common *c) {
   gx_u32 i;
@@ -68,7 +68,7 @@ int gx_common_take(gx_common *c, const gx_node *n, int *consumed) {
   gx_rbuf r; int rc = GX_OK; *consumed = 1;
   if (!memcmp(n->tag, "HEAD", 4)) {
     gx_rb_init(&r, n->data, n->len);
-    c->major = gx_rb_u8(&r); c->minor = gx_rb_u8(&r); c->family = gx_rb_u16(&r); c->features = gx_rb_u32(&r); c->flags = gx_rb_u32(&r);
+    c->major = gx_rb_u8(&r); c->minor = gx_rb_u8(&r); c->fam = gx_rb_u16(&r); c->features = gx_rb_u32(&r); c->flags = gx_rb_u32(&r);
     if (r.err) return GX_E_FORMAT;
     return GX_OK;
   }
@@ -128,7 +128,7 @@ static int add(gx_node **list, gx_node *n, gx_wbuf *w) {
 
 int gx_common_emit(const gx_common *c, gx_u32 features, gx_node **list) {
   gx_wbuf w; gx_u32 i, j; int rc;
-  gx_wb_init(&w); gx_wb_u8(&w, c->major); gx_wb_u8(&w, c->minor); gx_wb_u16(&w, c->family); gx_wb_u32(&w, features); gx_wb_u32(&w, c->flags);
+  gx_wb_init(&w); gx_wb_u8(&w, c->major); gx_wb_u8(&w, c->minor); gx_wb_u16(&w, c->fam); gx_wb_u32(&w, features); gx_wb_u32(&w, c->flags);
   if ((rc = add(list, gx_node_new("HEAD", 0), &w))) return rc;
   if (c->npalette) {
     gx_wb_init(&w); gx_wb_u8(&w, c->npalette); for (i = 0; i < c->npalette; i++) gx_wb_u16(&w, c->palette[i]);

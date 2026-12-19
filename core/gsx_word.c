@@ -162,12 +162,12 @@ static int table_from_node(const gx_node *n, gx_table **out) {
   *out = t; return GX_OK;
 }
 
-int gx_wdoc_peek_family(const void *data, gx_u32 len, int *family) {
+int gx_wdoc_peek_family(const void *data, gx_u32 len, int *fam) {
   gx_node *l; int rc = gx_parse(data, len, &l); gx_node *h; gx_rbuf r;
   if (rc) return rc;
   h = gx_node_find(l, "HEAD");
   if (!h || h->len < 4) { gx_node_free_list(l); return GX_E_FORMAT; }
-  gx_rb_init(&r, h->data, h->len); gx_rb_u8(&r); gx_rb_u8(&r); *family = gx_rb_u16(&r);
+  gx_rb_init(&r, h->data, h->len); gx_rb_u8(&r); gx_rb_u8(&r); *fam = gx_rb_u16(&r);
   gx_node_free_list(l); return GX_OK;
 }
 
@@ -183,7 +183,7 @@ int gx_wdoc_load(const void *data, gx_u32 len, gx_wdoc **out) {
     if ((rc = gx_common_take(&d->c, n, &consumed))) goto bad;
     if (!memcmp(n->tag, "HEAD", 4)) {
       seen_head = 1;
-      if (d->c.family != GFAM_WORD) { rc = GX_E_FAMILY; goto bad; }
+      if (d->c.fam != GFAM_WORD) { rc = GX_E_FAMILY; goto bad; }
       if ((rc = gx_load_check_head(&d->c))) goto bad;
     }
     if (consumed) continue;
