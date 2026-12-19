@@ -13,6 +13,7 @@ A concept for a **native office suite for the Apple IIgs** (65816 CPU, GS/OS) bu
 | `gsxconv` CLI (GSX <-> `gsxt` text, see `docs/gsxt.md`) | `tools/gsxconv.c` | `make build/gsxconv`, used by the bridge tests |
 | Host bridge: docx/xlsx/pptx/csv/txt <-> GSX with loss report (`xRPT` chunk + `.loss.txt`) | `bridge/gsxbridge.py` (stdlib only) | `tests/test_bridge.py`, cross-checked by reading its output with python-docx, openpyxl and python-pptx |
 | Toolbox viewer (GSX View) | `platform/gsxview.c` | Compiles with ORCA/C and runs in an emulator: menus, Open dialog, styled text via the core layout engine, tables, scrolling, resize, zoom. Editing, selection, clipboard, table-cell editing, Style menu, Save; font sizes ignored, no caret blink, no unsaved-changes prompt |
+| Toolbox spreadsheet front end (GSX Grid) | `platform/gsxgrid.c` | **Syntax-checked only, not yet run on a device.** Grid with headers, cell selection, entry bar, recalculation, Cut/Copy/Paste, Open, Save |
 | Toolbox front end sketch | `platform/gsxword.c` | **None: never compiled.** Older sketch, superseded by GSX View |
 | ProDOS image builder (`.po`/`.hdv` + `.2mg`, up to 32 MiB) and verifier | `tools/mkprodos.py` | `tests/test_prodos.py`: round trips, tree files, subdirectories, corruption detection. **Self-consistency only; not yet mounted by an independent ProDOS tool or GS/OS.** |
 
