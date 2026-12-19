@@ -22,4 +22,15 @@ Toolbox findings from GSX View (also emulator only):
 | The QuickDraw underline face bit did not show | `gsxview.c` draws the underline itself with `GetPen`/`LineTo` |
 | `SFGetFile` works after `startdesk(640)` without starting Standard File separately | Used as is |
 
+Editing findings from GSX View (emulator only; the numbered lessons L-015 to L-021 live in the iigs-dev skill repo):
+
+| Finding | What we did |
+|---|---|
+| The Toolbox click count did not give double and triple clicks | Count clicks from `when` and `where` with `GetDblTime()` |
+| The Scrap Manager works after `startdesk(640)` | Cut, Copy and Paste use scrap type 0 |
+| A full repaint per keystroke is unusable | Width and face caches, changed-lines repaint, incremental layout in the core (`gx_layout_update`) |
+| Caret and selection drawn with `InvertRect` | Hidden before any edit; table cells use their own geometry |
+| Shift-Tab was not delivered | Option-Tab and Apple-Tab go to the previous cell |
+| `SFPutFile` works for Save As | The sample is never overwritten; file type is whatever `fopen` gives |
+
 Not checked: real hardware, memory use under the Memory Manager, speed.
