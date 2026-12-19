@@ -7,3 +7,4 @@ __pycache__/
 *.pyc
 tests/test_fuzz
 tests/test_f64
+tests/test_layout_update

@@ -53,7 +53,7 @@ void gx_eff_char(const gx_common *c, const gx_story *s, gx_u32 off, gx_eff *e) {
   if (o.has_face) e->face = o.face;
 }
 
-void gx_layout_free(gx_layout *l) { gx_free(l->lines); l->lines = NULL; l->nlines = l->cap = l->npages = 0; }
+void gx_layout_free(gx_layout *l) { gx_free(l->lines); gx_free(l->pary); gx_free(l->parline); memset(l, 0, sizeof *l); }
 static int add_line(gx_layout *l, const gx_line *ln) {
   if (l->nlines == l->cap) {
     gx_u32 nc = l->cap ? l->cap * 2 : 32; gx_line *np = (gx_line *)gx_realloc(l->lines, nc * (gx_u32)sizeof(gx_line));
@@ -103,15 +103,20 @@ int gx_table_row_heights(const gx_common *c, const gx_wdoc *d, const gx_table *t
   return table_rows(c, d, t, m, ctx, rowh, 0);
 }
 
-static int layout_impl(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx_u16 width, gx_u16 page_h, gx_measure_fn m, void *ctx, gx_layout *out, int depth) {
-  LCtx L; gx_u32 p, pos = 0, y = 0, page = 0, mi = 0, rc = GX_OK, first_on_page = 1; gx_u32 r;
-  memset(out, 0, sizeof *out);
+/* Lay out paragraphs p0..p1-1, appending lines to out, starting at vertical position y_start. pary/parline (may be NULL)
+ * receive, for each laid-out paragraph, its starting y and the index of its first line in out. *yend is the y after the last. */
+static int layout_range(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx_u16 width, gx_u16 page_h, gx_measure_fn m, void *ctx, gx_layout *out, int depth,
+                        gx_u32 p0, gx_u32 p1, gx_u32 y_start, gx_u32 *pary, gx_u32 *parline, gx_u32 *yend) {
+  LCtx L; gx_u32 p, pos = 0, y = y_start, page = 0, mi = 0, rc = GX_OK, first_on_page = (p0 == 0); gx_u32 r;
   L.c = c; L.d = d; L.s = s; L.m = m; L.ctx = ctx; L.depth = depth;
   L.ovr = (gx_ovr *)gx_alloc(s->nruns * (gx_u32)sizeof(gx_ovr)); L.pareff = (gx_eff *)gx_alloc(s->npars * (gx_u32)sizeof(gx_eff));
   if (!L.ovr || !L.pareff) { gx_free(L.ovr); gx_free(L.pareff); return GX_E_NOMEM; }
   for (r = 0; r < s->nruns; r++) run_ovr(c, &s->runs[r], &L.ovr[r]);
-  { gx_u32 q, pp = 0; for (q = 0; q < s->npars; q++) { gx_eff_par(c, s, pp, &L.pareff[q]); pp += s->pars[q].len; } }
-  for (p = 0; p < s->npars && !rc; p++) {
+  { gx_u32 q, pp = 0; for (q = 0; q < p1; q++) { if (q >= p0) gx_eff_par(c, s, pp, &L.pareff[q]); pp += s->pars[q].len; if (q + 1 == p0) pos = pp; } if (p0 == 0) pos = 0; }
+  if (p0 > 0) mi = gx_story_marker_index(s, pos);
+  for (p = p0; p < p1 && !rc; p++) {
+    if (pary) pary[p - p0] = y;
+    if (parline) parline[p - p0] = out->nlines;
     gx_u32 pstart = pos, pend = pos + s->pars[p].len, i = pos, ri; gx_u32 rs = 0, run = 0;
     const gx_eff *pe = &L.pareff[p]; int firstline = 1;
     gx_u32 nmark_before = mi;
@@ -198,9 +203,21 @@ static int layout_impl(const gx_common *c, const gx_wdoc *d, const gx_story *s, 
     y += pe->space_after; pos = pend;
   }
   out->npages = page + 1;
+  if (yend) *yend = y;
   gx_free(L.ovr); gx_free(L.pareff);
-  if (rc) gx_layout_free(out);
   return (int)rc;
+}
+
+static int layout_impl(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx_u16 width, gx_u16 page_h, gx_measure_fn m, void *ctx, gx_layout *out, int depth) {
+  int rc;
+  memset(out, 0, sizeof *out);
+  out->pary = (gx_u32 *)gx_alloc((s->npars ? s->npars : 1u) * (gx_u32)sizeof(gx_u32));
+  out->parline = (gx_u32 *)gx_alloc((s->npars ? s->npars : 1u) * (gx_u32)sizeof(gx_u32));
+  if (!out->pary || !out->parline) { gx_layout_free(out); return GX_E_NOMEM; }
+  out->npar = s->npars;
+  rc = layout_range(c, d, s, width, page_h, m, ctx, out, depth, 0, s->npars, 0, out->pary, out->parline, NULL);
+  if (rc) gx_layout_free(out);
+  return rc;
 }
 int gx_layout_story(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx_u16 width, gx_u16 page_h, gx_measure_fn m, void *ctx, gx_layout *out) {
   return layout_impl(c, d, s, width, page_h, m, ctx, out, 0);
@@ -221,4 +238,50 @@ int gx_layout_doc(const gx_wdoc *d, gx_measure_fn m, void *ctx, gx_layout *out) 
     h = (d->sect.pageh > d->sect.mt + d->sect.mb + 16) ? (gx_u16)(d->sect.pageh - d->sect.mt - d->sect.mb) : 16;
   }
   return layout_impl(&d->c, d, d->body, w, h, m, ctx, out, 0);
+}
+
+int gx_layout_update(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx_u16 width, gx_measure_fn m, void *ctx,
+                     const gx_layout *old, gx_u32 eoff, long delta, gx_layout *out) {
+  gx_u32 np = s->npars, pf, pl, last, k, h, tl = 0, ntail = 0, nmid, mpar, i, nl; long dpar, dy = 0, next_old = -1;
+  gx_layout mid; gx_u32 *mpary = NULL, *mparline = NULL, yend = 0; int rc, has_tail;
+  gx_line *ol;
+  if (!old || !old->pary || !old->parline || old->npar == 0 || old->nlines == 0 || np == 0 || s->tlen == 0)
+    return gx_layout_story(c, d, s, width, 0, m, ctx, out);
+  dpar = (long)np - (long)old->npar;
+  if (eoff > s->tlen - 1) eoff = s->tlen - 1;
+  last = eoff + (delta > 0 ? (gx_u32)delta : 0); if (last > s->tlen - 1) last = s->tlen - 1;
+  pf = gx_story_par_index(s, eoff, NULL); pl = gx_story_par_index(s, last, NULL);
+  if (pf >= old->npar || pf > pl) return gx_layout_story(c, d, s, width, 0, m, ctx, out);
+  has_tail = (pl + 1 < np);
+  if (has_tail) { next_old = (long)(pl + 1) - dpar; if (next_old <= (long)pf || next_old >= (long)old->npar) return gx_layout_story(c, d, s, width, 0, m, ctx, out); }
+  mpar = pl - pf + 1;
+  memset(&mid, 0, sizeof mid); memset(out, 0, sizeof *out);
+  mpary = (gx_u32 *)gx_alloc(mpar * (gx_u32)sizeof(gx_u32)); mparline = (gx_u32 *)gx_alloc(mpar * (gx_u32)sizeof(gx_u32));
+  if (!mpary || !mparline) { gx_free(mpary); gx_free(mparline); return GX_E_NOMEM; }
+  rc = layout_range(c, d, s, width, 0, m, ctx, &mid, 0, pf, pl + 1, old->pary[pf], mpary, mparline, &yend);
+  if (rc) { gx_free(mpary); gx_free(mparline); gx_layout_free(&mid); return rc; }
+  h = old->parline[pf]; nmid = mid.nlines;
+  if (has_tail) { tl = old->parline[next_old]; ntail = old->nlines - tl; dy = (long)yend - (long)old->pary[next_old]; }
+  nl = h + nmid + ntail;
+  out->lines = (gx_line *)gx_alloc((nl ? nl : 1u) * (gx_u32)sizeof(gx_line));
+  out->pary = (gx_u32 *)gx_alloc(np * (gx_u32)sizeof(gx_u32)); out->parline = (gx_u32 *)gx_alloc(np * (gx_u32)sizeof(gx_u32));
+  if (!out->lines || !out->pary || !out->parline) { gx_free(mpary); gx_free(mparline); gx_layout_free(&mid); gx_layout_free(out); return GX_E_NOMEM; }
+  out->cap = nl ? nl : 1u; out->nlines = nl; out->npar = np; out->npages = 1;
+  ol = old->lines;
+  for (i = 0; i < h; i++) out->lines[i] = ol[i];
+  for (i = 0; i < nmid; i++) out->lines[h + i] = mid.lines[i];
+  for (i = 0; i < ntail; i++) {
+    gx_line ln = ol[tl + i];
+    ln.start = (gx_u32)((long)ln.start + delta); ln.par = (gx_u32)((long)ln.par + dpar); ln.y = (gx_u32)((long)ln.y + dy);
+    out->lines[h + nmid + i] = ln;
+  }
+  for (k = 0; k < pf; k++) { out->pary[k] = old->pary[k]; out->parline[k] = old->parline[k]; }
+  for (k = pf; k <= pl; k++) { out->pary[k] = mpary[k - pf]; out->parline[k] = h + mparline[k - pf]; }
+  for (k = pl + 1; k < np; k++) {
+    long o = (long)k - dpar;
+    out->pary[k] = (gx_u32)((long)old->pary[o] + dy);
+    out->parline[k] = old->parline[o] - tl + h + nmid;
+  }
+  gx_free(mpary); gx_free(mparline); gx_layout_free(&mid);
+  return GX_OK;
 }

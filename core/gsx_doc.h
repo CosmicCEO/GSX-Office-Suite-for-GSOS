@@ -137,7 +137,7 @@ void gx_eff_par(const gx_common *c, const gx_story *s, gx_u32 off, gx_eff *e);  
 void gx_eff_char(const gx_common *c, const gx_story *s, gx_u32 off, gx_eff *e);  /* char attrs at off, on top of paragraph */
 
 typedef struct { gx_u32 start, len; gx_u32 par; gx_s16 x; gx_u16 width; gx_u16 height; gx_u32 y; gx_u32 page; gx_u8 justify; gx_u32 table_oid; } gx_line;
-typedef struct { gx_line *lines; gx_u32 nlines, cap; gx_u32 npages; } gx_layout;
+typedef struct { gx_line *lines; gx_u32 nlines, cap; gx_u32 npages; gx_u32 *pary, *parline, npar; } gx_layout;   /* pary/parline: per paragraph, y at its start and index of its first line */
 void gx_layout_free(gx_layout *l);
 /* Lay out a story into width (eighth-points). line.y is relative to the top of the line's page content area.
  * page_h = 0 means a single unbounded page. Tables (d may be NULL if none) are laid out as one block line per table.
@@ -146,5 +146,12 @@ int  gx_layout_story(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx
 /* Row heights for a table at its stored column widths (rows entries). */
 int  gx_table_row_heights(const gx_common *c, const gx_wdoc *d, const gx_table *t, gx_measure_fn m, void *ctx, gx_u16 *rowh);
 int  gx_layout_doc(const gx_wdoc *d, gx_measure_fn m, void *ctx, gx_layout *out);    /* uses SECT margins and page size */
+/* Incremental relayout after one edit. `old` is the layout of the story before the edit (single page, from
+ * gx_layout_story with page_h = 0 or a previous update); the edit inserted (delta > 0) or deleted (delta < 0) |delta|
+ * bytes at offset eoff of the new story s. Only the paragraphs the edit touched are laid out again; the lines before are
+ * kept and the lines after are shifted. The result is identical to a full gx_layout_story of s. Falls back to a full
+ * layout when it cannot tell. `out` must be uninitialised; free it with gx_layout_free. */
+int  gx_layout_update(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx_u16 width, gx_measure_fn m, void *ctx,
+                      const gx_layout *old, gx_u32 eoff, long delta, gx_layout *out);
 gx_u32 gx_layout_story_height(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx_u16 width, gx_measure_fn m, void *ctx);
 #endif

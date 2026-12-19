@@ -122,14 +122,9 @@ static gx_u8 FaceAt(gx_u32 off) {
   return fcFace;
 }
 
-/* Lay the document out and tell the window how tall it is. Must be called with the window as the port. */
-static void LayoutDocument(void) {
+/* Record the laid-out height and tell the window about it. */
+static void FinishLayout(void) {
   gx_u32 i, bottom = 0;
-  InvalFace();
-  if (haveLay) { gx_layout_free(&lay); haveLay = 0; }
-  if (!doc) return;
-  if (gx_layout_story(&doc->c, doc, doc->body, (gx_u16)(VIEW_W * 8), 0, Measure, NULL, &lay) != 0) return;
-  haveLay = 1;
   SetTextFace(0);
   for (i = 0; i < lay.nlines; i++) {
     gx_u32 e = lay.lines[i].y + lay.lines[i].height;
@@ -137,6 +132,28 @@ static void LayoutDocument(void) {
   }
   { int h = (int)(bottom / 8) + 12;
     if (h != docH) { docH = h; if (docWindow) SetDataSize(VIEW_W, docH, docWindow); } }
+}
+
+/* Lay the whole document out. Must be called with the window as the port. */
+static void LayoutDocument(void) {
+  InvalFace();
+  if (haveLay) { gx_layout_free(&lay); haveLay = 0; }
+  if (!doc) return;
+  if (gx_layout_story(&doc->c, doc, doc->body, (gx_u16)(VIEW_W * 8), 0, Measure, NULL, &lay) != 0) return;
+  haveLay = 1;
+  FinishLayout();
+}
+
+/* After inserting (delta > 0) or deleting (delta < 0) bytes at eoff: lay out only the paragraphs the edit touched. */
+static void LayoutAfterEdit(gx_u32 eoff, int delta) {
+  gx_layout nl;
+  InvalFace();
+  if (haveLay && doc && gx_layout_update(&doc->c, doc, doc->body, (gx_u16)(VIEW_W * 8), Measure, NULL, &lay, eoff, (long)delta, &nl) == 0) {
+    gx_layout_free(&lay); lay = nl; haveLay = 1;
+    FinishLayout();
+  } else {
+    LayoutDocument();
+  }
 }
 
 /* ---- drawing ------------------------------------------------------------------------------- */
@@ -307,7 +324,7 @@ static void SnapLayout(void) {
 static void RedrawAfterEdit(gx_u32 eoff, int delta) {
   Rect vis; gx_u32 i; int full = 1, scrolled;
   StartDrawing(docWindow);
-  LayoutDocument();
+  if (delta != 0) LayoutAfterEdit(eoff, delta); else LayoutDocument();
   if (caret > CaretMax()) caret = CaretMax();
   scrolled = EnsureCaretVisible();
   StartDrawing(docWindow);
