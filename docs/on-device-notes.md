@@ -13,4 +13,13 @@ What the first real runs taught us. Everything here was observed in the emulator
 | `int` is 16 bits, `long` 32 bits | The core's explicit-width types held | No changes needed |
 | Emulated runs are slow | `test_edit` (3000 random edits) takes minutes | `ondevice/t.h` can shorten the loops |
 
-Not checked: real hardware, memory use under the Memory Manager, speed, any Toolbox code (the front end in `platform/` is still uncompiled).
+Toolbox findings from GSX View (also emulator only):
+
+| Finding | What we did |
+|---|---|
+| `control.h` has `#define family 0x007F`; our `gx_common.family` field broke every header that used it (345 errors) | Renamed the field to `fam`. Watch for other Toolbox macro names (`ok` in `dialog.h`, `topMost`, `NULL`) when naming core identifiers |
+| Window frame bits `0xD5E4` (title, close, zoom, grow, vertical scroll, move) with `SetDataSize` give working scroll, resize, zoom and move through `TaskMaster` | Layout width is fixed at 600 px; no reflow on resize yet |
+| The QuickDraw underline face bit did not show | `gsxview.c` draws the underline itself with `GetPen`/`LineTo` |
+| `SFGetFile` works after `startdesk(640)` without starting Standard File separately | Used as is |
+
+Not checked: real hardware, memory use under the Memory Manager, speed.
