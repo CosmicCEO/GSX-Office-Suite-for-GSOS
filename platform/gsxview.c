@@ -24,13 +24,15 @@
 #include <desk.h>
 #include <lineedit.h>
 #include <dialog.h>
+#include <stdfile.h>
 
 #include "gsx_doc.h"
 
 #define apple_About 257       /* menu item ids; 255, 256 and 250-254 are the pre-assigned Apple ids */
 #define file_Close  255
 #define file_Quit   256
-#define file_Open   258
+#define file_Open   258       /* Open Sample */
+#define file_OpenDlg 259      /* Open... (Standard File dialog) */
 
 #define SAMPLE_PATH ":GSX.OFFICE:SAMPLES:WELCOME"
 #define MAX_FILE    60000L    /* v0 reads the whole file into one buffer */
@@ -69,7 +71,7 @@ static void LoadDocument(const char *path) {
   FILE *f; unsigned char *buf; size_t n; gx_wdoc *d = NULL; int rc;
   FreeDocument();
   f = fopen(path, "rb");
-  if (!f) { SetDocText("Could not open the sample file.", 1); return; }
+  if (!f) { SetDocText("Could not open that file.", 1); return; }
   buf = (unsigned char *)malloc((size_t)MAX_FILE);
   if (!buf) { fclose(f); SetDocText("Out of memory.", 1); return; }
   n = fread(buf, 1, (size_t)MAX_FILE, f);
@@ -227,7 +229,8 @@ static void InitMenus(void) {
                      "--Clear\\N254\r"
                      ".\r"), 0);
   InsertMenu(NewMenu(">>  File \\N2\r"
-                     "--Open Sample\\N258*Oo\r"
+                     "--Open...\\N259*Oo\r"
+                     "--Open Sample\\N258\r"
                      "--Close\\N255V\r"
                      "--Quit\\N256*Qq\r"
                      ".\r"), 0);
@@ -239,12 +242,30 @@ static void InitMenus(void) {
   DrawMenuBar();
 }
 
+/* Show the Standard File dialog and open the chosen file. Returns 1 if a file was chosen and loaded. */
+static int OpenWithDialog(void) {
+  static SFReplyRec reply;
+  static char prompt[] = "\pOpen a GSX Word file:";
+  char path[130]; int n;
+  SFGetFile(100, 50, (Pointer)prompt, NULL, NULL, &reply);
+  if (!reply.good) return 0;
+  n = (unsigned char)reply.fullPathname[0];
+  memcpy(path, reply.fullPathname + 1, (size_t)n);
+  path[n] = 0;
+  LoadDocument(path);
+  return 1;
+}
+
+static void ShowDocument(void) {            /* a fresh window each time, so scroll position starts at the top */
+  CloseDocWindow();
+  OpenDocWindow();
+  if (docWindow) { StartDrawing(docWindow); DrawContents(); }
+}
+
 static void HandleMenu(int item) {
   switch (item) {
-    case file_Open:
-      LoadDocument(SAMPLE_PATH); OpenDocWindow();
-      if (docWindow) { StartDrawing(docWindow); LayoutDocument(); DrawContents(); }
-      break;
+    case file_Open:    LoadDocument(SAMPLE_PATH); ShowDocument(); break;
+    case file_OpenDlg: if (OpenWithDialog()) ShowDocument(); break;
     case file_Close: CloseDocWindow(); break;
     case file_Quit:  done = 1; break;
     case apple_About:
