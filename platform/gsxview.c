@@ -58,6 +58,8 @@ static int docH = 0;                   /* laid-out height in pixels */
 static gx_u32 caret = 0;               /* caret offset in the body story */
 static int caretShown = 0;             /* the caret is currently inverted on screen */
 
+static void InvalFace(void);
+
 static void SetDocText(const char *s, unsigned isMessage) {
   if (docText) free(docText);
   docText = (char *)malloc(strlen(s) + 1);
@@ -84,20 +86,46 @@ static void LoadDocument(const char *path) {
   free(buf);
   if (rc != 0 || !d) { SetDocText("This is not a GSX Word file.", 1); return; }
   doc = d;
-  caret = 0;
+  caret = 0; InvalFace();
   SetDocText("", 0);
 }
 
-/* Width of one character in eighth-points, measured with the current QuickDraw font and the given face. */
+/* Character widths in pixels, cached per face: a Toolbox call per character is far too slow on a IIgs. */
+static unsigned char wcache[32][256];  /* 255 = not measured yet */
+
+static int PxWidth(gx_u8 face, unsigned char ch) {
+  unsigned char *w = &wcache[face & 31][ch];
+  if (*w == 255) { int v; SetTextFace(face); v = CharWidth(ch); SetTextFace(0); *w = (unsigned char)(v > 254 ? 254 : v); }
+  return *w;
+}
+
+/* Width of one character in eighth-points, for the core layout engine. */
 static gx_u16 Measure(void *ctx, gx_u8 font, gx_u16 size8, gx_u8 face, gx_u8 ch) {
   (void)ctx; (void)font; (void)size8;
-  SetTextFace(face);
-  return (gx_u16)(CharWidth(ch) * 8);
+  return (gx_u16)(PxWidth(face, ch) * 8);
+}
+
+/* Text face at an offset, cached for the stretch of text that shares one paragraph and one run. */
+static gx_u32 fcStart = 0, fcEnd = 0; static gx_u8 fcFace = 0;
+static void InvalFace(void) { fcStart = fcEnd = 0; }
+static gx_u8 FaceAt(gx_u32 off) {
+  const gx_story *b; gx_eff e; gx_u32 ps = 0, rs = 0, pe, re;
+  if (off >= fcStart && off < fcEnd) return fcFace;
+  b = doc->body;
+  gx_eff_par(&doc->c, b, off, &e); gx_eff_char(&doc->c, b, off, &e);
+  fcFace = e.face;
+  if (b->npars == 0 || b->nruns == 0) { fcStart = off; fcEnd = off + 1; return fcFace; }
+  { gx_u32 pi = gx_story_par_index(b, off, &ps), ri = gx_story_run_index(b, off, &rs);
+    pe = ps + b->pars[pi].len; re = rs + b->runs[ri].len; }
+  fcStart = ps > rs ? ps : rs; fcEnd = pe < re ? pe : re;
+  if (fcEnd <= off) { fcStart = off; fcEnd = off + 1; }
+  return fcFace;
 }
 
 /* Lay the document out and tell the window how tall it is. Must be called with the window as the port. */
 static void LayoutDocument(void) {
   gx_u32 i, bottom = 0;
+  InvalFace();
   if (haveLay) { gx_layout_free(&lay); haveLay = 0; }
   if (!doc) return;
   if (gx_layout_story(&doc->c, doc, doc->body, (gx_u16)(VIEW_W * 8), 0, Measure, NULL, &lay) != 0) return;
@@ -107,8 +135,8 @@ static void LayoutDocument(void) {
     gx_u32 e = lay.lines[i].y + lay.lines[i].height;
     if (e > bottom) bottom = e;
   }
-  docH = (int)(bottom / 8) + 12;
-  if (docWindow) SetDataSize(VIEW_W, docH, docWindow);
+  { int h = (int)(bottom / 8) + 12;
+    if (h != docH) { docH = h; if (docWindow) SetDataSize(VIEW_W, docH, docWindow); } }
 }
 
 /* ---- drawing ------------------------------------------------------------------------------- */
@@ -147,8 +175,8 @@ static void DrawStoryBytes(const gx_story *s, gx_u32 start, gx_u32 len) {
   for (i = start; i < start + len && i < s->tlen; i++) {
     unsigned char c = s->text[i];
     if (c < 32 || c == 127) continue;
-    gx_eff_par(&doc->c, s, i, &e); gx_eff_char(&doc->c, s, i, &e);
-    face = e.face;
+    face = (s == doc->body) ? FaceAt(i) : 0;
+    if (s != doc->body) { gx_eff_par(&doc->c, s, i, &e); gx_eff_char(&doc->c, s, i, &e); face = e.face; }
     if (n > 0 && (face != cur || n >= 95)) { DrawRun(buf, n, cur); n = 0; }
     cur = face;
     buf[n++] = (char)c;
@@ -184,6 +212,7 @@ static void DrawTableBlock(const gx_line *ln) {
 }
 
 static void DrawContents(void);
+static void DrawLine(const gx_line *ln);
 
 /* ---- caret and editing (stage 1: caret, click, type, delete, arrows, undo) ------------------- */
 
@@ -194,17 +223,11 @@ static gx_u32 CaretMax(void) {        /* the final paragraph end cannot be passe
   return (b->tlen > 0 && b->text[b->tlen - 1] == GM_CR) ? b->tlen - 1 : b->tlen;
 }
 
-static gx_u8 FaceAt(gx_u32 off) {
-  gx_eff e; gx_eff_par(&doc->c, doc->body, off, &e); gx_eff_char(&doc->c, doc->body, off, &e);
-  return e.face;
-}
-
 /* Width in pixels of the character at off, 0 for control bytes. Needs the window as the port. */
 static int CharW(gx_u32 off) {
-  unsigned char c = doc->body->text[off]; int w;
+  unsigned char c = doc->body->text[off];
   if (c < 32 || c == 127) return 0;
-  SetTextFace(FaceAt(off)); w = CharWidth(c); SetTextFace(0);
-  return w;
+  return PxWidth(FaceAt(off), c);
 }
 
 static int FindLine(gx_u32 off) {     /* index of the text line holding off, or -1 */
@@ -257,24 +280,65 @@ static gx_u32 OffsetAtPoint(int x, int y) {   /* document coordinates -> story o
   return i;
 }
 
-static void EnsureCaretVisible(void) {
+static int EnsureCaretVisible(void) {          /* returns 1 if the window scrolled */
   Rect vis, c; int newY;
-  if (!Editable() || !CaretRect(&c, caret)) return;
+  if (!Editable() || !CaretRect(&c, caret)) return 0;
   GetPortRect(&vis);
   if (c.v1 < vis.v1) newY = c.v1;
   else if (c.v2 > vis.v2) newY = c.v2 - (vis.v2 - vis.v1);
-  else return;
+  else return 0;
   if (newY < 0) newY = 0;
   SetContentOrigin(vis.h1, newY, docWindow);
+  return 1;
 }
 
-static void RedrawAfterEdit(void) {   /* relayout, keep the caret in view, repaint */
+/* Before an edit: remember the line layout so that afterwards only the lines that changed are repainted. */
+static gx_line *oldLines = NULL; static gx_u32 oldN = 0;
+static void SnapLayout(void) {
+  if (oldLines) { free(oldLines); oldLines = NULL; }
+  oldN = 0;
+  if (!haveLay || lay.nlines == 0) return;
+  oldLines = (gx_line *)malloc(lay.nlines * sizeof(gx_line));
+  if (oldLines) { memcpy(oldLines, lay.lines, lay.nlines * sizeof(gx_line)); oldN = lay.nlines; }
+}
+
+/* Relayout, keep the caret in view, and repaint. eoff is where the edit happened, delta the change in length.
+ * If the line structure is unchanged only the lines near the edit are repainted; otherwise the whole window. */
+static void RedrawAfterEdit(gx_u32 eoff, int delta) {
+  Rect vis; gx_u32 i; int full = 1, scrolled;
   StartDrawing(docWindow);
   LayoutDocument();
   if (caret > CaretMax()) caret = CaretMax();
-  EnsureCaretVisible();
+  scrolled = EnsureCaretVisible();
   StartDrawing(docWindow);
-  DrawContents();
+  if (!scrolled && oldLines && oldN == lay.nlines) {
+    full = 0;
+    for (i = 0; i < lay.nlines; i++) {
+      const gx_line *n = &lay.lines[i], *o = &oldLines[i];
+      if (n->table_oid != o->table_oid || n->y != o->y || n->height != o->height) { full = 1; break; }
+      if (n->table_oid && (n->x != o->x || n->len != o->len)) { full = 1; break; }
+    }
+    if (!full) {
+      GetPortRect(&vis);
+      for (i = 0; i < lay.nlines; i++) {
+        const gx_line *n = &lay.lines[i], *o = &oldLines[i];
+        gx_u32 expect = (o->start > eoff) ? (gx_u32)((long)o->start + delta) : o->start;
+        int touches = (n->start <= eoff + 1 && eoff <= n->start + n->len + 1);
+        int dirty = touches || n->start != expect || n->len != o->len || n->x != o->x || n->width != o->width;
+        if (dirty && !n->table_oid) {
+          Rect band; band.v1 = (int)(n->y / 8); band.v2 = band.v1 + (int)(n->height / 8) + 1;
+          if (band.v2 < vis.v1 || band.v1 > vis.v2) continue;
+          band.h1 = vis.h1; band.h2 = vis.h2;
+          EraseRect(&band);
+          DrawLine(n);
+        }
+      }
+      caretShown = 0;
+      InvertCaret();
+    }
+  }
+  if (full) DrawContents();
+  if (oldLines) { free(oldLines); oldLines = NULL; oldN = 0; }
 }
 
 static void MoveCaret(gx_u32 off) {
@@ -302,24 +366,22 @@ static void TypeKey(int c, unsigned mods) {
       return;
     case 0x7F:   /* delete key: remove the character before the caret */
       if (caret == 0) return;
-      CaretOff();
-      if (gx_story_delete(doc->body, caret - 1, 1) == GX_OK) caret--;
-      RedrawAfterEdit();
+      CaretOff(); SnapLayout();
+      if (gx_story_delete(doc->body, caret - 1, 1) == GX_OK) { caret--; RedrawAfterEdit(caret, -1); }
       return;
     default: break;
   }
   if (c == 0x0D) b = GM_CR;
   else if ((c >= 32 && c < 127) || c >= 128) b = (gx_u8)c;
   else return;
-  CaretOff();
-  if (gx_story_insert(doc->body, caret, &b, 1) == GX_OK) caret++;
-  RedrawAfterEdit();
+  CaretOff(); SnapLayout();
+  if (gx_story_insert(doc->body, caret, &b, 1) == GX_OK) { gx_u32 at = caret; caret++; RedrawAfterEdit(at, 1); }
 }
 
 static void DoUndo(void) {
   if (!Editable()) return;
   CaretOff();
-  if (gx_story_undo(doc->body) == GX_OK) RedrawAfterEdit();
+  if (gx_story_undo(doc->body) == GX_OK) { oldN = 0; if (oldLines) { free(oldLines); oldLines = NULL; } RedrawAfterEdit(0, 0); }
 }
 
 static void ClickInContent(void) {
@@ -329,6 +391,13 @@ static void ClickInContent(void) {
   StartDrawing(docWindow);
   GlobalToLocal(&p);
   MoveCaret(OffsetAtPoint(p.h, p.v));
+}
+
+static void DrawLine(const gx_line *ln) {
+  int top = (int)(ln->y / 8), bot = top + (int)(ln->height / 8) + 1;
+  if (ln->table_oid) { DrawTableBlock(ln); return; }
+  MoveTo(ln->x / 8 + 4, bot - 3);
+  DrawStoryBytes(doc->body, ln->start, ln->len);
 }
 
 static void DrawContents(void) {
@@ -342,9 +411,7 @@ static void DrawContents(void) {
     int top = (int)(ln->y / 8), bot = top + (int)(ln->height / 8) + 1;
     if (bot < r.v1) continue;
     if (top > r.v2) break;
-    if (ln->table_oid) { DrawTableBlock(ln); continue; }
-    MoveTo(ln->x / 8 + 4, bot - 3);
-    DrawStoryBytes(doc->body, ln->start, ln->len);
+    DrawLine(ln);
   }
   InvertCaret();                       /* the caret is part of every full repaint */
 }
@@ -438,6 +505,7 @@ static void HandleMenu(int item) {
 
 int main(void) {
   int event;
+  memset(wcache, 255, sizeof wcache);
   startdesk(640);
   InitMenus();
   lastEvent.wmTaskMask = 0x1FFFL;
