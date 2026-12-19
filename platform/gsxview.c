@@ -27,6 +27,8 @@
 #include <lineedit.h>
 #include <dialog.h>
 #include <stdfile.h>
+#include <scrap.h>
+#include <memory.h>
 
 #include "gsx_doc.h"
 
@@ -56,6 +58,7 @@ static gx_layout lay;                  /* layout of doc->body, valid when haveLa
 static int haveLay = 0;
 static int docH = 0;                   /* laid-out height in pixels */
 static gx_u32 caret = 0;               /* caret offset in the body story */
+static gx_u32 anchor = 0;               /* other end of the selection; equal to caret when nothing is selected */
 static int caretShown = 0;             /* the caret is currently inverted on screen */
 
 static void InvalFace(void);
@@ -258,20 +261,42 @@ static int FindLine(gx_u32 off) {     /* index of the text line holding off, or 
   return last;
 }
 
+static int XAt(const gx_line *ln, gx_u32 off) {
+  int x = ln->x / 8 + 4; gx_u32 i;
+  for (i = ln->start; i < off && i < ln->start + ln->len; i++) x += CharW(i);
+  return x;
+}
+
 static int CaretRect(Rect *r, gx_u32 off) {
-  int li = FindLine(off); const gx_line *ln; int x; gx_u32 i;
+  int li = FindLine(off); const gx_line *ln; int x;
   if (li < 0) return 0;
   ln = &lay.lines[li];
-  x = ln->x / 8 + 4;
-  for (i = ln->start; i < off && i < ln->start + ln->len; i++) x += CharW(i);
+  x = XAt(ln, off);
   r->v1 = (int)(ln->y / 8); r->v2 = r->v1 + (int)(ln->height / 8) + 1;
   r->h1 = x; r->h2 = x + 1;
   return 1;
 }
 
-static void InvertCaret(void) {       /* the port must already be the window */
+static void InvertCaret(void) {       /* inverts the caret, or the selection; the port must already be the window */
   Rect r;
-  if (Editable() && CaretRect(&r, caret)) { InvertRect(&r); caretShown = !caretShown; }
+  if (!Editable()) return;
+  if (anchor == caret) {
+    if (CaretRect(&r, caret)) { InvertRect(&r); caretShown = !caretShown; }
+  } else {
+    gx_u32 lo = anchor < caret ? anchor : caret, hi = anchor < caret ? caret : anchor, i;
+    for (i = 0; i < lay.nlines; i++) {
+      const gx_line *ln = &lay.lines[i];
+      gx_u32 s0, e0;
+      if (ln->table_oid) continue;
+      s0 = lo > ln->start ? lo : ln->start;
+      e0 = hi < ln->start + ln->len ? hi : ln->start + ln->len;
+      if (s0 >= e0) continue;
+      r.v1 = (int)(ln->y / 8); r.v2 = r.v1 + (int)(ln->height / 8) + 1;
+      r.h1 = XAt(ln, s0); r.h2 = XAt(ln, e0);
+      if (r.h2 > r.h1) InvertRect(&r);
+    }
+    caretShown = !caretShown;
+  }
 }
 static void CaretOff(void) { if (docWindow && caretShown) { StartDrawing(docWindow); InvertCaret(); } }
 static void CaretOn(void)  { if (docWindow && !caretShown) { StartDrawing(docWindow); InvertCaret(); } }
@@ -322,13 +347,14 @@ static void SnapLayout(void) {
 /* Relayout, keep the caret in view, and repaint. eoff is where the edit happened, delta the change in length.
  * If the line structure is unchanged only the lines near the edit are repainted; otherwise the whole window. */
 static void RedrawAfterEdit(gx_u32 eoff, int delta) {
-  Rect vis; gx_u32 i; int full = 1, scrolled;
+  Rect vis; gx_u32 i; int full = 1, scrolled, big = (delta > 1 || delta < -1);
   StartDrawing(docWindow);
   if (delta != 0) LayoutAfterEdit(eoff, delta); else LayoutDocument();
   if (caret > CaretMax()) caret = CaretMax();
+  if (anchor > CaretMax()) anchor = CaretMax();
   scrolled = EnsureCaretVisible();
   StartDrawing(docWindow);
-  if (!scrolled && oldLines && oldN == lay.nlines) {
+  if (!scrolled && !big && oldLines && oldN == lay.nlines) {
     full = 0;
     for (i = 0; i < lay.nlines; i++) {
       const gx_line *n = &lay.lines[i], *o = &oldLines[i];
@@ -358,56 +384,172 @@ static void RedrawAfterEdit(gx_u32 eoff, int delta) {
   if (oldLines) { free(oldLines); oldLines = NULL; oldN = 0; }
 }
 
-static void MoveCaret(gx_u32 off) {
+static void SetCaret(gx_u32 off, int extend) {
   CaretOff();
   caret = off;
+  if (!extend) anchor = off;
   StartDrawing(docWindow);
   EnsureCaretVisible();
   CaretOn();
 }
 
-static void TypeKey(int c, unsigned mods) {
-  gx_u8 b; Rect r; int li;
+static gx_u32 SelLo(void) { return anchor < caret ? anchor : caret; }
+static gx_u32 SelHi(void) { return anchor < caret ? caret : anchor; }
+
+static int DeleteSelection(void) {            /* removes the selected text; returns 1 if there was any */
+  gx_u32 lo = SelLo(), hi = SelHi();
+  if (lo == hi) return 0;
+  CaretOff(); SnapLayout();
+  if (gx_story_delete(doc->body, lo, hi - lo) != GX_OK) return 0;
+  caret = anchor = lo;
+  RedrawAfterEdit(lo, -(int)(hi - lo));
+  return 1;
+}
+
+static void InsertBytes(const gx_u8 *b, gx_u32 n) {
+  gx_u32 at;
+  if (n == 0) return;
+  DeleteSelection();
+  CaretOff(); SnapLayout();
+  at = caret;
+  if (gx_story_insert(doc->body, at, b, n) == GX_OK) { caret = anchor = at + n; RedrawAfterEdit(at, (int)n); }
+}
+
+#define CLIP_MAX 8000
+static void DoCopy(void) {
+  gx_u32 lo = SelLo(), hi = SelHi(), i, n = 0; gx_u8 *buf;
+  if (!Editable() || lo == hi) return;
+  buf = (gx_u8 *)malloc(hi - lo);
+  if (!buf) return;
+  for (i = lo; i < hi; i++) {
+    gx_u8 c = doc->body->text[i];
+    if (c >= 32 && c != 127) buf[n++] = c;
+    else if (c == GM_CR) buf[n++] = 0x0D;
+    else if (c == 9) buf[n++] = 9;
+  }
+  ZeroScrap();
+  PutScrap((LongWord)n, 0, (Pointer)buf);
+  free(buf);
+}
+
+static void DoPaste(void) {
+  LongWord size; Handle h; gx_u8 *buf, *src; gx_u32 i, n = 0;
   if (!Editable()) return;
-  (void)mods;
+  size = GetScrapSize(0);
+  if (size == 0 || size > 0x7FFFL) return;
+  h = GetScrapHandle(0);
+  if (!h) return;
+  buf = (gx_u8 *)malloc((size_t)size);
+  if (!buf) return;
+  HLock(h);
+  src = (gx_u8 *)*h;
+  for (i = 0; i < (gx_u32)size && n < CLIP_MAX; i++) {
+    gx_u8 c = src[i];
+    if (c == 0x0A) { if (i > 0 && src[i - 1] == 0x0D) continue; c = 0x0D; }
+    if (c == 0x0D) buf[n++] = GM_CR;
+    else if (c == 9 || (c >= 32 && c != 127)) buf[n++] = c;
+  }
+  HUnlock(h);
+  InsertBytes(buf, n);
+  free(buf);
+}
+
+static void DoCut(void)   { DoCopy(); if (Editable()) DeleteSelection(); }
+static void DoSelectAll(void) {
+  if (!Editable()) return;
+  CaretOff(); anchor = 0; caret = CaretMax(); CaretOn();
+}
+
+static int IsWordByte(gx_u8 c) {
+  return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_' || c >= 128;
+}
+
+static void TypeKey(int c, unsigned mods) {
+  gx_u8 b; Rect r; int li, ext = (mods & 0x0200) != 0;
+  if (!Editable()) return;
   switch (c) {
-    case 0x08:   /* left arrow */  if (caret > 0) MoveCaret(caret - 1); return;
-    case 0x15:   /* right arrow */ if (caret < CaretMax()) MoveCaret(caret + 1); return;
+    case 0x08:   /* left arrow */
+      if (!ext && anchor != caret) SetCaret(SelLo(), 0);
+      else if (caret > 0) SetCaret(caret - 1, ext);
+      return;
+    case 0x15:   /* right arrow */
+      if (!ext && anchor != caret) SetCaret(SelHi(), 0);
+      else if (caret < CaretMax()) SetCaret(caret + 1, ext);
+      return;
     case 0x0B:   /* up arrow */
     case 0x0A:   /* down arrow */
       li = FindLine(caret);
       if (li >= 0 && CaretRect(&r, caret)) {
         int ny = (c == 0x0B) ? r.v1 - 2 : r.v2 + 2;
-        if (ny >= 0) MoveCaret(OffsetAtPoint(r.h1, ny));
+        if (ny >= 0) SetCaret(OffsetAtPoint(r.h1, ny), ext);
       }
       return;
-    case 0x7F:   /* delete key: remove the character before the caret */
+    case 0x7F:   /* delete key: remove the selection, or the character before the caret */
+      if (DeleteSelection()) return;
       if (caret == 0) return;
       CaretOff(); SnapLayout();
-      if (gx_story_delete(doc->body, caret - 1, 1) == GX_OK) { caret--; RedrawAfterEdit(caret, -1); }
+      if (gx_story_delete(doc->body, caret - 1, 1) == GX_OK) { caret--; anchor = caret; RedrawAfterEdit(caret, -1); }
+      return;
+    case 0x06:   /* control-F: forward delete */
+      if (DeleteSelection()) return;
+      if (caret >= CaretMax()) return;
+      CaretOff(); SnapLayout();
+      if (gx_story_delete(doc->body, caret, 1) == GX_OK) { anchor = caret; RedrawAfterEdit(caret, -1); }
       return;
     default: break;
   }
   if (c == 0x0D) b = GM_CR;
   else if ((c >= 32 && c < 127) || c >= 128) b = (gx_u8)c;
   else return;
+  if (anchor != caret) { InsertBytes(&b, 1); return; }
   CaretOff(); SnapLayout();
-  if (gx_story_insert(doc->body, caret, &b, 1) == GX_OK) { gx_u32 at = caret; caret++; RedrawAfterEdit(at, 1); }
+  if (gx_story_insert(doc->body, caret, &b, 1) == GX_OK) { gx_u32 at = caret; caret++; anchor = caret; RedrawAfterEdit(at, 1); }
 }
 
 static void DoUndo(void) {
   if (!Editable()) return;
   CaretOff();
-  if (gx_story_undo(doc->body) == GX_OK) { oldN = 0; if (oldLines) { free(oldLines); oldLines = NULL; } RedrawAfterEdit(0, 0); }
+  if (gx_story_undo(doc->body) == GX_OK) {
+    oldN = 0; if (oldLines) { free(oldLines); oldLines = NULL; }
+    anchor = caret;
+    RedrawAfterEdit(0, 0);
+  }
 }
 
 static void ClickInContent(void) {
-  Point p;
+  Point p; gx_u32 off, lo, hi; int clicks = (int)lastEvent.wmClickCount;
+  const gx_u8 *t;
   if (!Editable()) return;
   p = lastEvent.where;
   StartDrawing(docWindow);
   GlobalToLocal(&p);
-  MoveCaret(OffsetAtPoint(p.h, p.v));
+  off = OffsetAtPoint(p.h, p.v);
+  t = doc->body->text;
+  if (lastEvent.modifiers & 0x0200) { SetCaret(off, 1); return; }
+  if (clicks >= 3) {                     /* paragraph */
+    lo = off; hi = off;
+    while (lo > 0 && t[lo - 1] != GM_CR) lo--;
+    while (hi < CaretMax() && t[hi] != GM_CR) hi++;
+    CaretOff(); anchor = lo; caret = hi; CaretOn();
+    return;
+  }
+  if (clicks == 2) {                     /* word */
+    lo = off; hi = off;
+    if (off < CaretMax() && IsWordByte(t[off])) {
+      while (lo > 0 && IsWordByte(t[lo - 1])) lo--;
+      while (hi < CaretMax() && IsWordByte(t[hi])) hi++;
+    } else if (off < CaretMax() && t[off] != GM_CR) hi = off + 1;
+    CaretOff(); anchor = lo; caret = hi; CaretOn();
+    return;
+  }
+  SetCaret(off, 0);                      /* single click: place the caret, then drag to select */
+  while (StillDown(0)) {
+    Point q;
+    StartDrawing(docWindow);
+    GetMouse(&q);
+    off = OffsetAtPoint(q.h, q.v);
+    if (off != caret) SetCaret(off, 1);
+  }
 }
 
 static void DrawLine(const gx_line *ln) {
@@ -466,6 +608,7 @@ static void InitMenus(void) {
                      "--Copy\\N252*Cc\r"
                      "--Paste\\N253*Vv\r"
                      "--Clear\\N254\r"
+                     "--Select All\\N260*Aa\r"
                      ".\r"), 0);
   InsertMenu(NewMenu(">>  File \\N2\r"
                      "--Open...\\N259*Oo\r"
@@ -506,6 +649,11 @@ static void HandleMenu(int item) {
     case file_Open:    LoadDocument(SAMPLE_PATH); ShowDocument(); break;
     case file_OpenDlg: if (OpenWithDialog()) ShowDocument(); break;
     case 250:        DoUndo(); break;          /* Edit > Undo */
+    case 251:        DoCut(); break;
+    case 252:        DoCopy(); break;
+    case 253:        DoPaste(); break;
+    case 254:        DeleteSelection(); break;
+    case 260:        DoSelectAll(); break;
     case file_Close: CloseDocWindow(); break;
     case file_Quit:  done = 1; break;
     case apple_About:

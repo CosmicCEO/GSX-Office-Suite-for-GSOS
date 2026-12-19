@@ -21,11 +21,6 @@ static int in_table_par(const gx_story *s, gx_u32 off) {
   gx_u32 st, i = gx_story_par_index(s, off, &st);
   return s->pars[i].len == 2 && s->text[st] == GM_OBJECT;
 }
-static int next_is_table(const gx_story *s, gx_u32 off) {
-  gx_u32 st, i = gx_story_par_index(s, off, &st);
-  return i + 1 < s->npars && s->pars[i + 1].len == 2 && s->text[st + s->pars[i].len] == GM_OBJECT;
-}
-
 static void run(int with_table, unsigned seed, int steps) {
   gx_wdoc *d = gx_wdoc_new(); gx_story *b = d->body; gx_layout cur, nxt, full; int it, rc;
   const char *txt = "The quick brown fox jumps over the lazy dog and keeps running far away from here\nSecond paragraph with some more words to wrap around the narrow width ok\nThird short\nFourth paragraph that is also fairly long so that it needs several lines of text\n";
@@ -34,18 +29,22 @@ static void run(int with_table, unsigned seed, int steps) {
   memset(&cur, 0, sizeof cur);
   CHECK_EQ(gx_layout_story(&d->c, d, b, 1600, 0, meas, NULL, &cur), 0);
   for (it = 0; it < steps; it++) {
-    gx_u32 maxc, off; long delta; gx_u8 c; int del;
+    gx_u32 maxc, off; long delta; int del;
     seed = seed * 1103515245u + 12345u;
     maxc = b->tlen - 1; off = (seed >> 8) % (maxc + 1);
     if (in_table_par(b, off)) continue;
     del = ((seed >> 4) & 3) == 0 && off > 0;
-    c = ((seed >> 16) % 9 == 0) ? 0x0D : (gx_u8)('a' + (seed >> 12) % 26);
     if (del) {
-      if (b->text[off - 1] == GM_CR || in_table_par(b, off - 1)) continue;   /* no paragraph merges here */
-      rc = gx_story_delete(b, off - 1, 1); off = off - 1; delta = -1;
+      gx_u32 n = 1 + (seed >> 20) % 12, k, ok = 1;                    /* delete a run of up to 12 bytes before off */
+      if (n > off) n = off;
+      for (k = off - n; k < off + 1 && k < b->tlen; k++) if (in_table_par(b, k)) ok = 0;   /* nothing near a table */
+      if (!ok || off - n + n >= b->tlen) continue;
+      rc = gx_story_delete(b, off - n, n); off = off - n; delta = -(long)n;
     } else {
-      if (c == 0x0D && next_is_table(b, off) && 0) continue;
-      rc = gx_story_insert(b, off, &c, 1); delta = 1;
+      gx_u8 buf[16]; gx_u32 n = 1 + (seed >> 20) % 12, k;           /* insert up to 12 bytes, some of them Returns */
+      unsigned sd = seed;
+      for (k = 0; k < n; k++) { sd = sd * 1103515245u + 12345u; buf[k] = ((sd >> 16) % 9 == 0) ? 0x0D : (gx_u8)('a' + (sd >> 12) % 26); }
+      rc = gx_story_insert(b, off, buf, n); delta = (long)n;
     }
     CHECK_EQ(rc, 0);
     memset(&nxt, 0, sizeof nxt); memset(&full, 0, sizeof full);
