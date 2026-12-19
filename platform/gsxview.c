@@ -126,6 +126,15 @@ static void DrawMessage(const Rect *r) {
 
 /* Draw bytes of a story from start for len, switching text face where the character attributes change.
  * The pen must already be at the baseline start. Control bytes (markers, line ends) are skipped. */
+/* Draw one run; the underline is drawn by hand because the face bit did not show on the device. */
+static void DrawRun(const char *buf, int n, gx_u8 face) {
+  Point a, b;
+  SetTextFace(face & ~GF_UNDERLINE);
+  GetPen(&a);
+  DrawText((Pointer)buf, n);
+  if (face & GF_UNDERLINE) { GetPen(&b); MoveTo(a.h, a.v + 1); LineTo(b.h, a.v + 1); MoveTo(b.h, b.v); }
+}
+
 static void DrawStoryBytes(const gx_story *s, gx_u32 start, gx_u32 len) {
   char buf[96]; int n = 0; gx_u32 i; gx_u8 face = 0, cur = 0; gx_eff e;
   for (i = start; i < start + len && i < s->tlen; i++) {
@@ -133,11 +142,11 @@ static void DrawStoryBytes(const gx_story *s, gx_u32 start, gx_u32 len) {
     if (c < 32 || c == 127) continue;
     gx_eff_par(&doc->c, s, i, &e); gx_eff_char(&doc->c, s, i, &e);
     face = e.face;
-    if (n > 0 && (face != cur || n >= 95)) { SetTextFace(cur); DrawText((Pointer)buf, n); n = 0; }
+    if (n > 0 && (face != cur || n >= 95)) { DrawRun(buf, n, cur); n = 0; }
     cur = face;
     buf[n++] = (char)c;
   }
-  if (n > 0) { SetTextFace(cur); DrawText((Pointer)buf, n); }
+  if (n > 0) DrawRun(buf, n, cur);
   SetTextFace(0);
 }
 
@@ -156,10 +165,10 @@ static void DrawTableBlock(const gx_line *ln) {
     for (c = 0; c < t->cols; c++) {
       gx_cell *cell = &t->cells[r * t->cols + c];
       int w = t->colw[c] / 8; Rect box; gx_story *cs;
-      box.v1 = y; box.h1 = x; box.v2 = y + h; box.h2 = x + w;
+      box.v1 = y; box.h1 = x; box.v2 = y + h + 1; box.h2 = x + w + 1;   /* +1: neighbours share an edge */
       FrameRect(&box);
       cs = gx_common_find_story(&doc->c, cell->story_oid);
-      if (cs) { MoveTo(x + 3, y + h - 3); DrawStoryBytes(cs, 0, cs->tlen); }
+      if (cs) { MoveTo(x + 4, y + h / 2 + 4); DrawStoryBytes(cs, 0, cs->tlen); }
       x += w;
     }
     y += h;
