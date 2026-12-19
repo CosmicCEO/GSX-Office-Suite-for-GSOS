@@ -5,7 +5,8 @@
  * STATUS: written, not yet compiled. Every Toolbox call is unverified until it builds and runs.
  * Not part of `make check` (the host has no Toolbox).
  *
- * v0 limits: opens one fixed sample path, plain text only (non-ASCII shown as '?'), no scrolling, no editing.
+ * v0.2: opens one fixed sample path; lays the text out with the core layout engine (QuickDraw character widths),
+ * draws bold/italic/underline and simple tables, scrolls with the window scroll bar. No editing. Font sizes are ignored.
  */
 #include <orca.h>
 #include <stddef.h>
@@ -44,6 +45,13 @@ static char winTitle[] = "\pGSX View";
 
 /* ---- document ------------------------------------------------------------------------------ */
 
+#define VIEW_W 600            /* layout width in pixels; the window can be smaller and scrolls */
+
+static gx_wdoc *doc = NULL;            /* the open document, or NULL */
+static gx_layout lay;                  /* layout of doc->body, valid when haveLay */
+static int haveLay = 0;
+static int docH = 0;                   /* laid-out height in pixels */
+
 static void SetDocText(const char *s, unsigned isMessage) {
   if (docText) free(docText);
   docText = (char *)malloc(strlen(s) + 1);
@@ -51,38 +59,61 @@ static void SetDocText(const char *s, unsigned isMessage) {
   docTextIsMessage = isMessage;
 }
 
+static void FreeDocument(void) {
+  if (haveLay) { gx_layout_free(&lay); haveLay = 0; }
+  if (doc) { gx_wdoc_free(doc); doc = NULL; }
+  docH = 0;
+}
+
 static void LoadDocument(const char *path) {
-  FILE *f; unsigned char *buf; size_t n; gx_wdoc *doc = NULL; gx_wbuf text; int rc;
+  FILE *f; unsigned char *buf; size_t n; gx_wdoc *d = NULL; int rc;
+  FreeDocument();
   f = fopen(path, "rb");
   if (!f) { SetDocText("Could not open the sample file.", 1); return; }
   buf = (unsigned char *)malloc((size_t)MAX_FILE);
   if (!buf) { fclose(f); SetDocText("Out of memory.", 1); return; }
   n = fread(buf, 1, (size_t)MAX_FILE, f);
   fclose(f);
-  rc = gx_wdoc_load(buf, (gx_u32)n, &doc);
+  rc = gx_wdoc_load(buf, (gx_u32)n, &d);
   free(buf);
-  if (rc != 0 || !doc) { SetDocText("This is not a GSX Word file.", 1); return; }
-  gx_wb_init(&text);
-  gx_wdoc_to_text(doc, &text);
-  gx_wb_u8(&text, 0);                  /* NUL terminate */
-  if (text.err) SetDocText("Out of memory.", 1); else SetDocText((const char *)text.p, 0);
-  gx_wb_free(&text);
-  gx_wdoc_free(doc);
+  if (rc != 0 || !d) { SetDocText("This is not a GSX Word file.", 1); return; }
+  doc = d;
+  SetDocText("", 0);
+}
+
+/* Width of one character in eighth-points, measured with the current QuickDraw font and the given face. */
+static gx_u16 Measure(void *ctx, gx_u8 font, gx_u16 size8, gx_u8 face, gx_u8 ch) {
+  (void)ctx; (void)font; (void)size8;
+  SetTextFace(face);
+  return (gx_u16)(CharWidth(ch) * 8);
+}
+
+/* Lay the document out and tell the window how tall it is. Must be called with the window as the port. */
+static void LayoutDocument(void) {
+  gx_u32 i, bottom = 0;
+  if (haveLay) { gx_layout_free(&lay); haveLay = 0; }
+  if (!doc) return;
+  if (gx_layout_story(&doc->c, doc, doc->body, (gx_u16)(VIEW_W * 8), 0, Measure, NULL, &lay) != 0) return;
+  haveLay = 1;
+  SetTextFace(0);
+  for (i = 0; i < lay.nlines; i++) {
+    gx_u32 e = lay.lines[i].y + lay.lines[i].height;
+    if (e > bottom) bottom = e;
+  }
+  docH = (int)(bottom / 8) + 12;
+  if (docWindow) SetDataSize(VIEW_W, docH, docWindow);
 }
 
 /* ---- drawing ------------------------------------------------------------------------------- */
 
-static void DrawContents(void) {
-  Rect r; const char *p; char line[96]; int y = LINE_H + 2, n;
-  GetPortRect(&r);
-  EraseRect(&r);
+static void DrawMessage(const Rect *r) {
+  const char *p; char line[96]; int y = LINE_H + 2, n;
   if (!docText) return;
-  for (p = docText; *p && y < r.v2 - r.v1; ) {
+  for (p = docText; *p && y < r->v2 - r->v1; ) {
     n = 0;
     while (*p && *p != '\n' && *p != '\r') {
       unsigned char c = (unsigned char)*p++;
-      if (c == '\t') { do { if (n < 95) line[n++] = ' '; } while (n < 95 && (n & 15)); }   /* tab: next 16-column stop */
-      else if (n < 95) line[n++] = (c >= 32 && c < 127) ? (char)c : '?';
+      if (n < 95) line[n++] = (c >= 32 && c < 127) ? (char)c : '?';
     }
     line[n] = 0;
     if (*p == '\r' && p[1] == '\n') p++;
@@ -93,19 +124,83 @@ static void DrawContents(void) {
   }
 }
 
+/* Draw bytes of a story from start for len, switching text face where the character attributes change.
+ * The pen must already be at the baseline start. Control bytes (markers, line ends) are skipped. */
+static void DrawStoryBytes(const gx_story *s, gx_u32 start, gx_u32 len) {
+  char buf[96]; int n = 0; gx_u32 i; gx_u8 face = 0, cur = 0; gx_eff e;
+  for (i = start; i < start + len && i < s->tlen; i++) {
+    unsigned char c = s->text[i];
+    if (c < 32 || c == 127) continue;
+    gx_eff_par(&doc->c, s, i, &e); gx_eff_char(&doc->c, s, i, &e);
+    face = e.face;
+    if (n > 0 && (face != cur || n >= 95)) { SetTextFace(cur); DrawText((Pointer)buf, n); n = 0; }
+    cur = face;
+    buf[n++] = (char)c;
+  }
+  if (n > 0) { SetTextFace(cur); DrawText((Pointer)buf, n); }
+  SetTextFace(0);
+}
+
+static void DrawTableBlock(const gx_line *ln) {
+  gx_table *t = gx_wdoc_find_table(doc, ln->table_oid);
+  gx_u16 *rowh; gx_u32 r, c; int x0, y, x;
+  if (!t || t->rows == 0 || t->cols == 0) return;
+  rowh = (gx_u16 *)malloc(t->rows * sizeof(gx_u16));
+  if (!rowh) return;
+  if (gx_table_row_heights(&doc->c, doc, t, Measure, NULL, rowh) != 0) { free(rowh); return; }
+  SetTextFace(0);
+  x0 = ln->x / 8 + 2; y = (int)(ln->y / 8);
+  for (r = 0; r < t->rows; r++) {
+    int h = rowh[r] / 8; if (h < LINE_H + 2) h = LINE_H + 2;
+    x = x0;
+    for (c = 0; c < t->cols; c++) {
+      gx_cell *cell = &t->cells[r * t->cols + c];
+      int w = t->colw[c] / 8; Rect box; gx_story *cs;
+      box.v1 = y; box.h1 = x; box.v2 = y + h; box.h2 = x + w;
+      FrameRect(&box);
+      cs = gx_common_find_story(&doc->c, cell->story_oid);
+      if (cs) { MoveTo(x + 3, y + h - 3); DrawStoryBytes(cs, 0, cs->tlen); }
+      x += w;
+    }
+    y += h;
+  }
+  free(rowh);
+}
+
+static void DrawContents(void) {
+  Rect r; gx_u32 i;
+  GetPortRect(&r);
+  EraseRect(&r);
+  if (!doc || !haveLay || docTextIsMessage) { DrawMessage(&r); return; }
+  for (i = 0; i < lay.nlines; i++) {
+    const gx_line *ln = &lay.lines[i];
+    int top = (int)(ln->y / 8), bot = top + (int)(ln->height / 8) + 1;
+    if (bot < r.v1) continue;
+    if (top > r.v2) break;
+    if (ln->table_oid) { DrawTableBlock(ln); continue; }
+    MoveTo(ln->x / 8 + 4, bot - 3);
+    DrawStoryBytes(doc->body, ln->start, ln->len);
+  }
+}
+
 static void OpenDocWindow(void) {
   static ParamList wp;
   if (docWindow) return;
   memset(&wp, 0, sizeof wp);
   wp.paramLength = 78;                 /* size of the window parameter list */
-  wp.wFrameBits  = 0x80E4;             /* title, go-away, move: value taken from a documented sample */
+  wp.wFrameBits  = 0xD5E4;             /* title, close, zoom, grow, vertical scroll bar, movable */
   wp.wTitle      = (Pointer)winTitle;
-  wp.wDataH = wp.wMaxH = 160;
-  wp.wDataW = wp.wMaxW = 600;
+  wp.wDataH = 160; wp.wDataW = VIEW_W;
+  wp.wMaxH = 200;  wp.wMaxW = 640;
+  wp.wScrollVer = 10; wp.wPageVer = 100;
   wp.wPosition.v1 = 25; wp.wPosition.h1 = 10; wp.wPosition.v2 = 188; wp.wPosition.h2 = 630;
   wp.wPlane = (GrafPortPtr)topMost;
   docWindow = NewWindow(&wp);
-  if (docWindow) SetContentDraw((VoidProcPtr)DrawContents, docWindow);
+  if (docWindow) {
+    SetContentDraw((VoidProcPtr)DrawContents, docWindow);
+    StartDrawing(docWindow);
+    LayoutDocument();
+  }
 }
 
 static void CloseDocWindow(void) {
@@ -137,7 +232,10 @@ static void InitMenus(void) {
 
 static void HandleMenu(int item) {
   switch (item) {
-    case file_Open:  LoadDocument(SAMPLE_PATH); OpenDocWindow(); if (docWindow) { StartDrawing(docWindow); DrawContents(); } break;
+    case file_Open:
+      LoadDocument(SAMPLE_PATH); OpenDocWindow();
+      if (docWindow) { StartDrawing(docWindow); LayoutDocument(); DrawContents(); }
+      break;
     case file_Close: CloseDocWindow(); break;
     case file_Quit:  done = 1; break;
     case apple_About:
@@ -171,6 +269,7 @@ int main(void) {
     }
   } while (!done);
   CloseDocWindow();
+  FreeDocument();
   if (docText) free(docText);
   enddesk();
   return 0;
