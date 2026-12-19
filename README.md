@@ -2,7 +2,7 @@
 
 A concept for a **native office suite for the Apple IIgs** (65816 CPU, GS/OS) built on a modern, testable foundation: a word processor, a spreadsheet and a presentation app that share one document core and one compact file format, with a host-side bridge to today's open file formats.
 
-> **Status: the portable core runs on a IIgs: it compiles with ORCA/C 2.3.0 B1 and its test suites pass in the CiderGS emulator (smoke 37/37, Word 364/364, Grid 304/304, Deck 53/53, the same counts as the Linux host). A first on-device app, GSX View (`platform/gsxview.c`), also runs in the emulator: it opens GSX Word files through the Standard File dialog and shows styled text and tables with a scroll bar. It cannot edit yet.** Items marked **[verify]** in the spec depend on IIgs documentation that still needs checking.
+> **Status: the portable core runs on a IIgs: it compiles with ORCA/C 2.3.0 B1 and its test suites pass in the CiderGS emulator (smoke 37/37, Word 364/364, Grid 304/304, Deck 53/53, the same counts as the Linux host). A first on-device app, GSX View (`platform/gsxview.c`), also runs in the emulator: it opens GSX Word files through the Standard File dialog and shows styled text and tables with a scroll bar. It now edits: caret, selection, cut/copy/paste through the Scrap Manager, text inside table cells, bold/italic/underline, paragraph alignment, undo, and Save / Save As (all tested in the emulator only).** Items marked **[verify]** in the spec depend on IIgs documentation that still needs checking.
 
 ### What exists and how it was checked
 
@@ -12,7 +12,7 @@ A concept for a **native office suite for the Apple IIgs** (65816 CPU, GS/OS) bu
 | Portable core **on the device** (ORCA/C 2.3.0 B1, GS/OS 6.0.1, CiderGS) | `ondevice/`, `tools/mkorca_src.py` | `gsxsmoke.exe` 37/37, `tword.exe` 364/364, `tgrid.exe` 304/304, `tdeck.exe` 53/53 (emulated; real hardware untested) |
 | `gsxconv` CLI (GSX <-> `gsxt` text, see `docs/gsxt.md`) | `tools/gsxconv.c` | `make build/gsxconv`, used by the bridge tests |
 | Host bridge: docx/xlsx/pptx/csv/txt <-> GSX with loss report (`xRPT` chunk + `.loss.txt`) | `bridge/gsxbridge.py` (stdlib only) | `tests/test_bridge.py`, cross-checked by reading its output with python-docx, openpyxl and python-pptx |
-| Toolbox viewer (GSX View) | `platform/gsxview.c` | Compiles with ORCA/C and runs in an emulator: menus, Open dialog, styled text via the core layout engine, tables, scrolling, resize, zoom. Viewer only; no editing, font sizes ignored |
+| Toolbox viewer (GSX View) | `platform/gsxview.c` | Compiles with ORCA/C and runs in an emulator: menus, Open dialog, styled text via the core layout engine, tables, scrolling, resize, zoom. Editing, selection, clipboard, table-cell editing, Style menu, Save; font sizes ignored, no caret blink, no unsaved-changes prompt |
 | Toolbox front end sketch | `platform/gsxword.c` | **None: never compiled.** Older sketch, superseded by GSX View |
 | ProDOS image builder (`.po`/`.hdv` + `.2mg`, up to 32 MiB) and verifier | `tools/mkprodos.py` | `tests/test_prodos.py`: round trips, tree files, subdirectories, corruption detection. **Self-consistency only; not yet mounted by an independent ProDOS tool or GS/OS.** |
 

@@ -7,8 +7,8 @@
  *
  * v0.2: opens one fixed sample path; lays the text out with the core layout engine (QuickDraw character widths),
  * draws bold/italic/underline and simple tables, scrolls with the window scroll bar. Font sizes are ignored.
- * v0.3 (stage 1 of editing): a caret you place by clicking, typing, Return, Delete, arrow keys, Edit > Undo.
- * Not yet: selection, cut/copy/paste, style commands, save, editing inside tables.
+ * v0.4: caret, selection, Cut/Copy/Paste via the Scrap Manager, editing in table cells, Style menu, Save / Save As.
+ * Not yet: font sizes, pending style at the caret, caret blink, unsaved-changes prompt, New.
  */
 #include <orca.h>
 #include <stddef.h>
