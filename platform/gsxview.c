@@ -81,7 +81,8 @@ static void DrawContents(void) {
     n = 0;
     while (*p && *p != '\n' && *p != '\r') {
       unsigned char c = (unsigned char)*p++;
-      if (n < 95) line[n++] = (c >= 32 && c < 127) ? (char)c : '?';
+      if (c == '\t') { do { if (n < 95) line[n++] = ' '; } while (n < 95 && (n & 15)); }   /* tab: next 16-column stop */
+      else if (n < 95) line[n++] = (c >= 32 && c < 127) ? (char)c : '?';
     }
     line[n] = 0;
     if (*p == '\r' && p[1] == '\n') p++;
