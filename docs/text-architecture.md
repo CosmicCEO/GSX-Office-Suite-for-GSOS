@@ -47,7 +47,7 @@ smart cut and paste (blank handling); caret blinking driven by idle events; a di
 
 ## Open points to confirm
 
-- Toolbox Reference Volume 3 describes TextEdit 1.0. The System 6.0 notes ("Toolbox Changes for System Software 6.0",
+- Toolbox Reference Volume 3 was written for an earlier system release than 6.0.1. The System 6.0 notes ("Toolbox Changes for System Software 6.0",
   TextEdit update) list only small fixes (scrolling past 64 KB, printable control characters, Command keys no longer
   swallowed), so the limits above still apply in System 6.0.1. Nothing found suggests multiple rulers were added.
 - Memory use of a long document under the Memory Manager is not measured yet.
