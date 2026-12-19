@@ -6,7 +6,9 @@
  * Not part of `make check` (the host has no Toolbox).
  *
  * v0.2: opens one fixed sample path; lays the text out with the core layout engine (QuickDraw character widths),
- * draws bold/italic/underline and simple tables, scrolls with the window scroll bar. No editing. Font sizes are ignored.
+ * draws bold/italic/underline and simple tables, scrolls with the window scroll bar. Font sizes are ignored.
+ * v0.3 (stage 1 of editing): a caret you place by clicking, typing, Return, Delete, arrow keys, Edit > Undo.
+ * Not yet: selection, cut/copy/paste, style commands, save, editing inside tables.
  */
 #include <orca.h>
 #include <stddef.h>
@@ -53,6 +55,8 @@ static gx_wdoc *doc = NULL;            /* the open document, or NULL */
 static gx_layout lay;                  /* layout of doc->body, valid when haveLay */
 static int haveLay = 0;
 static int docH = 0;                   /* laid-out height in pixels */
+static gx_u32 caret = 0;               /* caret offset in the body story */
+static int caretShown = 0;             /* the caret is currently inverted on screen */
 
 static void SetDocText(const char *s, unsigned isMessage) {
   if (docText) free(docText);
@@ -80,6 +84,7 @@ static void LoadDocument(const char *path) {
   free(buf);
   if (rc != 0 || !d) { SetDocText("This is not a GSX Word file.", 1); return; }
   doc = d;
+  caret = 0;
   SetDocText("", 0);
 }
 
@@ -178,10 +183,159 @@ static void DrawTableBlock(const gx_line *ln) {
   free(rowh);
 }
 
+static void DrawContents(void);
+
+/* ---- caret and editing (stage 1: caret, click, type, delete, arrows, undo) ------------------- */
+
+static int Editable(void) { return doc && haveLay && !docTextIsMessage; }
+
+static gx_u32 CaretMax(void) {        /* the final paragraph end cannot be passed */
+  const gx_story *b = doc->body;
+  return (b->tlen > 0 && b->text[b->tlen - 1] == GM_CR) ? b->tlen - 1 : b->tlen;
+}
+
+static gx_u8 FaceAt(gx_u32 off) {
+  gx_eff e; gx_eff_par(&doc->c, doc->body, off, &e); gx_eff_char(&doc->c, doc->body, off, &e);
+  return e.face;
+}
+
+/* Width in pixels of the character at off, 0 for control bytes. Needs the window as the port. */
+static int CharW(gx_u32 off) {
+  unsigned char c = doc->body->text[off]; int w;
+  if (c < 32 || c == 127) return 0;
+  SetTextFace(FaceAt(off)); w = CharWidth(c); SetTextFace(0);
+  return w;
+}
+
+static int FindLine(gx_u32 off) {     /* index of the text line holding off, or -1 */
+  gx_u32 i; int last = -1;
+  for (i = 0; i < lay.nlines; i++) {
+    const gx_line *ln = &lay.lines[i];
+    if (ln->table_oid) continue;
+    last = (int)i;
+    if (off >= ln->start && off < ln->start + ln->len) return (int)i;
+  }
+  return last;
+}
+
+static int CaretRect(Rect *r, gx_u32 off) {
+  int li = FindLine(off); const gx_line *ln; int x; gx_u32 i;
+  if (li < 0) return 0;
+  ln = &lay.lines[li];
+  x = ln->x / 8 + 4;
+  for (i = ln->start; i < off && i < ln->start + ln->len; i++) x += CharW(i);
+  r->v1 = (int)(ln->y / 8); r->v2 = r->v1 + (int)(ln->height / 8) + 1;
+  r->h1 = x; r->h2 = x + 1;
+  return 1;
+}
+
+static void InvertCaret(void) {       /* the port must already be the window */
+  Rect r;
+  if (Editable() && CaretRect(&r, caret)) { InvertRect(&r); caretShown = !caretShown; }
+}
+static void CaretOff(void) { if (docWindow && caretShown) { StartDrawing(docWindow); InvertCaret(); } }
+static void CaretOn(void)  { if (docWindow && !caretShown) { StartDrawing(docWindow); InvertCaret(); } }
+
+static gx_u32 OffsetAtPoint(int x, int y) {   /* document coordinates -> story offset */
+  gx_u32 i; int li = -1, acc;
+  const gx_line *ln;
+  for (i = 0; i < lay.nlines; i++) {
+    if (lay.lines[i].table_oid) continue;
+    li = (int)i;
+    if (y < (int)(lay.lines[i].y / 8) + (int)(lay.lines[i].height / 8) + 1) break;
+  }
+  if (li < 0) return caret;
+  ln = &lay.lines[li];
+  acc = ln->x / 8 + 4;
+  for (i = ln->start; i < ln->start + ln->len; i++) {
+    int w;
+    if (doc->body->text[i] == GM_CR) break;
+    w = CharW(i);
+    if (x < acc + w / 2) return i;
+    acc += w;
+  }
+  return i;
+}
+
+static void EnsureCaretVisible(void) {
+  Rect vis, c; int newY;
+  if (!Editable() || !CaretRect(&c, caret)) return;
+  GetPortRect(&vis);
+  if (c.v1 < vis.v1) newY = c.v1;
+  else if (c.v2 > vis.v2) newY = c.v2 - (vis.v2 - vis.v1);
+  else return;
+  if (newY < 0) newY = 0;
+  SetContentOrigin(vis.h1, newY, docWindow);
+}
+
+static void RedrawAfterEdit(void) {   /* relayout, keep the caret in view, repaint */
+  StartDrawing(docWindow);
+  LayoutDocument();
+  if (caret > CaretMax()) caret = CaretMax();
+  EnsureCaretVisible();
+  StartDrawing(docWindow);
+  DrawContents();
+}
+
+static void MoveCaret(gx_u32 off) {
+  CaretOff();
+  caret = off;
+  StartDrawing(docWindow);
+  EnsureCaretVisible();
+  CaretOn();
+}
+
+static void TypeKey(int c, unsigned mods) {
+  gx_u8 b; Rect r; int li;
+  if (!Editable()) return;
+  (void)mods;
+  switch (c) {
+    case 0x08:   /* left arrow */  if (caret > 0) MoveCaret(caret - 1); return;
+    case 0x15:   /* right arrow */ if (caret < CaretMax()) MoveCaret(caret + 1); return;
+    case 0x0B:   /* up arrow */
+    case 0x0A:   /* down arrow */
+      li = FindLine(caret);
+      if (li >= 0 && CaretRect(&r, caret)) {
+        int ny = (c == 0x0B) ? r.v1 - 2 : r.v2 + 2;
+        if (ny >= 0) MoveCaret(OffsetAtPoint(r.h1, ny));
+      }
+      return;
+    case 0x7F:   /* delete key: remove the character before the caret */
+      if (caret == 0) return;
+      CaretOff();
+      if (gx_story_delete(doc->body, caret - 1, 1) == GX_OK) caret--;
+      RedrawAfterEdit();
+      return;
+    default: break;
+  }
+  if (c == 0x0D) b = GM_CR;
+  else if ((c >= 32 && c < 127) || c >= 128) b = (gx_u8)c;
+  else return;
+  CaretOff();
+  if (gx_story_insert(doc->body, caret, &b, 1) == GX_OK) caret++;
+  RedrawAfterEdit();
+}
+
+static void DoUndo(void) {
+  if (!Editable()) return;
+  CaretOff();
+  if (gx_story_undo(doc->body) == GX_OK) RedrawAfterEdit();
+}
+
+static void ClickInContent(void) {
+  Point p;
+  if (!Editable()) return;
+  p = lastEvent.where;
+  StartDrawing(docWindow);
+  GlobalToLocal(&p);
+  MoveCaret(OffsetAtPoint(p.h, p.v));
+}
+
 static void DrawContents(void) {
   Rect r; gx_u32 i;
   GetPortRect(&r);
   EraseRect(&r);
+  caretShown = 0;
   if (!doc || !haveLay || docTextIsMessage) { DrawMessage(&r); return; }
   for (i = 0; i < lay.nlines; i++) {
     const gx_line *ln = &lay.lines[i];
@@ -192,6 +346,7 @@ static void DrawContents(void) {
     MoveTo(ln->x / 8 + 4, bot - 3);
     DrawStoryBytes(doc->body, ln->start, ln->len);
   }
+  InvertCaret();                       /* the caret is part of every full repaint */
 }
 
 static void OpenDocWindow(void) {
@@ -266,6 +421,7 @@ static void HandleMenu(int item) {
   switch (item) {
     case file_Open:    LoadDocument(SAMPLE_PATH); ShowDocument(); break;
     case file_OpenDlg: if (OpenWithDialog()) ShowDocument(); break;
+    case 250:        DoUndo(); break;          /* Edit > Undo */
     case file_Close: CloseDocWindow(); break;
     case file_Quit:  done = 1; break;
     case apple_About:
@@ -295,6 +451,9 @@ int main(void) {
       case wInSpecial:
       case wInMenuBar:  HandleMenu((int)lastEvent.wmTaskData); break;
       case wInGoAway:   CloseDocWindow(); break;
+      case wInContent:  ClickInContent(); break;
+      case keyDownEvt:
+      case autoKeyEvt:  TypeKey((int)(lastEvent.message & 0xFF), lastEvent.modifiers); break;
       default: break;
     }
   } while (!done);
