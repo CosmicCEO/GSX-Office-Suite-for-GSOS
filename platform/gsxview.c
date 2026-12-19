@@ -81,6 +81,9 @@ static void FreeDocument(void) {
   docH = 0;
 }
 
+static char curPath[132] = "";           /* file the document came from, "" when it has none yet */
+static int curIsSample = 0;
+
 static void LoadDocument(const char *path) {
   FILE *f; unsigned char *buf; size_t n; gx_wdoc *d = NULL; int rc;
   FreeDocument();
@@ -94,6 +97,8 @@ static void LoadDocument(const char *path) {
   free(buf);
   if (rc != 0 || !d) { SetDocText("This is not a GSX Word file.", 1); return; }
   doc = d;
+  strncpy(curPath, path, sizeof curPath - 1); curPath[sizeof curPath - 1] = 0;
+  curIsSample = (strcmp(path, SAMPLE_PATH) == 0);
   caret = 0; InvalFace();
   SetDocText("", 0);
 }
@@ -779,6 +784,15 @@ static void CloseDocWindow(void) {
 /* ---- menus --------------------------------------------------------------------------------- */
 
 static void InitMenus(void) {
+  InsertMenu(NewMenu(">>  Style \\N4\r"
+                     "--Bold\\N270*Bb\r"
+                     "--Italic\\N271*Ii\r"
+                     "--Underline\\N272*Uu\r"
+                     "--Plain\\N273*Pp\r"
+                     "--Align Left\\N274*Ll\r"
+                     "--Align Center\\N275*Ee\r"
+                     "--Align Right\\N276*Rr\r"
+                     ".\r"), 0);
   InsertMenu(NewMenu(">> Edit \\N3\r"
                      "--Undo\\N250V*Zz\r"
                      "--Cut\\N251*Xx\r"
@@ -790,6 +804,8 @@ static void InitMenus(void) {
   InsertMenu(NewMenu(">>  File \\N2\r"
                      "--Open...\\N259*Oo\r"
                      "--Open Sample\\N258\r"
+                     "--Save\\N261*Ss\r"
+                     "--Save As...\\N262\r"
                      "--Close\\N255V\r"
                      "--Quit\\N256*Qq\r"
                      ".\r"), 0);
@@ -799,6 +815,74 @@ static void InitMenus(void) {
   FixAppleMenu(1);
   FixMenuBar();
   DrawMenuBar();
+}
+
+/* ---- styles ----------------------------------------------------------------------------- */
+
+static void RefreshAll(void) {            /* after a change that alters how text looks but not its length */
+  CaretOff();
+  InvalFace();
+  StartDrawing(docWindow);
+  LayoutDocument();
+  if (caret > CaretMax()) caret = CaretMax();
+  if (anchor > CaretMax()) anchor = CaretMax();
+  StartDrawing(docWindow);
+  DrawContents();
+}
+
+static void DoFace(int bit) {             /* bit 0 = plain; otherwise toggle that face bit on the selection */
+  gx_u32 lo = SelLo(), hi = SelHi(); gx_u8 f, nf;
+  if (!Editable() || lo == hi) return;
+  f = StoryFace(ES(), lo);
+  nf = bit == 0 ? 0 : ((f & bit) ? (gx_u8)(f & ~bit) : (gx_u8)(f | bit));
+  if (gx_story_format(ES(), lo, hi - lo, GP_FACE, &nf, 1) == GX_OK) RefreshAll();
+}
+
+static void DoAlign(int al) {             /* paragraph alignment for every paragraph the selection touches */
+  gx_u32 lo = SelLo(), hi = SelHi(), off, st, pi; gx_u8 v = (gx_u8)al; gx_story *story = ES();
+  if (!Editable() || cellStory) return;
+  off = lo;
+  do {
+    pi = gx_story_par_index(story, off, &st);
+    if (gx_story_par_prop(story, off, GP_ALIGN, &v, 1) != GX_OK) break;
+    off = st + story->pars[pi].len;
+  } while (off < hi && off < story->tlen);
+  RefreshAll();
+}
+
+/* ---- save ------------------------------------------------------------------------------- */
+
+static int WriteTo(const char *path) {
+  gx_wbuf w; FILE *f; size_t n;
+  gx_wb_init(&w);
+  if (gx_wdoc_save(doc, &w) != 0 || w.err) { gx_wb_free(&w); return 0; }
+  f = fopen(path, "wb");
+  if (!f) { gx_wb_free(&w); return 0; }
+  n = fwrite(w.p, 1, w.len, f);
+  fclose(f);
+  gx_wb_free(&w);
+  return n == w.len;
+}
+
+static void SaveAs(void) {
+  static SFReplyRec reply;
+  static char prompt[] = "\pSave GSX Word file as:";
+  static char defname[] = "\pUntitled";
+  char path[130]; int n;
+  if (!Editable()) return;
+  SFPutFile(100, 50, (Pointer)prompt, (Pointer)defname, 15, &reply);
+  if (!reply.good) return;
+  n = (unsigned char)reply.fullPathname[0];
+  memcpy(path, reply.fullPathname + 1, (size_t)n);
+  path[n] = 0;
+  if (WriteTo(path)) { strncpy(curPath, path, sizeof curPath - 1); curPath[sizeof curPath - 1] = 0; curIsSample = 0; }
+  else { SysBeep(); }
+}
+
+static void DoSave(void) {
+  if (!Editable()) return;
+  if (curIsSample || curPath[0] == 0) { SaveAs(); return; }   /* never overwrite the sample by accident */
+  if (!WriteTo(curPath)) SysBeep();
 }
 
 /* Show the Standard File dialog and open the chosen file. Returns 1 if a file was chosen and loaded. */
@@ -831,6 +915,15 @@ static void HandleMenu(int item) {
     case 253:        DoPaste(); break;
     case 254:        DeleteSelection(); break;
     case 260:        DoSelectAll(); break;
+    case 261:        DoSave(); break;
+    case 262:        SaveAs(); break;
+    case 270:        DoFace(GF_BOLD); break;
+    case 271:        DoFace(GF_ITALIC); break;
+    case 272:        DoFace(GF_UNDERLINE); break;
+    case 273:        DoFace(0); break;
+    case 274:        DoAlign(GA_LEFT); break;
+    case 275:        DoAlign(GA_CENTER); break;
+    case 276:        DoAlign(GA_RIGHT); break;
     case file_Close: CloseDocWindow(); break;
     case file_Quit:  done = 1; break;
     case apple_About:
