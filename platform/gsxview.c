@@ -8,7 +8,7 @@
  * v0.2: opens one fixed sample path; lays the text out with the core layout engine (QuickDraw character widths),
  * draws bold/italic/underline and simple tables, scrolls with the window scroll bar. Font sizes are ignored.
  * v0.4: caret, selection, Cut/Copy/Paste via the Scrap Manager, editing in table cells, Style menu, Save / Save As.
- * Not yet: font sizes, pending style at the caret, caret blink, unsaved-changes prompt, New.
+ * Also: File > New, pending style at the caret. Not yet: font sizes, caret blink, unsaved-changes prompt.
  */
 #include <orca.h>
 #include <stddef.h>
@@ -63,6 +63,7 @@ static gx_story *cellStory = NULL;
 static gx_table *cellTab = NULL;
 static gx_u32 cellIdx = 0;
 static gx_u32 bodyCaret = 0;
+static int pendFace = -1;               /* style chosen with nothing selected: applies to the next typed character; -1 = none */
 static int caretShown = 0;             /* the caret is currently inverted on screen */
 
 static void InvalFace(void);
@@ -242,6 +243,7 @@ static void DrawTableBlock(const gx_line *ln) {
 }
 
 static void DrawContents(void);
+static void RefreshAll(void);
 static void DrawLine(const gx_line *ln);
 
 /* ---- caret and editing (stage 1: caret, click, type, delete, arrows, undo) ------------------- */
@@ -534,6 +536,7 @@ static void ExitCell(void) {
 }
 
 static void SetCaret(gx_u32 off, int extend) {
+  pendFace = -1;
   CaretOff();
   caret = off;
   if (!extend) anchor = off;
@@ -668,7 +671,13 @@ static void TypeKey(int c, unsigned mods) {
   else return;
   if (anchor != caret) { InsertBytes(&b, 1); return; }
   CaretOff(); SnapLayout();
-  if (gx_story_insert(ES(), caret, &b, 1) == GX_OK) { gx_u32 at = caret; caret++; anchor = caret; RedrawAfterEdit(at, 1); }
+  if (gx_story_insert(ES(), caret, &b, 1) == GX_OK) {
+    gx_u32 at = caret; caret++; anchor = caret; RedrawAfterEdit(at, 1);
+    if (pendFace >= 0) {
+      gx_u8 pf = (gx_u8)pendFace;
+      if (gx_story_format(ES(), at, 1, GP_FACE, &pf, 1) == GX_OK) RefreshAll();   /* the pending style stays on while you type */
+    }
+  }
 }
 
 static void DoUndo(void) {
@@ -802,6 +811,7 @@ static void InitMenus(void) {
                      "--Select All\\N260*Aa\r"
                      ".\r"), 0);
   InsertMenu(NewMenu(">>  File \\N2\r"
+                     "--New\\N263*Nn\r"
                      "--Open...\\N259*Oo\r"
                      "--Open Sample\\N258\r"
                      "--Save\\N261*Ss\r"
@@ -832,7 +842,12 @@ static void RefreshAll(void) {            /* after a change that alters how text
 
 static void DoFace(int bit) {             /* bit 0 = plain; otherwise toggle that face bit on the selection */
   gx_u32 lo = SelLo(), hi = SelHi(); gx_u8 f, nf;
-  if (!Editable() || lo == hi) return;
+  if (!Editable()) return;
+  if (lo == hi) {                       /* no selection: remember the style for the next typed character */
+    gx_u8 cur = (pendFace >= 0) ? (gx_u8)pendFace : StoryFace(ES(), (lo > 0) ? lo - 1 : lo);
+    pendFace = (bit == 0) ? 0 : ((cur & bit) ? (cur & ~bit) : (cur | bit));
+    return;
+  }
   f = StoryFace(ES(), lo);
   nf = bit == 0 ? 0 : ((f & bit) ? (gx_u8)(f & ~bit) : (gx_u8)(f | bit));
   if (gx_story_format(ES(), lo, hi - lo, GP_FACE, &nf, 1) == GX_OK) RefreshAll();
@@ -879,6 +894,15 @@ static void SaveAs(void) {
   else { SysBeep(); }
 }
 
+static void DoNew(void) {
+  gx_wdoc *d = gx_wdoc_new();
+  if (!d) return;
+  FreeDocument();
+  doc = d; curPath[0] = 0; curIsSample = 0; pendFace = -1;
+  InvalFace();
+  SetDocText("", 0);
+}
+
 static void DoSave(void) {
   if (!Editable()) return;
   if (curIsSample || curPath[0] == 0) { SaveAs(); return; }   /* never overwrite the sample by accident */
@@ -916,6 +940,7 @@ static void HandleMenu(int item) {
     case 254:        DeleteSelection(); break;
     case 260:        DoSelectAll(); break;
     case 261:        DoSave(); break;
+    case 263:        DoNew(); ShowDocument(); break;
     case 262:        SaveAs(); break;
     case 270:        DoFace(GF_BOLD); break;
     case 271:        DoFace(GF_ITALIC); break;
