@@ -1,0 +1,1017 @@
+app,tab,group,feature,craft_id,gsx_tier,note
+GSX-Write,File,Backstage,New,file.new,0.2,"File > New, close with unsaved-changes prompt"
+GSX-Write,File,Backstage,Open,file.open,shipped,
+GSX-Write,File,Backstage,Save,file.save,shipped,
+GSX-Write,File,Backstage,Save As,file.saveAs,shipped,
+GSX-Write,File,Backstage,Print,file.print,0.8,"Print Manager; scope says yes, docs/ui-decisions.md says not v1: decide"
+GSX-Write,File,Backstage,Print Markup,file.printMarkup,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,File,Backstage,Close,file.close,0.2,"File > New, close with unsaved-changes prompt"
+GSX-Write,File,Backstage,Info,file.info,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,File,Backstage,Properties,file.properties,0.7,"document properties, template documents"
+GSX-Write,File,Backstage,Export PDF,file.exportPdf,host,bridge/host export
+GSX-Write,File,Backstage,Export Image,file.exportPng,host,bridge/host export
+GSX-Write,File,Backstage,Options,file.options,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,File,Options,Numerals,view.numeral,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,File,Options,Reset Default Formatting,defaults.reset,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,File,Backstage,Share,file.share,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,File,Backstage,Protect Document,file.protect,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,File,Backstage,Inspect Document,file.inspect,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,File,Backstage,Check Accessibility,file.accessibility,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,File,Backstage,Check Compatibility,file.compatibility,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,File,Backstage,Version History,file.versions,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,File,Backstage,Recover Unsaved,file.recover,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,File,Backstage,New from Template,file.newFromTemplate,0.7,"document properties, template documents"
+GSX-Write,File,Backstage,Save as Template,file.saveTemplate,0.7,"document properties, template documents"
+GSX-Write,File,Backstage,Personal Templates,file.listTemplates,0.7,"document properties, template documents"
+GSX-Write,Quick Access,Toolbar,Undo,edit.undo,shipped,
+GSX-Write,Quick Access,Toolbar,Undo List,edit.undoTo,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Quick Access,Toolbar,Redo,edit.redo,shipped,
+GSX-Write,Quick Access,Toolbar,Repeat,edit.repeat,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Quick Access,Toolbar,AutoSave,file.autosave,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Title Bar,Search,Search (Tell Me),tools.search,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Clipboard,Paste,edit.paste,shipped,Scrap Manager
+GSX-Write,Home,Clipboard,Paste Keep Text Only,edit.pasteText,0.3,plain-text paste
+GSX-Write,Home,Clipboard,Paste Merge Formatting,edit.pasteMerge,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Clipboard,Paste Special,edit.pasteSpecial,0.3,plain-text paste
+GSX-Write,Home,Clipboard,Cut,edit.cut,shipped,Scrap Manager
+GSX-Write,Home,Clipboard,Copy,edit.copy,shipped,Scrap Manager
+GSX-Write,Home,Clipboard,Format Painter,edit.formatPainter,0.5,
+GSX-Write,Home,Clipboard,Copy Formatting,edit.copyFormat,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Clipboard,Paste Formatting,edit.pasteFormat,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Clipboard,Clipboard Pane,edit.clipboardPane,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Font,Font,format.font,0.2,bitmap fonts only; sizes the installed fonts offer
+GSX-Write,Home,Font,Font Size,format.size,0.2,bitmap fonts only; sizes the installed fonts offer
+GSX-Write,Home,Font,Increase Font Size,format.growFont,0.2,bitmap fonts only; sizes the installed fonts offer
+GSX-Write,Home,Font,Decrease Font Size,format.shrinkFont,0.2,bitmap fonts only; sizes the installed fonts offer
+GSX-Write,Home,Font,Change Case,format.changeCase,0.4,synthetic styles; 16-colour palette
+GSX-Write,Home,Font,Clear All Formatting,format.clear,0.2,bitmap fonts only; sizes the installed fonts offer
+GSX-Write,Home,Font,Set As Default (Font dialog),format.setDefault,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Font,Bold,format.bold,shipped,
+GSX-Write,Home,Font,Italic,format.italic,shipped,
+GSX-Write,Home,Font,Underline,format.underline,shipped,
+GSX-Write,Home,Font,Double Underline,format.doubleUnderline,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Font,Underline Color,format.underlineColor,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Font,Strikethrough,format.strikethrough,0.4,synthetic styles; 16-colour palette
+GSX-Write,Home,Font,Subscript,format.subscript,0.4,synthetic styles; 16-colour palette
+GSX-Write,Home,Font,Superscript,format.superscript,0.4,synthetic styles; 16-colour palette
+GSX-Write,Home,Font,Text Effects Outline,format.outline,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Font,Text Effects Shadow,format.shadow,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Font,Text Effects and Typography,format.textEffects,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Font,Text Highlight Color,format.highlight,0.4,synthetic styles; 16-colour palette
+GSX-Write,Home,Font,Font Color,format.color,0.4,synthetic styles; 16-colour palette
+GSX-Write,Home,Font,Character Shading,format.shading,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Font,Font Dialog,format.fontDialog,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Font,Double Strikethrough,format.doubleStrikethrough,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Font,Small Caps,format.smallCaps,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Font,Emphasis Mark,format.emphasisMark,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Font,All Caps,format.allCaps,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Font,Hidden,format.hidden,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Font,Emboss,format.emboss,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Font,Engrave,format.engrave,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Font,Character Spacing,format.spacing,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Font,Character Scale,format.scale,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Font,Character Position,format.position,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Font,Character Border,format.border,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Font,Phonetic Guide,format.phonetic,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Font,Enclose Characters,format.enclose,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Paragraph,Bullets,para.bullets,0.4,single-level lists
+GSX-Write,Home,Paragraph,Numbering,para.numbering,0.4,single-level lists
+GSX-Write,Home,Paragraph,Multilevel List,para.multilevel,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Paragraph,Define New Multilevel List,list.define,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Paragraph,Multilevel List Library,list.multilevelPreset,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Paragraph,Change List Level,para.listLevel,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Paragraph,Restart Numbering,para.restartNumbering,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Paragraph,Define New Bullet,para.defineBullet,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Paragraph,Define New Number Format,para.defineNumber,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Paragraph,Set Numbering Value,para.setNumberingValue,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Paragraph,Decrease Indent,para.outdent,0.3,
+GSX-Write,Home,Paragraph,Increase Indent,para.indent,0.3,
+GSX-Write,Home,Paragraph,Sort,para.sort,0.6,shares the table sort
+GSX-Write,Home,Paragraph,Show/Hide Marks,view.marks,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Paragraph,Align Left,para.alignLeft,0.2,
+GSX-Write,Home,Paragraph,Center,para.alignCenter,shipped,
+GSX-Write,Home,Paragraph,Align Right,para.alignRight,0.2,
+GSX-Write,Home,Paragraph,Justify,para.justify,0.3,
+GSX-Write,Home,Paragraph,Distributed,para.distribute,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Paragraph,Line Spacing,para.lineSpacing,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Paragraph,Add Space Before,para.addSpaceBefore,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Paragraph,Remove Space After,para.removeSpaceAfter,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Paragraph,Shading,para.shading,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Paragraph,Borders,para.borders,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Paragraph,Horizontal Line,insert.horizontalLine,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Paragraph,Paragraph Dialog,para.dialog,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Paragraph,Set As Default (Paragraph dialog),para.setDefault,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Paragraph,Tabs,para.tabs,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Paragraph,Keep with Next,para.keepNext,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Paragraph,Keep Lines Together,para.keepLines,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Paragraph,Page Break Before,para.pageBreakBefore,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Paragraph,Widow/Orphan Control,para.widowControl,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Paragraph,Outline Level,para.outlineLevel,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Paragraph,Hanging Indent,para.hangingIndent,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Paragraph,Right-to-Left Text Direction,para.rtl,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Paragraph,Left-to-Right Text Direction,para.ltr,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Paragraph,Asian Typography,para.asianTypography,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Styles,Styles Gallery,para.style,0.3,style palette: paragraph and character styles
+GSX-Write,Home,Styles,Normal,para.normal,0.3,style palette: paragraph and character styles
+GSX-Write,Home,Styles,Heading 1,para.heading1,0.3,style palette: paragraph and character styles
+GSX-Write,Home,Styles,Heading 2,para.heading2,0.3,style palette: paragraph and character styles
+GSX-Write,Home,Styles,Heading 3,para.heading3,0.3,style palette: paragraph and character styles
+GSX-Write,Home,Styles,Create a Style,styles.create,0.3,style palette: paragraph and character styles
+GSX-Write,Home,Styles,Modify Style,styles.modify,0.3,style palette: paragraph and character styles
+GSX-Write,Home,Styles,New Documents Based on This Template,styles.setDefault,0.3,style palette: paragraph and character styles
+GSX-Write,Home,Styles,Update Style to Match,styles.updateToMatch,0.3,style palette: paragraph and character styles
+GSX-Write,Home,Styles,Delete Style,styles.delete,0.3,style palette: paragraph and character styles
+GSX-Write,Home,Styles,Styles Pane,styles.pane,0.3,style palette: paragraph and character styles
+GSX-Write,Home,Styles,Style Inspector,styles.inspector,0.3,style palette: paragraph and character styles
+GSX-Write,Home,Styles,Manage Styles,styles.manage,0.3,style palette: paragraph and character styles
+GSX-Write,Home,Styles,Apply Styles,styles.apply,0.3,style palette: paragraph and character styles
+GSX-Write,Home,Styles,Character Style,format.charStyle,0.3,style palette: paragraph and character styles
+GSX-Write,Home,Editing,Find,edit.find,0.3,Select All ships earlier
+GSX-Write,Home,Editing,Find Next,edit.findNext,0.3,Select All ships earlier
+GSX-Write,Home,Editing,Find Previous,edit.findPrevious,0.3,Select All ships earlier
+GSX-Write,Home,Editing,Advanced Find,edit.advancedFind,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Editing,Replace,edit.replace,0.3,Select All ships earlier
+GSX-Write,Home,Editing,Replace All,edit.replaceAll,0.3,Select All ships earlier
+GSX-Write,Home,Editing,Go To,edit.goto,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Editing,Select All,select.all,0.3,Select All ships earlier
+GSX-Write,Home,Editing,Select Objects,select.objects,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Editing,Select Similar Formatting,select.similar,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Voice,Dictate,tools.dictate,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Home,Editor,Editor,review.editor,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Insert,Pages,Cover Page,insert.coverPage,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Insert,Pages,Blank Page,insert.blankPage,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Insert,Pages,Page Break,insert.pageBreak,0.4,
+GSX-Write,Insert,Tables,Insert Table,insert.table,0.4,table cells already edit; creation dialog
+GSX-Write,Insert,Tables,Draw Table,table.draw,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Insert,Tables,Convert Text to Table,table.fromText,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Insert,Tables,Excel Spreadsheet,insert.spreadsheet,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Insert,Tables,Quick Tables,table.quick,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Insert,Illustrations,Pictures,insert.picture,stretch,host converts to SHR; no decode on device
+GSX-Write,Insert,Illustrations,Online Pictures,insert.onlinePicture,preserved,"floating objects, fields, links: kept by the bridge"
+GSX-Write,Insert,Illustrations,Shapes,insert.shape,preserved,"floating objects, fields, links: kept by the bridge"
+GSX-Write,Insert,Illustrations,Icons,insert.icon,preserved,"floating objects, fields, links: kept by the bridge"
+GSX-Write,Insert,Illustrations,3D Models,insert.model3d,preserved,"floating objects, fields, links: kept by the bridge"
+GSX-Write,Insert,Illustrations,SmartArt,insert.smartArt,preserved,"floating objects, fields, links: kept by the bridge"
+GSX-Write,Insert,Illustrations,Chart,insert.chart,preserved,"floating objects, fields, links: kept by the bridge"
+GSX-Write,Insert,Illustrations,Screenshot,insert.screenshot,preserved,"floating objects, fields, links: kept by the bridge"
+GSX-Write,Insert,Illustrations,Drawing Canvas,insert.canvas,preserved,"floating objects, fields, links: kept by the bridge"
+GSX-Write,Insert,Add-ins,Get Add-ins,addins.get,preserved,"floating objects, fields, links: kept by the bridge"
+GSX-Write,Insert,Media,Online Video,insert.video,preserved,"floating objects, fields, links: kept by the bridge"
+GSX-Write,Insert,Links,Link,insert.link,preserved,"floating objects, fields, links: kept by the bridge"
+GSX-Write,Insert,Links,Remove Link,insert.removeLink,preserved,"floating objects, fields, links: kept by the bridge"
+GSX-Write,Insert,Links,Bookmark,insert.bookmark,preserved,"floating objects, fields, links: kept by the bridge"
+GSX-Write,Insert,Links,Cross-reference,insert.crossReference,preserved,"floating objects, fields, links: kept by the bridge"
+GSX-Write,Insert,Comments,Comment,review.newComment,preserved,"floating objects, fields, links: kept by the bridge"
+GSX-Write,Insert,Header & Footer,Header,insert.header,0.6,"headers, footers, page numbers"
+GSX-Write,Insert,Header & Footer,Footer,insert.footer,0.6,"headers, footers, page numbers"
+GSX-Write,Insert,Header & Footer,Page Number,insert.pageNumber,0.6,"headers, footers, page numbers"
+GSX-Write,Insert,Header & Footer,Edit Header,insert.editHeader,0.6,"headers, footers, page numbers"
+GSX-Write,Insert,Header & Footer,Edit Footer,insert.editFooter,0.6,"headers, footers, page numbers"
+GSX-Write,Insert,Header & Footer,Remove Header,insert.removeHeader,0.6,"headers, footers, page numbers"
+GSX-Write,Insert,Header & Footer,Remove Footer,insert.removeFooter,0.6,"headers, footers, page numbers"
+GSX-Write,Insert,Header & Footer,Format Page Numbers,layout.pageNumberFormat,0.6,"headers, footers, page numbers"
+GSX-Write,Insert,Header & Footer,Close Header and Footer,insert.closeHeader,0.6,"headers, footers, page numbers"
+GSX-Write,Insert,Header & Footer,Different First Page,layout.differentFirstPage,0.6,"headers, footers, page numbers"
+GSX-Write,Insert,Header & Footer,Different Odd & Even,layout.differentOddEven,0.6,"headers, footers, page numbers"
+GSX-Write,Insert,Header & Footer,Link to Previous,layout.linkToPrevious,0.6,"headers, footers, page numbers"
+GSX-Write,Insert,Text,Text Box,insert.textBox,preserved,"floating objects, fields, links: kept by the bridge"
+GSX-Write,Insert,Text,Quick Parts,insert.quickParts,preserved,"floating objects, fields, links: kept by the bridge"
+GSX-Write,Insert,Text,AutoText,insert.autoText,preserved,"floating objects, fields, links: kept by the bridge"
+GSX-Write,Insert,Text,Document Property,insert.docProperty,preserved,"floating objects, fields, links: kept by the bridge"
+GSX-Write,Insert,Text,Field,insert.field,preserved,"floating objects, fields, links: kept by the bridge"
+GSX-Write,Insert,Text,WordArt,insert.wordArt,preserved,"floating objects, fields, links: kept by the bridge"
+GSX-Write,Insert,Text,Drop Cap,insert.dropCap,preserved,"floating objects, fields, links: kept by the bridge"
+GSX-Write,Insert,Text,Signature Line,insert.signatureLine,preserved,"floating objects, fields, links: kept by the bridge"
+GSX-Write,Insert,Text,Date & Time,insert.dateTime,preserved,"floating objects, fields, links: kept by the bridge"
+GSX-Write,Insert,Text,Object,insert.object,preserved,"floating objects, fields, links: kept by the bridge"
+GSX-Write,Insert,Text,Text from File,insert.textFromFile,preserved,"floating objects, fields, links: kept by the bridge"
+GSX-Write,Insert,Symbols,Equation,insert.equation,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Insert,Symbols,Ink Equation,insert.inkEquation,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Insert,Symbols,Symbol,insert.symbol,0.5,Mac OS Roman character palette
+GSX-Write,Insert,Symbols,Nonbreaking Space,text.nbsp,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Insert,Symbols,Nonbreaking Hyphen,text.nbHyphen,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Insert,Symbols,Optional Hyphen,text.optionalHyphen,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Draw,Tools,Select,draw.select,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Draw,Tools,Lasso Select,draw.lasso,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Draw,Tools,Eraser,draw.eraser,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Draw,Pens,Pen,draw.pen,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Draw,Pens,Pencil,draw.pencil,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Draw,Pens,Highlighter,draw.highlighter,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Draw,Pens,Add Pen,draw.addPen,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Draw,Convert,Ink to Shape,draw.inkToShape,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Draw,Convert,Ink to Math,draw.inkToMath,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Draw,Insert,Drawing Canvas,insert.canvas,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Draw,Replay,Ink Replay,draw.replay,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Design,Document Formatting,Themes,design.theme,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Design,Document Formatting,Style Set,design.styleSet,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Design,Document Formatting,Colors,design.themeColors,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Design,Document Formatting,Fonts,design.themeFonts,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Design,Document Formatting,Paragraph Spacing,design.paragraphSpacing,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Design,Document Formatting,Effects,design.effects,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Design,Document Formatting,Set as Default,design.setDefault,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Design,Page Background,Watermark,design.watermark,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Design,Page Background,Page Color,design.pageColor,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Design,Page Background,Page Borders,design.pageBorders,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Layout,Page Setup,Margins,layout.margins,0.6,
+GSX-Write,Layout,Page Setup,Orientation,layout.orientation,0.6,
+GSX-Write,Layout,Page Setup,Size,layout.size,0.6,
+GSX-Write,Layout,Page Setup,Columns,layout.columns,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Layout,Page Setup,Breaks,layout.break,0.4,
+GSX-Write,Layout,Page Setup,Line Numbers,layout.lineNumbers,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Layout,Page Setup,Hyphenation,layout.hyphenation,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Layout,Page Setup,Fit One Page,layout.fitOnePage,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Layout,Page Setup,Page Setup Dialog,layout.pageSetup,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Layout,Page Setup,Set As Default (Page Setup dialog),layout.setDefault,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Layout,Page Setup,Vertical Alignment,layout.verticalAlign,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Layout,Page Setup,Document Grid,layout.documentGrid,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Layout,Page Setup,Section Direction,layout.sectionRtl,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Layout,Page Setup,Text Direction,layout.textDirection,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Layout,Paragraph,Indent,para.indents,0.3,
+GSX-Write,Layout,Paragraph,Spacing,para.spacing,0.3,
+GSX-Write,Layout,Arrange,Position,arrange.position,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Layout,Arrange,Wrap Text,arrange.wrap,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Layout,Arrange,Bring Forward,arrange.bringForward,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Layout,Arrange,Send Backward,arrange.sendBackward,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Layout,Arrange,Selection Pane,arrange.selectionPane,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Layout,Arrange,Align,arrange.align,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Layout,Arrange,Group,arrange.group,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Layout,Arrange,Rotate,arrange.rotate,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,References,Table of Contents,Table of Contents,references.toc,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,References,Table of Contents,Add Text,references.addText,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,References,Table of Contents,Update Table,references.updateToc,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,References,Table of Contents,Remove Table of Contents,references.removeToc,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,References,Footnotes,Insert Footnote,references.footnote,0.5,footnotes are stories in the core
+GSX-Write,References,Footnotes,Insert Endnote,references.endnote,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,References,Footnotes,Next Footnote,references.nextFootnote,0.5,footnotes are stories in the core
+GSX-Write,References,Footnotes,Show Notes,references.notes,0.5,footnotes are stories in the core
+GSX-Write,References,Footnotes,Footnote Options,references.noteOptions,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,References,Research,Researcher,references.researcher,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,References,Citations,Insert Citation,references.citation,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,References,Citations,Manage Sources,references.sources,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,References,Citations,Style,references.citationStyle,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,References,Citations,Bibliography,references.bibliography,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,References,Captions,Insert Caption,references.caption,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,References,Captions,Insert Table of Figures,references.tableOfFigures,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,References,Captions,Update Table of Figures,references.updateFigures,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,References,Captions,Cross-reference,insert.crossReference,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,References,Index,Mark Entry,references.markEntry,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,References,Index,Insert Index,references.index,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,References,Index,Update Index,references.updateIndex,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,References,Table of Authorities,Mark Citation,references.markCitation,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,References,Table of Authorities,Insert Table of Authorities,references.tableOfAuthorities,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,References,Table of Authorities,Update Table,references.updateAuthorities,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,References,Fields,Update Fields,references.updateFields,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Mailings,Create,Envelopes,mailings.envelopes,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Mailings,Create,Labels,mailings.labels,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Mailings,Start Mail Merge,Start Mail Merge,mailings.start,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Mailings,Start Mail Merge,Select Recipients,mailings.recipients,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Mailings,Start Mail Merge,Edit Recipient List,mailings.editRecipients,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Mailings,Start Mail Merge,Filter Recipients,mailings.filterRecipients,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Mailings,Start Mail Merge,Sort Recipients,mailings.sortRecipients,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Mailings,Write & Insert Fields,Highlight Merge Fields,mailings.highlightFields,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Mailings,Write & Insert Fields,Address Block,mailings.addressBlock,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Mailings,Write & Insert Fields,Greeting Line,mailings.greetingLine,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Mailings,Write & Insert Fields,Insert Merge Field,mailings.insertField,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Mailings,Write & Insert Fields,Rules,mailings.rules,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Mailings,Write & Insert Fields,Match Fields,mailings.matchFields,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Mailings,Preview Results,Preview Results,mailings.preview,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Mailings,Preview Results,Next Record,mailings.next,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Mailings,Preview Results,Previous Record,mailings.previous,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Mailings,Preview Results,First Record,mailings.first,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Mailings,Preview Results,Last Record,mailings.last,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Mailings,Preview Results,Go to Record,mailings.goToRecord,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Mailings,Preview Results,Find Recipient,mailings.findRecipient,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Mailings,Preview Results,Check for Errors,mailings.checkErrors,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Mailings,Finish,Finish & Merge,mailings.finish,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Mailings,Finish,Print Documents,mailings.printDocuments,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Review,Proofing,Spelling & Grammar,review.spelling,stretch,needs a dictionary that fits; unscheduled
+GSX-Write,Review,Proofing,Thesaurus,review.thesaurus,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Review,Proofing,Word Count,review.wordCount,0.4,
+GSX-Write,Review,Speech,Read Aloud,review.readAloud,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Review,Accessibility,Check Accessibility,file.accessibility,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Review,Accessibility,Alt Text,view.altTextPane,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Review,Language,Translate,review.translate,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Review,Language,Language,review.language,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Review,Comments,New Comment,review.newComment,preserved,track changes and comments are out of scope; kept by the bridge
+GSX-Write,Review,Comments,Delete,review.deleteComment,preserved,track changes and comments are out of scope; kept by the bridge
+GSX-Write,Review,Comments,Delete All Comments in Document,review.deleteComment,preserved,track changes and comments are out of scope; kept by the bridge
+GSX-Write,Review,Comments,Delete All Resolved Comments,review.deleteComment,preserved,track changes and comments are out of scope; kept by the bridge
+GSX-Write,Review,Comments,Previous,review.previousComment,preserved,track changes and comments are out of scope; kept by the bridge
+GSX-Write,Review,Comments,Next,review.nextComment,preserved,track changes and comments are out of scope; kept by the bridge
+GSX-Write,Review,Comments,Show Comments,review.comments,preserved,track changes and comments are out of scope; kept by the bridge
+GSX-Write,Review,Comments,Resolve,review.resolveComment,preserved,track changes and comments are out of scope; kept by the bridge
+GSX-Write,Review,Comments,Reply,review.reply,preserved,track changes and comments are out of scope; kept by the bridge
+GSX-Write,Review,Tracking,Track Changes,review.trackChanges,preserved,track changes and comments are out of scope; kept by the bridge
+GSX-Write,Review,Tracking,Display for Review,review.markup,preserved,track changes and comments are out of scope; kept by the bridge
+GSX-Write,Review,Tracking,Show Markup,review.showMarkup,preserved,track changes and comments are out of scope; kept by the bridge
+GSX-Write,Review,Tracking,Reviewing Pane,review.changes,preserved,track changes and comments are out of scope; kept by the bridge
+GSX-Write,Review,Tracking,Track Changes Options,review.trackingOptions,preserved,track changes and comments are out of scope; kept by the bridge
+GSX-Write,Review,Changes,Accept,review.accept,preserved,track changes and comments are out of scope; kept by the bridge
+GSX-Write,Review,Changes,Reject,review.reject,preserved,track changes and comments are out of scope; kept by the bridge
+GSX-Write,Review,Changes,Accept All,review.acceptAll,preserved,track changes and comments are out of scope; kept by the bridge
+GSX-Write,Review,Changes,Reject All,review.rejectAll,preserved,track changes and comments are out of scope; kept by the bridge
+GSX-Write,Review,Changes,Previous Change,review.previousChange,preserved,track changes and comments are out of scope; kept by the bridge
+GSX-Write,Review,Changes,Next Change,review.nextChange,preserved,track changes and comments are out of scope; kept by the bridge
+GSX-Write,Review,Compare,Compare,review.compare,preserved,track changes and comments are out of scope; kept by the bridge
+GSX-Write,Review,Compare,Combine,review.combine,preserved,track changes and comments are out of scope; kept by the bridge
+GSX-Write,Review,Protect,Block Authors,review.blockAuthors,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Review,Protect,Restrict Editing,review.restrict,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Review,Ink,Hide Ink,review.hideInk,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,View,Views,Read Mode,view.readMode,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,View,Views,Print Layout,view.printLayout,shipped,the only view
+GSX-Write,View,Views,Web Layout,view.webLayout,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,View,Views,Outline,view.outline,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,View,Views,Draft,view.draft,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,View,Immersive,Focus,view.focus,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,View,Immersive,Immersive Reader,view.immersive,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,View,Page Movement,Vertical,view.vertical,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,View,Page Movement,Side to Side,view.sideToSide,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,View,Show,Ruler,view.ruler,0.5,
+GSX-Write,View,Show,Gridlines,view.gridlines,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,View,Show,Navigation Pane,view.navigationPane,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,View,Zoom,Zoom,view.zoom,0.5,
+GSX-Write,View,Zoom,100%,view.zoom100,0.5,
+GSX-Write,View,Zoom,One Page,view.onePage,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,View,Zoom,Multiple Pages,view.multiplePages,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,View,Zoom,Page Width,view.pageWidth,0.5,
+GSX-Write,View,Zoom,Zoom In,view.zoomIn,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,View,Zoom,Zoom Out,view.zoomOut,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,View,Dark Mode,Switch Modes,view.darkMode,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,View,Window,New Window,view.newWindow,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,View,Window,Arrange All,view.arrangeAll,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,View,Window,Split,view.split,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,View,Window,View Side by Side,view.sideBySide,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,View,Window,Synchronous Scrolling,view.syncScroll,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,View,Window,Switch Windows,view.switchWindows,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,View,Macros,Macros,tools.macros,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,View,Macros,Record Macro,tools.recordMacro,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,View,SharePoint,Properties,file.properties,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Read Mode,View,Column Width,view.readColumnWidth,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Read Mode,View,Page Color,view.readPageColor,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Read Mode,View,Layout,view.readLayout,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Developer,Controls,Rich Text Content Control,developer.richText,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Developer,Controls,Plain Text Content Control,developer.plainText,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Developer,Controls,Picture Content Control,developer.picture,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Developer,Controls,Building Block Gallery Content Control,developer.buildingBlock,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Developer,Controls,Check Box Content Control,developer.checkBox,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Developer,Controls,Combo Box Content Control,developer.comboBox,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Developer,Controls,Drop-Down List Content Control,developer.dropDown,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Developer,Controls,Date Picker Content Control,developer.datePicker,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Developer,Controls,Repeating Section Content Control,developer.repeatingSection,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Developer,Controls,Design Mode,developer.designMode,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Developer,Controls,Properties,developer.properties,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Table Design,Table Style Options,Table Style Options,table.look,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Table Design,Table Styles,Table Styles,table.style,0.5,simple borders and shading only
+GSX-Write,Table Design,Table Styles,New Table Style,table.newStyle,0.5,simple borders and shading only
+GSX-Write,Table Design,Table Styles,Modify Table Style,table.modifyStyle,0.5,simple borders and shading only
+GSX-Write,Table Design,Table Styles,Delete Table Style,table.deleteStyle,0.5,simple borders and shading only
+GSX-Write,Table Design,Table Styles,Shading,table.shading,0.5,simple borders and shading only
+GSX-Write,Table Design,Borders,Borders,table.borders,0.5,simple borders and shading only
+GSX-Write,Table Design,Borders,Border Painter,table.borderPainter,0.5,simple borders and shading only
+GSX-Write,Table Layout,Table,Select Table,table.selectTable,0.4,
+GSX-Write,Table Layout,Table,Select Row,table.selectRow,0.4,
+GSX-Write,Table Layout,Table,Select Column,table.selectColumn,0.4,
+GSX-Write,Table Layout,Table,Select Cell,table.selectCell,0.4,
+GSX-Write,Table Layout,Table,View Gridlines,table.viewGridlines,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Table Layout,Table,Properties,table.properties,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Table Layout,Table,Alt Text,table.altText,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Table Layout,Table,Table Direction,table.rtl,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Table Layout,Draw,Draw Table,table.draw,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Table Layout,Draw,Eraser,table.eraser,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Table Layout,Rows & Columns,Delete Cells,table.deleteCells,0.4,
+GSX-Write,Table Layout,Rows & Columns,Delete Rows,table.deleteRow,0.4,
+GSX-Write,Table Layout,Rows & Columns,Delete Columns,table.deleteColumn,0.4,
+GSX-Write,Table Layout,Rows & Columns,Delete Table,table.deleteTable,0.4,
+GSX-Write,Table Layout,Rows & Columns,Insert Above,table.insertRowAbove,0.4,
+GSX-Write,Table Layout,Rows & Columns,Insert Below,table.insertRowBelow,0.4,
+GSX-Write,Table Layout,Rows & Columns,Insert Left,table.insertColumnLeft,0.4,
+GSX-Write,Table Layout,Rows & Columns,Insert Right,table.insertColumnRight,0.4,
+GSX-Write,Table Layout,Merge,Merge Cells,table.merge,0.4,
+GSX-Write,Table Layout,Merge,Split Cells,table.split,0.4,
+GSX-Write,Table Layout,Merge,Split Table,table.splitTable,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Table Layout,Cell Size,AutoFit,table.autofit,0.4,
+GSX-Write,Table Layout,Cell Size,Row Height,table.rowHeight,0.4,
+GSX-Write,Table Layout,Cell Size,Column Width,table.columnWidth,0.4,
+GSX-Write,Table Layout,Cell Size,Distribute Rows,table.distributeRows,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Table Layout,Cell Size,Distribute Columns,table.distributeColumns,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Table Layout,Alignment,Alignment,table.cellAlign,0.4,
+GSX-Write,Table Layout,Alignment,Text Direction,table.textDirection,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Table Layout,Alignment,Cell Margins,table.cellMargins,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Table Layout,Data,Sort,table.sort,0.6,reuses the Grids engine
+GSX-Write,Table Layout,Data,Repeat Header Rows,table.repeatHeader,0.6,
+GSX-Write,Table Layout,Data,Convert to Text,table.toText,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Table Layout,Data,Formula,table.formula,0.6,reuses the Grids engine
+GSX-Write,Equation,Tools,Equation,insert.equation,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Equation,Tools,Ink Equation,insert.inkEquation,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Equation,Conversions,Unicode,equation.inputFormat,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Equation,Conversions,LaTeX,equation.inputFormat,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Equation,Conversions,Convert,equation.convert,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Equation,Conversions,Normal Text,equation.normalText,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Equation,Symbols,Symbols,equation.insertSymbol,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Equation,Structures,Fraction,equation.insertStructure,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Equation,Structures,Script,equation.insertStructure,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Equation,Structures,Radical,equation.insertStructure,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Equation,Structures,Integral,equation.insertStructure,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Equation,Structures,Large Operator,equation.insertStructure,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Equation,Structures,Bracket,equation.insertStructure,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Equation,Structures,Function,equation.insertStructure,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Equation,Structures,Accent,equation.insertStructure,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Equation,Structures,Limit and Log,equation.insertStructure,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Equation,Structures,Operator,equation.insertStructure,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Equation,Structures,Matrix,equation.insertStructure,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Equation,Equation Options,Change to Inline / Display,equation.display,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Equation,Equation Options,Justification,equation.justify,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Equation,Equation Options,Equation Number (#),equation.number,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Equation,Equation Options,Structure Commands,equation.structure,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Outlining,Outline Tools,Promote to Heading 1,outline.promoteToHeading1,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Outlining,Outline Tools,Promote,outline.promote,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Outlining,Outline Tools,Outline Level,outline.level,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Outlining,Outline Tools,Demote,outline.demote,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Outlining,Outline Tools,Demote to Body Text,outline.demoteToBody,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Outlining,Outline Tools,Move Up,outline.moveUp,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Outlining,Outline Tools,Move Down,outline.moveDown,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Outlining,Outline Tools,Expand,outline.expand,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Outlining,Outline Tools,Collapse,outline.collapse,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Outlining,Outline Tools,Show Level,outline.showLevel,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Outlining,Outline Tools,Show Text Formatting,outline.showFormatting,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Outlining,Outline Tools,Show First Line Only,outline.firstLineOnly,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Outlining,Close,Close Outline View,outline.close,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Picture Format,Adjust,Remove Background,picture.removeBackground,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Picture Format,Adjust,Corrections,picture.corrections,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Picture Format,Adjust,Color,picture.color,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Picture Format,Adjust,Artistic Effects,picture.effects,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Picture Format,Adjust,Transparency,picture.transparency,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Picture Format,Adjust,Compress Pictures,picture.compress,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Picture Format,Adjust,Change Picture,picture.change,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Picture Format,Adjust,Reset Picture,picture.reset,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Picture Format,Picture Styles,Picture Styles,picture.style,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Picture Format,Picture Styles,Picture Border,picture.border,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Picture Format,Accessibility,Alt Text,picture.altText,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Shape Format,Accessibility,Alt Text,object.altText,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Picture Format,Size,Crop,picture.crop,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Picture Format,Size,Size,picture.size,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Picture Format,Size,Rotation,arrange.rotation,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,SmartArt Design,Create Graphic,Add Shape,smartArt.addShape,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,SmartArt Design,Create Graphic,Promote,smartArt.promote,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,SmartArt Design,Create Graphic,Demote,smartArt.demote,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,SmartArt Design,Create Graphic,Text Pane,smartArt.textPane,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,SmartArt Design,Layouts,Layouts,smartArt.layout,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,SmartArt Design,SmartArt Styles,Change Colors,smartArt.colors,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,SmartArt Design,Reset,Reset Graphic,smartArt.reset,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Chart Design,Type,Change Chart Type,chart.type,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Chart Design,Data,Edit Data,chart.editData,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Chart Design,Chart Layouts,Chart Title,chart.title,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Chart Design,Chart Layouts,Legend,chart.legend,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Chart Design,Chart Layouts,Data Labels,chart.dataLabels,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Shape Format,Shape Styles,Shape Fill,shape.fill,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Shape Format,Shape Styles,Shape Fill Gradient,shape.fill,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Shape Format,Shape Styles,Format Shape Pane,view.formatShapePane,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Shape Format,Shape Styles,Shape Outline,shape.outline,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Shape Format,Shape Styles,Shape Effects,shape.effects,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Shape Format,WordArt Styles,WordArt Quick Styles,wordArt.style,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Shape Format,WordArt Styles,Text Fill,wordArt.textFill,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Shape Format,WordArt Styles,Text Outline,wordArt.textOutline,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Shape Format,WordArt Styles,Text Effects Transform,wordArt.transform,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Shape Format,Text,Text Direction,shape.textDirection,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Shape Format,Text,Align Text,shape.alignText,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Shape Format,Text,Create Link,shape.link,preserved,"charts, equations, diagrams, pictures: out of scope"
+GSX-Write,Header & Footer,Navigation,Go to Header,insert.editHeader,0.6,
+GSX-Write,Header & Footer,Navigation,Go to Footer,insert.editFooter,0.6,
+GSX-Write,Header & Footer,Navigation,Previous Section,hf.previous,0.6,
+GSX-Write,Header & Footer,Navigation,Next Section,hf.next,0.6,
+GSX-Write,Header & Footer,Position,Header from Top,hf.position,0.6,
+GSX-Write,Editing,Keyboard,Type Text,text.insert,0.2,caret movement and typing; most ships in 0.1
+GSX-Write,Editing,Keyboard,New Paragraph,text.newParagraph,0.2,caret movement and typing; most ships in 0.1
+GSX-Write,Editing,Keyboard,Line Break,text.lineBreak,0.2,caret movement and typing; most ships in 0.1
+GSX-Write,Editing,Keyboard,Column Break,text.columnBreak,0.2,caret movement and typing; most ships in 0.1
+GSX-Write,Editing,Keyboard,Tab,text.tab,0.2,caret movement and typing; most ships in 0.1
+GSX-Write,Editing,Keyboard,Tab Character,text.insertTab,0.2,caret movement and typing; most ships in 0.1
+GSX-Write,Editing,Keyboard,Backspace,text.backspace,0.2,caret movement and typing; most ships in 0.1
+GSX-Write,Editing,Keyboard,Delete,text.delete,0.2,caret movement and typing; most ships in 0.1
+GSX-Write,Editing,Keyboard,Delete Previous Word,text.deleteWordBack,0.2,caret movement and typing; most ships in 0.1
+GSX-Write,Editing,Keyboard,Delete Next Word,text.deleteWordForward,0.2,caret movement and typing; most ships in 0.1
+GSX-Write,Editing,Keyboard,Move Paragraph Up,para.moveUp,0.2,caret movement and typing; most ships in 0.1
+GSX-Write,Editing,Keyboard,Move Paragraph Down,para.moveDown,0.2,caret movement and typing; most ships in 0.1
+GSX-Write,Editing,Keyboard,Promote,para.promote,0.2,caret movement and typing; most ships in 0.1
+GSX-Write,Editing,Keyboard,Demote,para.demote,0.2,caret movement and typing; most ships in 0.1
+GSX-Write,Editing,Keyboard,Toggle Unicode Character,text.toggleUnicode,0.2,caret movement and typing; most ships in 0.1
+GSX-Write,Editing,Keyboard,Spike,edit.spike,0.2,caret movement and typing; most ships in 0.1
+GSX-Write,Editing,Keyboard,Insert Spike,edit.insertSpike,0.2,caret movement and typing; most ships in 0.1
+GSX-Write,Editing,Navigation,Word Left,caret.wordLeft,0.2,caret movement and typing; most ships in 0.1
+GSX-Write,Editing,Navigation,Word Right,caret.wordRight,0.2,caret movement and typing; most ships in 0.1
+GSX-Write,Editing,Navigation,Line Start,caret.home,0.2,caret movement and typing; most ships in 0.1
+GSX-Write,Editing,Navigation,Line End,caret.end,0.2,caret movement and typing; most ships in 0.1
+GSX-Write,Editing,Navigation,Paragraph Up,caret.paraUp,0.2,caret movement and typing; most ships in 0.1
+GSX-Write,Editing,Navigation,Paragraph Down,caret.paraDown,0.2,caret movement and typing; most ships in 0.1
+GSX-Write,Editing,Navigation,Document Start,caret.docStart,0.2,caret movement and typing; most ships in 0.1
+GSX-Write,Editing,Navigation,Document End,caret.docEnd,0.2,caret movement and typing; most ships in 0.1
+GSX-Write,Editing,Navigation,Page Up,caret.pageUp,0.2,caret movement and typing; most ships in 0.1
+GSX-Write,Editing,Navigation,Page Down,caret.pageDown,0.2,caret movement and typing; most ships in 0.1
+GSX-Write,Editing,Navigation,Go Back,edit.goBack,0.2,caret movement and typing; most ships in 0.1
+GSX-Write,Editing,Selection,Select Word,select.word,shipped,
+GSX-Write,Editing,Selection,Select Sentence,select.sentence,shipped,
+GSX-Write,Editing,Selection,Select Paragraph,select.paragraph,shipped,
+GSX-Write,Editing,Selection,Extend Selection (F8),select.extend,0.3,
+GSX-Write,Editing,Selection,Column Selection,select.column,0.3,
+GSX-Write,Editing,Fields,Show Field Codes,view.fieldCodes,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Editing,Fields,Toggle Field Codes,fields.toggleCode,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Editing,Fields,Edit Field Code,fields.setCode,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Editing,Fields,Unlink Fields,fields.unlink,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Editing,Fields,Lock Fields,fields.lock,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Editing,Fields,Unlock Fields,fields.unlock,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Editing,Fields,Next Field,fields.next,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Editing,Fields,Previous Field,fields.previous,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Tools,Proofing,AutoCorrect Options,tools.autocorrect,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Tools,Proofing,Set Proofing Language,review.language,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Tools,Customize,Customize Ribbon,tools.customizeRibbon,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Tools,Customize,Customize Keyboard,tools.customizeKeyboard,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Tools,Protection,Encrypt with Password,file.encrypt,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Tools,Templates,Templates and Add-ins,tools.templates,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Tools,Views,Full Screen View,view.fullScreenView,0.5,
+GSX-Grids,File,File,New,file.new,0.3,
+GSX-Grids,File,File,Open,file.open,shipped,
+GSX-Grids,File,File,Save,file.save,shipped,
+GSX-Grids,File,File,Save As,file.saveAs,shipped,
+GSX-Grids,File,File,Close,file.close,0.3,
+GSX-Grids,File,File,Print,file.print,0.8,decide with Word
+GSX-Grids,File,Export,Export to PDF,file.exportPdf,host,
+GSX-Grids,File,Export,CSV,file.exportCsv,host,
+GSX-Grids,File,Export,Web Page,file.exportHtml,host,
+GSX-Grids,File,Info,Properties,file.properties,0.7,
+GSX-Grids,File,Options,Options,file.options,0.7,
+GSX-Grids,Home,Clipboard,Paste,edit.paste,0.3,Scrap Manager as text
+GSX-Grids,Home,Clipboard,Paste Special,edit.pasteSpecial,0.5,values only
+GSX-Grids,Home,Clipboard,Cut,edit.cut,0.3,Scrap Manager as text
+GSX-Grids,Home,Clipboard,Copy,edit.copy,0.3,Scrap Manager as text
+GSX-Grids,Home,Clipboard,Format Painter,edit.formatPainter,out,outside the locked scope
+GSX-Grids,Home,Font,Font,home.fontName,0.4,
+GSX-Grids,Home,Font,Font Size,home.fontSize,0.4,
+GSX-Grids,Home,Font,Increase Font Size,home.increaseFontSize,0.4,
+GSX-Grids,Home,Font,Decrease Font Size,home.decreaseFontSize,0.4,
+GSX-Grids,Home,Font,Bold,home.bold,0.3,
+GSX-Grids,Home,Font,Italic,home.italic,0.3,
+GSX-Grids,Home,Font,Underline,home.underline,0.3,
+GSX-Grids,Home,Font,Double Underline,home.doubleUnderline,out,outside the locked scope
+GSX-Grids,Home,Font,Strikethrough,home.strikethrough,out,outside the locked scope
+GSX-Grids,Home,Font,Superscript,home.superscript,out,outside the locked scope
+GSX-Grids,Home,Font,Subscript,home.subscript,out,outside the locked scope
+GSX-Grids,Home,Font,Borders,home.borders,out,outside the locked scope
+GSX-Grids,Home,Font,Draw Border,home.drawBorder,out,outside the locked scope
+GSX-Grids,Home,Font,Fill Color,home.fillColor,out,outside the locked scope
+GSX-Grids,Home,Font,Font Color,home.fontColor,out,outside the locked scope
+GSX-Grids,Home,Alignment,Top Align,home.alignTop,out,outside the locked scope
+GSX-Grids,Home,Alignment,Middle Align,home.alignMiddle,out,outside the locked scope
+GSX-Grids,Home,Alignment,Bottom Align,home.alignBottom,out,outside the locked scope
+GSX-Grids,Home,Alignment,Orientation,home.orientation,out,outside the locked scope
+GSX-Grids,Home,Alignment,Align Left,home.alignLeft,0.3,merges already load
+GSX-Grids,Home,Alignment,Center,home.alignCenter,0.3,merges already load
+GSX-Grids,Home,Alignment,Align Right,home.alignRight,0.3,merges already load
+GSX-Grids,Home,Alignment,Decrease Indent,home.decreaseIndent,0.5,
+GSX-Grids,Home,Alignment,Increase Indent,home.increaseIndent,0.5,
+GSX-Grids,Home,Alignment,Wrap Text,home.wrapText,0.5,
+GSX-Grids,Home,Alignment,Merge & Center,home.mergeCenter,0.3,merges already load
+GSX-Grids,Home,Alignment,Merge Across,home.mergeAcross,out,outside the locked scope
+GSX-Grids,Home,Alignment,Merge Cells,home.mergeCells,0.3,merges already load
+GSX-Grids,Home,Alignment,Unmerge Cells,home.unmergeCells,0.3,merges already load
+GSX-Grids,Home,Number,Number Format,home.numberFormat,0.3,number format core exists; commands and a format dialog
+GSX-Grids,Home,Number,Accounting Number Format,home.accounting,0.3,number format core exists; commands and a format dialog
+GSX-Grids,Home,Number,Percent Style,home.percent,0.3,number format core exists; commands and a format dialog
+GSX-Grids,Home,Number,Comma Style,home.comma,0.3,number format core exists; commands and a format dialog
+GSX-Grids,Home,Number,Increase Decimal,home.increaseDecimal,0.3,number format core exists; commands and a format dialog
+GSX-Grids,Home,Number,Decrease Decimal,home.decreaseDecimal,0.3,number format core exists; commands and a format dialog
+GSX-Grids,Home,Styles,Conditional Formatting,home.conditionalFormat,out,outside the locked scope
+GSX-Grids,Home,Styles,Clear Rules,home.clearRules,out,outside the locked scope
+GSX-Grids,Home,Styles,Manage Rules,home.manageRules,out,outside the locked scope
+GSX-Grids,Home,Styles,Format as Table,home.formatAsTable,0.6,
+GSX-Grids,Home,Styles,Cell Styles,home.cellStyle,0.6,
+GSX-Grids,Home,Styles,New Cell Style,home.newCellStyle,out,outside the locked scope
+GSX-Grids,Home,Cells,Insert Cells,home.insertCells,0.3,
+GSX-Grids,Home,Cells,Insert Sheet Rows,home.insertRows,0.3,
+GSX-Grids,Home,Cells,Insert Sheet Columns,home.insertColumns,0.3,
+GSX-Grids,Home,Cells,Insert Sheet,home.insertSheet,0.5,multiple sheets
+GSX-Grids,Home,Cells,Delete Cells,home.deleteCells,0.3,
+GSX-Grids,Home,Cells,Delete Sheet Rows,home.deleteRows,0.3,
+GSX-Grids,Home,Cells,Delete Sheet Columns,home.deleteColumns,0.3,
+GSX-Grids,Home,Cells,Delete Sheet,home.deleteSheet,0.5,multiple sheets
+GSX-Grids,Home,Cells,Row Height,home.rowHeight,0.3,
+GSX-Grids,Home,Cells,AutoFit Row Height,home.autofitRowHeight,0.5,
+GSX-Grids,Home,Cells,Column Width,home.columnWidth,0.3,
+GSX-Grids,Home,Cells,AutoFit Column Width,home.autofitColumnWidth,0.5,
+GSX-Grids,Home,Cells,Default Width,home.defaultWidth,out,outside the locked scope
+GSX-Grids,Home,Cells,Hide Rows,home.hideRows,0.5,
+GSX-Grids,Home,Cells,Hide Columns,home.hideColumns,0.5,
+GSX-Grids,Home,Cells,Unhide Rows,home.unhideRows,0.5,
+GSX-Grids,Home,Cells,Unhide Columns,home.unhideColumns,0.5,
+GSX-Grids,Home,Cells,Hide Sheet,sheet.hide,out,outside the locked scope
+GSX-Grids,Home,Cells,Unhide Sheet,sheet.unhide,out,outside the locked scope
+GSX-Grids,Home,Cells,Rename Sheet,sheet.rename,0.5,multiple sheets
+GSX-Grids,Home,Cells,Move or Copy Sheet,sheet.move,0.5,multiple sheets
+GSX-Grids,Home,Cells,Tab Color,sheet.tabColor,out,outside the locked scope
+GSX-Grids,Home,Cells,Protect Sheet,review.protectSheet,out,outside the locked scope
+GSX-Grids,Home,Cells,Lock Cell,home.lockCell,out,outside the locked scope
+GSX-Grids,Home,Cells,Format Cells,home.formatCells,out,outside the locked scope
+GSX-Grids,Home,Editing,AutoSum,formulas.autoSum,0.3,
+GSX-Grids,Home,Editing,Fill Down,edit.fillDown,0.3,
+GSX-Grids,Home,Editing,Fill Right,edit.fillRight,0.3,
+GSX-Grids,Home,Editing,Fill Up,edit.fillUp,0.6,
+GSX-Grids,Home,Editing,Fill Left,edit.fillLeft,0.6,
+GSX-Grids,Home,Editing,Series,edit.fillSeries,0.6,
+GSX-Grids,Home,Editing,Flash Fill,edit.flashFill,out,outside the locked scope
+GSX-Grids,Home,Editing,Clear All,edit.clearAll,0.3,
+GSX-Grids,Home,Editing,Clear Formats,edit.clearFormats,0.3,
+GSX-Grids,Home,Editing,Clear Contents,edit.clearContents,0.3,
+GSX-Grids,Home,Editing,Clear Comments,edit.clearComments,out,outside the locked scope
+GSX-Grids,Home,Editing,Clear Hyperlinks,edit.clearHyperlinks,out,outside the locked scope
+GSX-Grids,Home,Editing,Sort A to Z,data.sortAscending,0.4,
+GSX-Grids,Home,Editing,Sort Z to A,data.sortDescending,0.4,
+GSX-Grids,Home,Editing,Custom Sort,data.sort,0.4,
+GSX-Grids,Home,Editing,Filter,data.filter,out,outside the locked scope
+GSX-Grids,Home,Editing,Clear Filter,data.clearFilter,out,outside the locked scope
+GSX-Grids,Home,Editing,Reapply,data.reapply,out,outside the locked scope
+GSX-Grids,Home,Editing,Find,edit.find,0.4,
+GSX-Grids,Home,Editing,Replace,edit.replace,0.4,
+GSX-Grids,Home,Editing,Go To,edit.goTo,0.4,
+GSX-Grids,Home,Editing,Go To Special,edit.goToSpecial,out,outside the locked scope
+GSX-Grids,Home,Add-ins,Add-ins,home.addIns,out,outside the locked scope
+GSX-Grids,Insert,Tables,PivotTable,insert.pivotTable,out,outside the locked scope
+GSX-Grids,Insert,Tables,Recommended PivotTables,insert.recommendedPivotTables,out,outside the locked scope
+GSX-Grids,Insert,Tables,Table,insert.table,0.6,shared table structure
+GSX-Grids,Insert,Illustrations,Pictures,insert.picture,out,charts and pivots are out of scope
+GSX-Grids,Insert,Illustrations,Shapes,insert.shape,out,charts and pivots are out of scope
+GSX-Grids,Insert,Illustrations,Icons,insert.icons,out,charts and pivots are out of scope
+GSX-Grids,Insert,Charts,Recommended Charts,insert.recommendedCharts,out,charts and pivots are out of scope
+GSX-Grids,Insert,Charts,Charts,insert.chart,out,charts and pivots are out of scope
+GSX-Grids,Insert,Charts,PivotChart,insert.pivotChart,out,charts and pivots are out of scope
+GSX-Grids,Insert,Sparklines,Sparklines,insert.sparkline,out,charts and pivots are out of scope
+GSX-Grids,Insert,Filters,Slicer,insert.slicer,out,charts and pivots are out of scope
+GSX-Grids,Insert,Links,Link,insert.link,out,outside the locked scope
+GSX-Grids,Insert,Comments,Comment,review.newComment,out,outside the locked scope
+GSX-Grids,Insert,Text,Text Box,insert.textBox,out,outside the locked scope
+GSX-Grids,Insert,Text,Header & Footer,pageLayout.headerFooter,0.7,
+GSX-Grids,Insert,Text,Decorative Text,insert.wordArt,out,outside the locked scope
+GSX-Grids,Insert,Symbols,Equation,insert.equation,out,outside the locked scope
+GSX-Grids,Insert,Symbols,Symbol,insert.symbol,out,outside the locked scope
+GSX-Grids,Insert,Cell Controls,Checkbox,insert.checkbox,out,charts and pivots are out of scope
+GSX-Grids,Insert,diagrams could be built by a command,"Diagram (Illustrations): headless: no, reach: engine-gap",insert.smartArt,out,outside the locked scope
+GSX-Grids,Insert,screen capture of other windows,"Screenshot (Illustrations): headless: no, reach: os",insert.screenshot,out,outside the locked scope
+GSX-Grids,Insert,online map service,"Maps (Charts): headless: no, reach: os",insert.map,out,outside the locked scope
+GSX-Grids,Insert,a date filter for pivot tables could be a command,"Timeline (Filters): headless: no, reach: engine-gap",insert.timeline,out,outside the locked scope
+GSX-Grids,Insert,a signature line object could be inserted by a command,"Signature Line (Text): headless: no, reach: engine-gap",insert.signatureLine,out,outside the locked scope
+GSX-Grids,Insert,embedding another program's object,"Object (Text): headless: no, reach: os",insert.object,out,outside the locked scope
+GSX-Grids,Draw,Tools,Pen,draw.pen,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Draw,Tools,Eraser,draw.eraser,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Draw,Tools,Lasso Select,draw.lasso,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Draw,Convert,Ink to Shape,draw.inkToShape,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Page Layout,Themes,Themes,pageLayout.theme,out,themes and floating objects
+GSX-Grids,Page Layout,Themes,Colors,pageLayout.themeColors,out,themes and floating objects
+GSX-Grids,Page Layout,Themes,Fonts,pageLayout.themeFonts,out,themes and floating objects
+GSX-Grids,Page Layout,Themes,Effects,pageLayout.themeEffects,out,themes and floating objects
+GSX-Grids,Page Layout,Page Setup,Margins,pageLayout.margins,0.8,with printing
+GSX-Grids,Page Layout,Page Setup,Orientation,pageLayout.orientation,0.8,with printing
+GSX-Grids,Page Layout,Page Setup,Size,pageLayout.size,0.8,with printing
+GSX-Grids,Page Layout,Page Setup,Print Area,pageLayout.printArea,0.8,with printing
+GSX-Grids,Page Layout,Page Setup,Breaks,pageLayout.breaks,0.8,with printing
+GSX-Grids,Page Layout,Page Setup,Background,pageLayout.background,out,outside the locked scope
+GSX-Grids,Page Layout,Page Setup,Print Titles,pageLayout.printTitles,0.8,with printing
+GSX-Grids,Page Layout,Page Setup,Page Setup,pageLayout.pageSetup,out,outside the locked scope
+GSX-Grids,Page Layout,Scale to Fit,Scale to Fit,pageLayout.scaleToFit,0.8,with printing
+GSX-Grids,Page Layout,Sheet Options,View Gridlines,view.gridlines,out,themes and floating objects
+GSX-Grids,Page Layout,Sheet Options,Print Gridlines,pageLayout.printGridlines,0.8,with printing
+GSX-Grids,Page Layout,Sheet Options,View Headings,view.headings,out,themes and floating objects
+GSX-Grids,Page Layout,Sheet Options,Print Headings,pageLayout.printHeadings,0.8,with printing
+GSX-Grids,Page Layout,Arrange,Bring Forward,arrange.bringForward,out,themes and floating objects
+GSX-Grids,Page Layout,Arrange,Send Backward,arrange.sendBackward,out,themes and floating objects
+GSX-Grids,Page Layout,Arrange,Selection Pane,arrange.selectionPane,out,themes and floating objects
+GSX-Grids,Page Layout,Arrange,Align,arrange.align,out,themes and floating objects
+GSX-Grids,Page Layout,Arrange,Group,arrange.group,out,themes and floating objects
+GSX-Grids,Page Layout,Arrange,Rotate,arrange.rotate,out,themes and floating objects
+GSX-Grids,Formulas,Function Library,Insert Function,formulas.insertFunction,0.4,function picker
+GSX-Grids,Formulas,Function Library,Recently Used,formulas.recentlyUsed,0.3,see the function tiers in docs/feature-plan.md
+GSX-Grids,Formulas,Function Library,Financial,formulas.financial,0.3,see the function tiers in docs/feature-plan.md
+GSX-Grids,Formulas,Function Library,Logical,formulas.logical,0.3,see the function tiers in docs/feature-plan.md
+GSX-Grids,Formulas,Function Library,Text,formulas.text,0.3,see the function tiers in docs/feature-plan.md
+GSX-Grids,Formulas,Function Library,Date & Time,formulas.dateTime,0.3,see the function tiers in docs/feature-plan.md
+GSX-Grids,Formulas,Function Library,Lookup & Reference,formulas.lookupReference,0.3,see the function tiers in docs/feature-plan.md
+GSX-Grids,Formulas,Function Library,Math & Trig,formulas.mathTrig,0.3,see the function tiers in docs/feature-plan.md
+GSX-Grids,Formulas,Function Library,More Functions,formulas.moreFunctions,0.3,see the function tiers in docs/feature-plan.md
+GSX-Grids,Formulas,Defined Names,Name Manager,formulas.nameManager,0.6,
+GSX-Grids,Formulas,Defined Names,Define Name,formulas.defineName,0.6,
+GSX-Grids,Formulas,Defined Names,Use in Formula,formulas.useInFormula,0.6,
+GSX-Grids,Formulas,Defined Names,Create from Selection,formulas.createFromSelection,0.6,
+GSX-Grids,Formulas,Formula Auditing,Trace Precedents,formulas.tracePrecedents,out,outside the locked scope
+GSX-Grids,Formulas,Formula Auditing,Trace Dependents,formulas.traceDependents,out,outside the locked scope
+GSX-Grids,Formulas,Formula Auditing,Remove Arrows,formulas.removeArrows,out,outside the locked scope
+GSX-Grids,Formulas,Formula Auditing,Show Formulas,formulas.showFormulas,0.4,
+GSX-Grids,Formulas,Formula Auditing,Error Checking,formulas.errorChecking,out,outside the locked scope
+GSX-Grids,Formulas,Formula Auditing,Evaluate Formula,formulas.evaluateFormula,out,outside the locked scope
+GSX-Grids,Formulas,Formula Auditing,Watch Window,formulas.watchWindow,out,outside the locked scope
+GSX-Grids,Formulas,Calculation,Calculation Options,formulas.calculationOptions,0.4,
+GSX-Grids,Formulas,Calculation,Calculate Now,formulas.calculateNow,0.4,
+GSX-Grids,Formulas,Calculation,Calculate Sheet,formulas.calculateSheet,0.4,
+GSX-Grids,Data,Get & Transform Data,Get Data,data.getData,out,outside the locked scope
+GSX-Grids,Data,Get & Transform Data,From Text/CSV,data.fromTextCsv,out,outside the locked scope
+GSX-Grids,Data,Get & Transform Data,From Table/Range,data.fromTableRange,out,outside the locked scope
+GSX-Grids,Data,Queries & Connections,Refresh All,data.refreshAll,out,outside the locked scope
+GSX-Grids,Data,Queries & Connections,Queries & Connections,data.queriesConnections,out,outside the locked scope
+GSX-Grids,Data,Sort & Filter,Advanced,data.advancedFilter,0.4,
+GSX-Grids,Data,Data Tools,Text to Columns,data.textToColumns,0.7,
+GSX-Grids,Data,Data Tools,Flash Fill,data.flashFill,out,outside the locked scope
+GSX-Grids,Data,Data Tools,Remove Duplicates,data.removeDuplicates,0.6,
+GSX-Grids,Data,Data Tools,Data Validation,data.validation,0.7,
+GSX-Grids,Data,Data Tools,Circle Invalid Data,data.circleInvalid,out,outside the locked scope
+GSX-Grids,Data,Data Tools,Consolidate,data.consolidate,out,outside the locked scope
+GSX-Grids,Data,Forecast,Scenario Manager,data.scenarioManager,out,outside the locked scope
+GSX-Grids,Data,Forecast,Goal Seek,data.goalSeek,out,outside the locked scope
+GSX-Grids,Data,Forecast,Data Table,data.dataTable,out,outside the locked scope
+GSX-Grids,Data,Forecast,Forecast Sheet,data.forecastSheet,out,outside the locked scope
+GSX-Grids,Data,Outline,Group,data.group,out,outside the locked scope
+GSX-Grids,Data,Outline,Ungroup,data.ungroup,out,outside the locked scope
+GSX-Grids,Data,Outline,Subtotal,data.subtotal,out,outside the locked scope
+GSX-Grids,Data,Outline,Show Detail,data.showDetail,out,outside the locked scope
+GSX-Grids,Data,Outline,Hide Detail,data.hideDetail,out,outside the locked scope
+GSX-Grids,Data,Analysis,Solver,data.solver,out,outside the locked scope
+GSX-Grids,Data,Analysis,Data Analysis,data.analysisToolPak,out,outside the locked scope
+GSX-Grids,Data,fetching a web page,"From Web (Get & Transform Data): headless: no, reach: os",data.fromWeb,out,outside the locked scope
+GSX-Grids,Data,online stock data service,"Stocks (Data Types): headless: no, reach: os",data.stocks,out,outside the locked scope
+GSX-Grids,Data,online geography data service,"Geography (Data Types): headless: no, reach: os",data.geography,out,outside the locked scope
+GSX-Grids,Data,data-model relationships could be commands,"Relationships (Data Tools): headless: no, reach: engine-gap",data.relationships,out,outside the locked scope
+GSX-Grids,Data,online analysis service,"Analyze Data (Analysis): headless: no, reach: os",data.analyzeData,out,outside the locked scope
+GSX-Grids,Review,Proofing,Spelling,review.spelling,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Review,Proofing,Thesaurus,review.thesaurus,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Review,Proofing,Workbook Statistics,review.workbookStatistics,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Review,Accessibility,Check Accessibility,review.checkAccessibility,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Review,Comments,Delete Comment,review.deleteComment,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Review,Comments,Previous Comment,review.previousComment,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Review,Comments,Next Comment,review.nextComment,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Review,Comments,Show Comments,review.showComments,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Review,Notes,New Note,review.newNote,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Review,Notes,Show/Hide Note,review.showNote,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Review,Notes,Show All Notes,review.showAllNotes,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Review,Notes,Convert to Comments,review.convertToComments,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Review,Protect,Unprotect Sheet,review.unprotectSheet,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Review,Protect,Protect Workbook,review.protectWorkbook,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Review,Protect,Allow Edit Ranges,review.allowEditRanges,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Review,online search service,"Smart Lookup (Insights): headless: no, reach: os",review.smartLookup,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Review,online translation service,"Translate (Language): headless: no, reach: os",review.translate,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Review,co-authoring change history service,"Show Changes (Changes): headless: no, reach: os",review.showChanges,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,View,Workbook Views,Normal,view.normal,shipped,
+GSX-Grids,View,Workbook Views,Page Break Preview,view.pageBreakPreview,out,outside the locked scope
+GSX-Grids,View,Workbook Views,Page Layout,view.pageLayout,out,outside the locked scope
+GSX-Grids,View,Workbook Views,Custom Views,view.customViews,out,outside the locked scope
+GSX-Grids,View,Show,Ruler,view.ruler,0.6,
+GSX-Grids,View,Show,Formula Bar,view.formulaBar,0.6,
+GSX-Grids,View,Zoom,Zoom,view.zoom,0.6,
+GSX-Grids,View,Zoom,100%,view.zoom100,0.6,
+GSX-Grids,View,Zoom,Zoom to Selection,view.zoomToSelection,0.6,
+GSX-Grids,View,Window,New Window,view.newWindow,out,outside the locked scope
+GSX-Grids,View,Window,Arrange All,view.arrangeAll,out,outside the locked scope
+GSX-Grids,View,Window,Freeze Panes,view.freezePanes,0.5,
+GSX-Grids,View,Window,Freeze Top Row,view.freezeTopRow,0.5,
+GSX-Grids,View,Window,Freeze First Column,view.freezeFirstColumn,0.5,
+GSX-Grids,View,Window,Unfreeze Panes,view.unfreezePanes,0.5,
+GSX-Grids,View,Window,Split,view.split,out,outside the locked scope
+GSX-Grids,View,Window,Hide,view.hideWindow,out,outside the locked scope
+GSX-Grids,View,Window,Unhide,view.unhideWindow,out,outside the locked scope
+GSX-Grids,View,Window,Switch Windows,view.switchWindows,out,outside the locked scope
+GSX-Grids,View,Macros,Macros,view.macros,out,outside the locked scope
+GSX-Grids,View,Macros,Record Macro,macro.record,out,outside the locked scope
+GSX-Grids,Automate,Scripting Tools,New Script,automate.newScript,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Automate,Scripting Tools,All Scripts,automate.allScripts,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Automate,Scripting Tools,Record Actions,automate.recordActions,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Automate,Scripting Tools,Trust Scripts,automate.trustScripts,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Developer,Controls,Button (Form Control),insert.button,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Developer,Controls,Spin Button (Form Control),insert.spinButton,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Developer,Controls,Scroll Bar (Form Control),insert.slider,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Developer,Controls,Properties,control.format,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Table Design,Properties,Table Name,table.rename,0.6,"banded rows, header row, total row"
+GSX-Grids,Table Design,Properties,Resize Table,table.resize,0.6,"banded rows, header row, total row"
+GSX-Grids,Table Design,Tools,Summarize with PivotTable,table.summarizePivot,0.6,"banded rows, header row, total row"
+GSX-Grids,Table Design,Tools,Remove Duplicates,table.removeDuplicates,0.6,"banded rows, header row, total row"
+GSX-Grids,Table Design,Tools,Convert to Range,table.convertToRange,0.6,"banded rows, header row, total row"
+GSX-Grids,Table Design,Tools,Insert Slicer,table.insertSlicer,0.6,"banded rows, header row, total row"
+GSX-Grids,Table Design,Table Style Options,Header Row,table.headerRow,0.6,"banded rows, header row, total row"
+GSX-Grids,Table Design,Table Style Options,Total Row,table.totalRow,0.6,"banded rows, header row, total row"
+GSX-Grids,Table Design,Table Style Options,Banded Rows,table.bandedRows,0.6,"banded rows, header row, total row"
+GSX-Grids,Table Design,Table Style Options,First Column,table.firstColumn,0.6,"banded rows, header row, total row"
+GSX-Grids,Table Design,Table Style Options,Last Column,table.lastColumn,0.6,"banded rows, header row, total row"
+GSX-Grids,Table Design,Table Style Options,Banded Columns,table.bandedColumns,0.6,"banded rows, header row, total row"
+GSX-Grids,Table Design,Table Styles,Table Styles,table.style,0.6,"banded rows, header row, total row"
+GSX-Grids,Chart Design,Chart Layouts,Add Chart Element,chart.addElement,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Chart Design,Chart Layouts,Quick Layout,chart.quickLayout,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Chart Design,Chart Styles,Change Colors,chart.changeColors,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Chart Design,Chart Styles,Chart Styles,chart.set,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Chart Design,Data,Switch Row/Column,chart.switchRowColumn,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Chart Design,Data,Select Data,chart.selectData,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Chart Design,Type,Change Chart Type,chart.changeType,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Chart Design,Location,Move Chart,chart.move,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Format,Current Selection,Format Selection,chart.formatSelection,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Format,Shape Styles,Shape Fill,chart.shapeFill,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,Format,Shape Styles,Shape Outline,chart.shapeOutline,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,PivotTable Analyze,Show,Field List,pivot.fieldList,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,PivotTable Analyze,Data,Refresh,pivot.refresh,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,PivotTable Analyze,Data,Change Data Source,pivot.changeSource,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,PivotTable Analyze,Calculations,"Fields, Items & Sets",pivot.calculatedField,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,PivotTable Analyze,Fields,Add Field,pivot.addField,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,PivotTable Analyze,Fields,Remove Field,pivot.removeField,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,PivotTable Analyze,Fields,Move Field,pivot.moveField,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,PivotTable Analyze,Active Field,Value Field Settings,pivot.valueSettings,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,PivotTable Analyze,Filter,Filter,pivot.filter,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,PivotTable Analyze,Sort,Sort,pivot.sort,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,PivotTable Analyze,Group,Group Field,pivot.group,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,PivotTable Analyze,Active Field,Collapse Field,pivot.collapse,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,PivotTable Analyze,Actions,Clear All,pivot.delete,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,PivotTable Design,Layout,Grand Totals,pivot.grandTotals,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,PivotTable Design,Layout,Subtotals,pivot.subtotals,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,PivotTable Design,Layout,Report Layout,pivot.reportLayout,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Grids,PivotTable Design,PivotTable Styles,PivotTable Styles,pivot.style,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
+GSX-Slides,Application shell,,Start screen,,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Application shell,,Ribbon with Home/Insert/Draw/Design/Transitions/Animations/Slide Show/Review/View tabs,,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Application shell,,Contextual tabs,,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Application shell,,Quick Access toolbar / title bar commands,,0.4,
+GSX-Slides,Application shell,,Native menu bar,,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Application shell,,Command palette / Tell me search,,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Application shell,,Keyboard shortcuts for every common command,,0.4,
+GSX-Slides,Application shell,,Status bar,,0.4,
+GSX-Slides,Application shell,,Light and dark appearance,,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Application shell,,Multiple open presentations,,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Application shell,,Preferences,,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Files,,New blank presentation,,0.4,
+GSX-Slides,Files,,Native file format,,host,bridge
+GSX-Slides,Files,,Open PowerPoint .pptx,,host,bridge
+GSX-Slides,Files,,Save as PowerPoint .pptx,,host,bridge
+GSX-Slides,Files,,Open/save .potx/.ppsx/.pptm variants,,out,outside the locked scope
+GSX-Slides,Files,,Legacy .ppt,,out,outside the locked scope
+GSX-Slides,Files,,Save as template,,host,
+GSX-Slides,Files,,Autosave and crash recovery,,out,outside the locked scope
+GSX-Slides,Files,,Document properties,,0.4,
+GSX-Slides,Files,,Export to PDF,,host,
+GSX-Slides,Files,,Export slides as PNG/JPEG,,host,
+GSX-Slides,Files,,Export outline / RTF,,host,
+GSX-Slides,Files,,Export video,,host,
+GSX-Slides,Files,,Print,,0.8,decide with Word
+GSX-Slides,Files,,Password protection,,out,outside the locked scope
+GSX-Slides,Files,,Reuse slides from another file,,out,outside the locked scope
+GSX-Slides,Files,,Drag and drop files onto the window,,out,outside the locked scope
+GSX-Slides,Files,,OpenDocument .odp open/save,,out,outside the locked scope
+GSX-Slides,Slides,,New slide by layout,,0.4,"slide list pane, not thumbnails"
+GSX-Slides,Slides,,"Duplicate, delete, hide slides",,0.4,"slide list pane, not thumbnails"
+GSX-Slides,Slides,,Reorder slides,,0.4,"slide list pane, not thumbnails"
+GSX-Slides,Slides,,Sections,,out,outside the locked scope
+GSX-Slides,Slides,,Slide layouts,,0.4,"slide list pane, not thumbnails"
+GSX-Slides,Slides,,Reset slide,,0.4,"slide list pane, not thumbnails"
+GSX-Slides,Slides,,Slides from outline,,0.5,core has gx_deck_from_outline
+GSX-Slides,Slides,,Copy/paste slides between decks,,out,outside the locked scope
+GSX-Slides,Slides,,Zoom,,out,outside the locked scope
+GSX-Slides,Views,,Normal view,,0.4,
+GSX-Slides,Views,,Outline view,,out,outside the locked scope
+GSX-Slides,Views,,Slide Sorter,,0.4,
+GSX-Slides,Views,,Notes Page,,0.5,notes stories exist in the core
+GSX-Slides,Views,,Reading View,,out,outside the locked scope
+GSX-Slides,Views,,"Zoom, fit to window",,out,outside the locked scope
+GSX-Slides,Views,,"Rulers, gridlines, guides",,out,outside the locked scope
+GSX-Slides,Views,,Smart guides,,out,outside the locked scope
+GSX-Slides,Views,,Grayscale / black and white view,,out,outside the locked scope
+GSX-Slides,Views,,New window / arrange windows,,out,outside the locked scope
+GSX-Slides,Masters & themes,,Slide Master view,,0.5,"one master, a few layouts"
+GSX-Slides,Masters & themes,,"Insert/rename/delete layouts, insert placeholders",,0.5,"one master, a few layouts"
+GSX-Slides,Masters & themes,,Handout and Notes masters,,0.5,"one master, a few layouts"
+GSX-Slides,Masters & themes,,Built-in themes,,0.5,"one master, a few layouts"
+GSX-Slides,Masters & themes,,Theme variants,,0.5,"one master, a few layouts"
+GSX-Slides,Masters & themes,,Colour schemes,,0.5,"one master, a few layouts"
+GSX-Slides,Masters & themes,,Font schemes,,0.5,"one master, a few layouts"
+GSX-Slides,Masters & themes,,Effect schemes / background styles,,0.5,"one master, a few layouts"
+GSX-Slides,Masters & themes,,Format background,,0.5,"one master, a few layouts"
+GSX-Slides,Masters & themes,,Hide background graphics,,0.5,"one master, a few layouts"
+GSX-Slides,Masters & themes,,Slide size,,0.5,"one master, a few layouts"
+GSX-Slides,Masters & themes,,Header & footer,,0.5,"one master, a few layouts"
+GSX-Slides,Masters & themes,,Browse themes from .pptx/.thmx,,0.5,"one master, a few layouts"
+GSX-Slides,Masters & themes,,Designer layout suggestions,,0.5,"one master, a few layouts"
+GSX-Slides,Shapes,,Preset shapes,,0.6,"rectangle, ellipse, line only"
+GSX-Slides,Shapes,,Action buttons,,0.6,"rectangle, ellipse, line only"
+GSX-Slides,Shapes,,Adjustment handles,,0.6,"rectangle, ellipse, line only"
+GSX-Slides,Shapes,,Connectors,,0.6,"rectangle, ellipse, line only"
+GSX-Slides,Shapes,,Connector glue to connection sites,,0.6,"rectangle, ellipse, line only"
+GSX-Slides,Shapes,,"Freeform, curve and scribble tools",,0.6,"rectangle, ellipse, line only"
+GSX-Slides,Shapes,,Edit points,,0.6,"rectangle, ellipse, line only"
+GSX-Slides,Shapes,,Merge shapes,,0.6,"rectangle, ellipse, line only"
+GSX-Slides,Shapes,,Change shape,,0.6,"rectangle, ellipse, line only"
+GSX-Slides,Shapes,,Text boxes,,0.6,"rectangle, ellipse, line only"
+GSX-Slides,Shapes,,WordArt,,0.6,"rectangle, ellipse, line only"
+GSX-Slides,Shapes,,Text warp transforms,,0.6,"rectangle, ellipse, line only"
+GSX-Slides,Shapes,,Shape quick styles,,0.6,"rectangle, ellipse, line only"
+GSX-Slides,Shapes,,Set as default shape,,0.6,"rectangle, ellipse, line only"
+GSX-Slides,Format,,Solid fill and transparency,,0.6,"fill and line, 16 colours"
+GSX-Slides,Format,,Gradient fill,,0.6,"fill and line, 16 colours"
+GSX-Slides,Format,,Picture and texture fill,,0.6,"fill and line, 16 colours"
+GSX-Slides,Format,,Pattern fill,,0.6,"fill and line, 16 colours"
+GSX-Slides,Format,,"Line colour, width, dash, compound, cap, join",,0.6,"fill and line, 16 colours"
+GSX-Slides,Format,,Arrowheads,,0.6,"fill and line, 16 colours"
+GSX-Slides,Format,,Shadow,,0.6,"fill and line, 16 colours"
+GSX-Slides,Format,,"Reflection, glow, soft edges",,0.6,"fill and line, 16 colours"
+GSX-Slides,Format,,Bevel and 3-D rotation,,0.6,"fill and line, 16 colours"
+GSX-Slides,Format,,Format Painter,,0.6,"fill and line, 16 colours"
+GSX-Slides,Format,,Format Shape pane,,0.6,"fill and line, 16 colours"
+GSX-Slides,Arrange,,Size and position,,0.6,"move, size, order"
+GSX-Slides,Arrange,,Rotate and flip,,0.6,"move, size, order"
+GSX-Slides,Arrange,,Bring forward / send backward / to front / to back,,0.6,"move, size, order"
+GSX-Slides,Arrange,,Align and distribute,,0.6,"move, size, order"
+GSX-Slides,Arrange,,"Group, ungroup, regroup",,0.6,"move, size, order"
+GSX-Slides,Arrange,,Selection pane,,0.6,"move, size, order"
+GSX-Slides,Arrange,,"Nudge, duplicate with repeat offset",,0.6,"move, size, order"
+GSX-Slides,Arrange,,Lock shapes,,0.6,"move, size, order"
+GSX-Slides,Arrange,,Alt text,,0.6,"move, size, order"
+GSX-Slides,Text,,In-place text editing,,0.4,same story engine as Write
+GSX-Slides,Text,,"Font, size, bold, italic, underline, strikethrough",,0.4,same story engine as Write
+GSX-Slides,Text,,"Font colour, highlight",,0.4,same story engine as Write
+GSX-Slides,Text,,"Superscript, subscript, caps, character spacing",,0.4,same story engine as Write
+GSX-Slides,Text,,"Change case, grow/shrink font, clear formatting",,0.4,same story engine as Write
+GSX-Slides,Text,,Text outline and text effects,,0.4,same story engine as Write
+GSX-Slides,Text,,"Paragraph alignment, indents, spacing, line spacing",,0.4,same story engine as Write
+GSX-Slides,Text,,Bullets and numbering,,0.4,same story engine as Write
+GSX-Slides,Text,,"Picture bullets, custom bullet symbols",,0.4,same story engine as Write
+GSX-Slides,Text,,List levels,,0.4,same story engine as Write
+GSX-Slides,Text,,Tab stops,,0.4,same story engine as Write
+GSX-Slides,Text,,Columns,,0.4,same story engine as Write
+GSX-Slides,Text,,"Vertical anchor, margins, wrap",,0.4,same story engine as Write
+GSX-Slides,Text,,Autofit,,0.4,same story engine as Write
+GSX-Slides,Text,,Text direction,,0.4,same story engine as Write
+GSX-Slides,Text,,"Find and replace, replace fonts",,0.4,same story engine as Write
+GSX-Slides,Text,,Spelling check,,0.4,same story engine as Write
+GSX-Slides,Text,,AutoCorrect and smart quotes,,0.4,same story engine as Write
+GSX-Slides,Text,,Thesaurus,,0.4,same story engine as Write
+GSX-Slides,Text,,Symbols and emoji,,0.4,same story engine as Write
+GSX-Slides,Text,,Equations,,0.4,same story engine as Write
+GSX-Slides,Text,,Hyperlinks,,0.4,same story engine as Write
+GSX-Slides,Text,,Date/time and slide number fields,,0.4,same story engine as Write
+GSX-Slides,Text,,Right-to-left and complex scripts,,0.4,same story engine as Write
+GSX-Slides,Text,,East Asian text,,0.4,same story engine as Write
+GSX-Slides,Tables,,Insert table,,0.5,same grid structure as Write
+GSX-Slides,Tables,,Draw table,,0.5,same grid structure as Write
+GSX-Slides,Tables,,Table styles and style options,,0.5,same grid structure as Write
+GSX-Slides,Tables,,Insert/delete rows and columns,,0.5,same grid structure as Write
+GSX-Slides,Tables,,Merge and split cells,,0.5,same grid structure as Write
+GSX-Slides,Tables,,"Distribute rows/columns, sizes",,0.5,same grid structure as Write
+GSX-Slides,Tables,,"Cell fill, borders, margins, alignment",,0.5,same grid structure as Write
+GSX-Slides,Tables,,Keyboard navigation between cells,,0.5,same grid structure as Write
+GSX-Slides,Charts,,Insert chart,,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Charts,,Other chart types,,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Charts,,Edit chart data,,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Charts,,Chart elements,,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Charts,,Chart styles and colours,,out,outside the locked scope or not stock GS/OS
+GSX-Slides,SmartArt,,Insert SmartArt,,out,outside the locked scope or not stock GS/OS
+GSX-Slides,SmartArt,,Text pane and layout switching,,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Pictures,,Insert picture,,stretch,host converts to SHR
+GSX-Slides,Pictures,,SVG pictures,,stretch,host converts to SHR
+GSX-Slides,Pictures,,Crop,,stretch,host converts to SHR
+GSX-Slides,Pictures,,"Corrections, colour, transparency",,stretch,host converts to SHR
+GSX-Slides,Pictures,,Artistic effects,,stretch,host converts to SHR
+GSX-Slides,Pictures,,Remove background,,stretch,host converts to SHR
+GSX-Slides,Pictures,,Picture styles and borders,,stretch,host converts to SHR
+GSX-Slides,Pictures,,Change / reset picture,,stretch,host converts to SHR
+GSX-Slides,Pictures,,Compress pictures,,stretch,host converts to SHR
+GSX-Slides,Pictures,,Paste image from clipboard,,stretch,host converts to SHR
+GSX-Slides,Pictures,,Insert screenshot,,stretch,host converts to SHR
+GSX-Slides,Media,,Insert audio,,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Media,,Insert video,,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Media,,Audio/video playback in the show,,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Media,,"Trim, fade in/out, volume, loop, play across slides",,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Media,,Record audio / screen recording,,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Media,,"Icons, 3-D models, stock content",,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Media,,Embedded objects,,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Transitions,,Transition gallery,,0.4,kinds and direction already in the core and the bridge
+GSX-Slides,Transitions,,Effect options and duration,,0.4,kinds and direction already in the core and the bridge
+GSX-Slides,Transitions,,"Advance on click / after time, apply to all",,0.4,kinds and direction already in the core and the bridge
+GSX-Slides,Transitions,,Transition sounds,,0.4,kinds and direction already in the core and the bridge
+GSX-Slides,Transitions,,Morph,,0.4,kinds and direction already in the core and the bridge
+GSX-Slides,Animations,,"Entrance, emphasis, exit effects",,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Animations,,Motion paths,,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Animations,,"Effect options, start",,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Animations,,Animation pane,,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Animations,,By-paragraph text builds,,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Animations,,Triggers,,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Animations,,Animation Painter,,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Animations,,Preview in editor,,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Slide show,,Full-screen show from start / current,,0.4,"full-screen show, key and click advance"
+GSX-Slides,Slide show,,Navigation,,0.4,"full-screen show, key and click advance"
+GSX-Slides,Slide show,,Presenter view,,out,outside the locked scope
+GSX-Slides,Slide show,,Pen and highlighter ink during the show,,out,outside the locked scope
+GSX-Slides,Slide show,,Laser pointer,,out,outside the locked scope
+GSX-Slides,Slide show,,Rehearse timings,,out,outside the locked scope
+GSX-Slides,Slide show,,Custom shows,,out,outside the locked scope
+GSX-Slides,Slide show,,Set up show,,out,outside the locked scope
+GSX-Slides,Slide show,,Record slide show,,out,outside the locked scope
+GSX-Slides,Slide show,,Multi-monitor presenting,,out,outside the locked scope
+GSX-Slides,Review,,Comments,,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Review,,Accessibility checker,,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Review,,Compare presentations,,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Review,,Track changes / version history,,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Draw,,"Ink pens, highlighter, eraser",,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Draw,,Ink to shape / text,,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Undo & clipboard,,Unlimited undo/redo,,0.4,
+GSX-Slides,Undo & clipboard,,"Cut, copy, paste shapes and slides",,0.4,
+GSX-Slides,Undo & clipboard,,Paste special,,0.4,
+GSX-Slides,Automation (✱),,Every command scriptable,,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Automation (✱),,Headless rendering and conversion,,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Platforms (✱),,"macOS, Windows, Linux builds",,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Platforms (✱),,Web,,out,outside the locked scope or not stock GS/OS
+GSX-Slides,Platforms (✱),,BSD build,,out,outside the locked scope or not stock GS/OS

@@ -96,6 +96,10 @@ A design reference for the look and feel (640 mode, black, white and two grays, 
 |---|---|---|
 | ![Word mockup](docs/mockup/word.png) | ![Grid mockup](docs/mockup/grid.png) | ![Slides mockup](docs/mockup/slides.png) |
 
+## Feature plan
+
+The reference apps' feature catalogs, mapped to GSX release tiers (0.2 through 1.0): [`docs/feature-plan.md`](docs/feature-plan.md), with the per-feature matrix in [`docs/feature-matrix.csv`](docs/feature-matrix.csv).
+
 ## Build order
 
 1. Core and text engine, plus the GSX format
