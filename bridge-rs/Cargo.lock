@@ -195,6 +195,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-pptx"
+version = "0.1.0"
+dependencies = [
+ "craft-drawingml",
+ "craft-opc",
+ "craft-xml",
+ "kurbo",
+ "log",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "craft-sheet"
+version = "0.1.0"
+
+[[package]]
 name = "craft-wordmodel"
 version = "0.1.0"
 dependencies = [
@@ -205,6 +223,17 @@ dependencies = [
  "serde_json",
  "thiserror",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "craft-xlsx"
+version = "0.1.0"
+dependencies = [
+ "craft-drawingml",
+ "craft-opc",
+ "craft-sheet",
+ "craft-xml",
+ "thiserror",
 ]
 
 [[package]]
@@ -321,7 +350,9 @@ name = "gsx-craft"
 version = "0.1.0"
 dependencies = [
  "craft-docx",
+ "craft-pptx",
  "craft-wordmodel",
+ "craft-xlsx",
 ]
 
 [[package]]
@@ -392,6 +423,7 @@ dependencies = [
  "arrayvec",
  "euclid",
  "polycool",
+ "serde",
  "smallvec",
 ]
 
@@ -583,6 +615,9 @@ name = "smallvec"
 version = "1.16.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "syn"

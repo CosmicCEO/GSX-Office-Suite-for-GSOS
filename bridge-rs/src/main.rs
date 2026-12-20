@@ -103,14 +103,128 @@ fn docx_to_gsxt(bytes: &[u8]) -> Result<String, String> {
     Ok(out)
 }
 
+
+fn needs_quote(s: &str) -> bool {
+    let up = s.to_uppercase();
+    up == "TRUE" || up == "FALSE" || s.chars().next().map_or(false, |c| "='+-.0123456789".contains(c))
+}
+
+fn xlsx_to_gsxt(bytes: &[u8]) -> Result<String, String> {
+    use craft_xlsx::{CellValue, Document as XDoc, Limits};
+    let d = XDoc::read(bytes, &Limits::default()).map_err(|e| format!("xlsx: {e}"))?;
+    let mut out = String::from("GSXT\t1\nfamily\tgrid\n");
+    let mut loss = Loss::default();
+    for (i, entry) in d.workbook.sheets.iter().enumerate() {
+        let Some(Some(ws)) = d.worksheets.get(i) else { loss.add("sheet-not-read"); continue };
+        let _ = writeln!(out, "S\t{}", esc(&entry.name));
+        for c in &ws.part.columns {
+            let Some(w) = c.width else { continue };
+            for ci in c.first..=c.last.min(255) { let _ = writeln!(out, "W\t{}\t{}", ci, (w * 42.0) as i64); }
+        }
+        for row in &ws.rows {
+            for cell in &row.cells {
+                let r = cell.at.a1();
+                if let Some(st) = &d.styles {
+                    if let Some(xf) = st.cell_xfs.get(cell.style as usize) {
+                        if xf.num_fmt_id != 0 {
+                            match st.number_format(xf.num_fmt_id) {
+                                Some(code) if code != "General" => { let _ = writeln!(out, "F\t{}\t{}", r, esc(code)); }
+                                Some(_) => {}
+                                None => loss.add("number-format"),
+                            }
+                        }
+                    }
+                }
+                let text_of = |v: &CellValue| -> Option<(String, &'static str)> {
+                    match v {
+                        CellValue::Number(n) => Some((format!("{}", n), "n:")),
+                        CellValue::Shared(i) => d.shared_strings.get(*i as usize).map(|s| (s.text.to_string(), "s:")),
+                        CellValue::Text(t) => Some((t.to_string(), "s:")),
+                        CellValue::Inline(s) => Some((s.text.to_string(), "s:")),
+                        CellValue::Bool(b) => Some((if *b { "TRUE" } else { "FALSE" }.to_string(), "b:")),
+                        CellValue::Error(e) => Some((e.as_str().to_string(), "e:")),
+                        CellValue::Date(s) => Some((s.clone(), "s:")),
+                        CellValue::Empty | CellValue::Invalid(_) => None,
+                    }
+                };
+                if let Some(f) = &cell.formula {
+                    if f.text.is_empty() { loss.add("formula-shared-body"); }
+                    let cached = text_of(&cell.value).map(|(t, k)| format!("{}{}", k, t)).unwrap_or_default();
+                    if cached.is_empty() { let _ = writeln!(out, "V\t{}\t{}", r, esc(&format!("={}", f.text))); }
+                    else { let _ = writeln!(out, "V\t{}\t{}\t{}", r, esc(&format!("={}", f.text)), esc(&cached)); }
+                } else if let Some((t, k)) = text_of(&cell.value) {
+                    let line = match k {
+                        "n:" => t,
+                        "b:" => t,
+                        "e:" => { loss.add("error-value"); format!("'{}", t) }
+                        _ => if needs_quote(&t) { format!("'{}", t) } else { t },
+                    };
+                    let _ = writeln!(out, "V\t{}\t{}", r, esc(&line));
+                }
+            }
+        }
+        for m in &ws.part.merges { let _ = writeln!(out, "M\t{}", m.a1()); }
+    }
+    for (k, n) in &loss.0 { let _ = writeln!(out, "LOSS\t{}\t{}", k, n); }
+    Ok(out)
+}
+
+fn body_paras(t: &craft_pptx::TextBody) -> Vec<String> {
+    t.paragraphs.iter().map(|p| p.runs.iter().map(|r| r.text.as_str()).collect::<String>()).collect()
+}
+
+fn pptx_to_gsxt(bytes: &[u8]) -> Result<String, String> {
+    use craft_pptx::{PhType, ShapeKind};
+    let pres = craft_pptx::import(bytes, &craft_pptx::Plain).map_err(|e| format!("pptx: {e}"))?;
+    let mut out = String::from("GSXT\t1\nfamily\tdeck\n");
+    let mut loss = Loss::default();
+    for slide in &pres.slides {
+        let (mut title, mut sub, mut body): (Vec<String>, Vec<String>, Vec<String>) = (vec![], vec![], vec![]);
+        for sh in &slide.shapes {
+            match &sh.kind {
+                ShapeKind::Picture { .. } => { loss.add("images"); continue; }
+                ShapeKind::Group { .. } => { loss.add("groups"); continue; }
+                ShapeKind::Connector { .. } => { loss.add("connectors"); continue; }
+                _ => {}
+            }
+            let paras = sh.text.as_ref().map(body_paras).unwrap_or_default();
+            match sh.ph.as_ref().map(|p| &p.kind) {
+                Some(PhType::Title) | Some(PhType::CtrTitle) => title.push(paras.join(" ")),
+                Some(PhType::SubTitle) => sub.extend(paras),
+                Some(PhType::Body) | Some(PhType::Obj) => body.extend(paras.into_iter().filter(|p| !p.is_empty())),
+                Some(PhType::Date) | Some(PhType::Footer) | Some(PhType::SlideNum) => loss.add("footer-placeholder"),
+                Some(_) => loss.add("placeholder"),
+                None => if paras.iter().any(|p| !p.is_empty()) { loss.add("shape-text"); body.extend(paras.into_iter().filter(|p| !p.is_empty())); },
+            }
+        }
+        if !slide.animations.is_empty() { loss.add("animations"); }
+        let kind = match &slide.transition {
+            Some(t) => match t.kind.as_str() {
+                "cut" => 1, "fade" | "dissolve" => 2, "wipe" => 3, "push" => 4, "cover" => 5, "pull" | "uncover" => 6,
+                "split" => 7, "blinds" => 8, "none" | "" => 0, _ => { loss.add("transition"); 0 }
+            },
+            None => 0,
+        };
+        let layout = if !sub.is_empty() || (!title.is_empty() && body.is_empty()) { 0 } else { 1 };
+        let _ = writeln!(out, "SLIDE\t{}\t{}\t500\t0", layout, kind);
+        if !title.is_empty() { let _ = writeln!(out, "TITLE\t{}", esc(&title.join(" "))); }
+        if !sub.is_empty() { let _ = writeln!(out, "SUB\t{}", esc(&sub.join("\n"))); }
+        if !body.is_empty() { let _ = writeln!(out, "BODY\t{}", esc(&body.join("\n"))); }
+        let notes = body_paras(&slide.notes);
+        if notes.iter().any(|n| !n.is_empty()) { let _ = writeln!(out, "NOTES\t{}", esc(&notes.join("\n"))); }
+    }
+    for (k, n) in &loss.0 { let _ = writeln!(out, "LOSS\t{}\t{}", k, n); }
+    Ok(out)
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
-    if a.len() < 3 || a[1] != "docx2gsxt" {
-        eprintln!("usage: gsx-craft docx2gsxt in.docx [out.gsxt]");
+    if a.len() < 3 || (a[1] != "docx2gsxt" && a[1] != "xlsx2gsxt" && a[1] != "pptx2gsxt") {
+        eprintln!("usage: gsx-craft docx2gsxt|xlsx2gsxt|pptx2gsxt in.(docx|xlsx|pptx) [out.gsxt]");
         std::process::exit(2);
     }
     let bytes = std::fs::read(&a[2]).unwrap_or_else(|e| { eprintln!("{}: {e}", a[2]); std::process::exit(1) });
-    match docx_to_gsxt(&bytes) {
+    match (match a[1].as_str() { "docx2gsxt" => docx_to_gsxt(&bytes), "xlsx2gsxt" => xlsx_to_gsxt(&bytes), _ => pptx_to_gsxt(&bytes) }) {
         Ok(s) => match a.get(3) { Some(p) => std::fs::write(p, s).expect("write"), None => print!("{s}") },
         Err(e) => { eprintln!("{e}"); std::process::exit(1) }
     }
