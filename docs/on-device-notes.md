@@ -62,3 +62,7 @@ Found on the way: the first build printed `Loader: Not found` because the linker
 
 Run it with `tools/gsx_headless_ui.py ... --app office`.
 
+
+## Release volume 0.1 (`tools/build_release.py`, `[emu]`)
+
+`tools/build_release.py` compiles the apps in the headless emulator, copies the linked programs out of the emulator's copy of the source volume, and writes a fresh ProDOS volume `GSX.OFFICE` (1 MB, `.po` and `.2mg`): `GSXOFFICE`, `GSXVIEW`, `GSXGRID` (all S16, aux $0100), `README`, and `SAMPLES/{WELCOME,BUDGET,INTRO}`. Sizes: GSXVIEW 260,879 bytes, GSXGRID 236,424, GSXOFFICE 13,463. Volume layout verified with `mkprodos.py --verify`. Booted in the emulator with the volume mounted and `prefix :GSX.OFFICE`, `gsxoffice`: start screen draws, `g` starts Grid with BUDGET (1,650.00 total), Apple-Q returns to the start screen, a click on the Word row starts GSX View with WELCOME. Not tested: launching from the Finder with no ORCA shell, Slides (not in the volume), real hardware. The volume contains programs linked against ORCA's libraries; confirm the Byte Works licence terms before publishing the binary image.
