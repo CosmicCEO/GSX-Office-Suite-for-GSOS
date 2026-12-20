@@ -1,4 +1,4 @@
-/* GSX View: the smallest GSX front end. Opens a GSX Word file with the portable core and draws its text in a
+/* GSX-Write: the smallest GSX front end. Opens a GSX Word file with the portable core and draws its text in a
  * desktop window. Written against the ORCA/C 2.3 Toolbox headers; the API shape (startdesk, menu strings,
  * TaskMaster, ParamList, SetContentDraw) comes from those headers and the documented samples.
  *
@@ -47,7 +47,7 @@ static WmTaskRec lastEvent;            /* last event from TaskMaster */
 static GrafPortPtr docWindow = NULL;
 static char *docText = NULL;           /* NUL-terminated text of the open document, or a message */
 static unsigned docTextIsMessage = 0;
-static char winTitle[] = "\pGSX View";
+static char winTitle[] = "\pGSX-Write";
 
 /* ---- document ------------------------------------------------------------------------------ */
 
@@ -820,7 +820,7 @@ static void InitMenus(void) {
                      "--Quit\\N256*Qq\r"
                      ".\r"), 0);
   InsertMenu(NewMenu(">>@\\XN1\r"
-                     "--About GSX View\\N257V\r"
+                     "--About GSX-Write\\N257V\r"
                      ".\r"), 0);
   FixAppleMenu(1);
   FixMenuBar();
@@ -952,7 +952,7 @@ static void HandleMenu(int item) {
     case file_Close: CloseDocWindow(); break;
     case file_Quit:  done = 1; break;
     case apple_About:
-      SetDocText("GSX View 0.1 - part of the GSX Office Suite (MIT).", 1);
+      SetDocText("GSX-Write 0.1 - part of the GSX Office Suite (MIT).", 1);
       OpenDocWindow();
       if (docWindow) { StartDrawing(docWindow); DrawContents(); }
       break;

@@ -6,7 +6,7 @@ none of those is stored or shipped). The linked programs are then copied out of 
 source volume and written, with the sample documents, into a fresh ProDOS volume named GSX.OFFICE.
 
   python3 tools/build_release.py --cgh DIR --rom ROM03 --boot-disk HD.2mg --orca-disk Byteworks.po \
-      --work WORKDIR [--apps gsxoffice,gsxview,gsxgrid,gsxslides] [--size 1M] [--version 0.1]
+      --work WORKDIR [--apps gsxoffice,gsxwrite,gsxgrids,gsxslides] [--size 1M] [--version 0.1]
 
 Output in WORKDIR: GSX-OFFICE-<version>.po and .2mg, plus the plain exes. Evidence level of the result: [emu].
 """
@@ -23,7 +23,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cgh", required=True); ap.add_argument("--rom", required=True)
     ap.add_argument("--boot-disk", required=True); ap.add_argument("--orca-disk", required=True)
-    ap.add_argument("--work", required=True); ap.add_argument("--apps", default="gsxoffice,gsxview,gsxgrid,gsxslides")
+    ap.add_argument("--work", required=True); ap.add_argument("--apps", default="gsxoffice,gsxwrite,gsxgrids,gsxslides")
     ap.add_argument("--size", default="1M"); ap.add_argument("--version", default="0.1")
     ap.add_argument("--reuse-build", action="store_true", help="skip the emulator; use exes already in WORK/exe")
     a = ap.parse_args()
@@ -48,7 +48,7 @@ def main():
             o.run("execute compall", timeout_s=900)
             # Slides last: after `execute buildslides` the ORCA shell fails every later command (L-030).
             for app in sorted(apps, key=lambda x: x == "gsxslides"):
-                build = {"gsxoffice": "buildoffice", "gsxview": "buildview", "gsxgrid": "buildgrid", "gsxslides": "buildslides"}[app]
+                build = {"gsxoffice": "buildoffice", "gsxwrite": "buildview", "gsxgrids": "buildgrid", "gsxslides": "buildslides"}[app]
                 out = o.run("execute " + build, timeout_s=900)
                 print(app, "build tail:", out[-160:].replace("\n", " | "))
             m.run(seconds=5)

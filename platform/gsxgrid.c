@@ -1,4 +1,4 @@
-/* GSX Grid: the spreadsheet front end for the GSX Office Suite. Opens a GSX Grid file with the portable core,
+/* GSX-Grids: the spreadsheet front end for the GSX Office Suite. Opens a GSX-Grids file with the portable core,
  * shows a sheet with column letters and row numbers, lets you pick a cell, type a value or formula, and saves.
  *
  * v0.1: scrolling grid, cell selection by click and arrow keys, entry bar (type to replace, Return or F2-style
@@ -54,7 +54,7 @@
 static int done;
 static WmTaskRec lastEvent;
 static GrafPortPtr docWindow = NULL;
-static char winTitle[] = "\pGSX Grid";
+static char winTitle[] = "\pGSX-Grids";
 
 static gx_grid *grid = NULL;
 static gx_sheet *sheet = NULL;
@@ -87,7 +87,7 @@ static void LoadGrid(const char *path) {
   fclose(f);
   rc = gx_grid_load(buf, (gx_u32)n, &g);
   free(buf);
-  if (rc != 0 || !g || g->nsheets == 0) { if (g) gx_grid_free(g); message = "This is not a GSX Grid file."; return; }
+  if (rc != 0 || !g || g->nsheets == 0) { if (g) gx_grid_free(g); message = "This is not a GSX-Grids file."; return; }
   grid = g; sheet = g->sheets[0];
   gx_grid_recalc(grid);
   strncpy(curPath, path, sizeof curPath - 1); curPath[sizeof curPath - 1] = 0;
@@ -381,7 +381,7 @@ static int WriteTo(const char *path) {
 
 static void SaveAs(void) {
   static SFReplyRec reply;
-  static char prompt[] = "\pSave GSX Grid file as:";
+  static char prompt[] = "\pSave GSX-Grids file as:";
   static char defname[] = "\pUntitled";
   char path[130]; int n;
   if (!grid) return;
@@ -402,7 +402,7 @@ static void DoSave(void) {
 
 static int OpenWithDialog(void) {
   static SFReplyRec reply;
-  static char prompt[] = "\pOpen a GSX Grid file:";
+  static char prompt[] = "\pOpen a GSX-Grids file:";
   char path[130]; int n;
   SFGetFile(100, 50, (Pointer)prompt, NULL, NULL, &reply);
   if (!reply.good) return 0;
@@ -461,7 +461,7 @@ static void InitMenus(void) {
                      "--Quit\\N256*Qq\r"
                      ".\r"), 0);
   InsertMenu(NewMenu(">>@\\XN1\r"
-                     "--About GSX Grid\\N257V\r"
+                     "--About GSX-Grids\\N257V\r"
                      ".\r"), 0);
   FixAppleMenu(1);
   FixMenuBar();
@@ -482,7 +482,7 @@ static void HandleMenu(int item) {
     case file_Quit:   done = 1; break;
     case apple_About:
       FreeGrid();
-      message = "GSX Grid 0.1 - part of the GSX Office Suite (MIT).";
+      message = "GSX-Grids 0.1 - part of the GSX Office Suite (MIT).";
       OpenDocWindow();
       if (docWindow) RedrawAll();
       break;

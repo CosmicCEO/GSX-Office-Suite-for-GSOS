@@ -1,4 +1,4 @@
-/* GSX Slides: the presentation front end for the GSX Office Suite. Opens a GSX Deck file with the portable core,
+/* GSX-Slides: the presentation front end for the GSX Office Suite. Opens a GSX Deck file with the portable core,
  * lists its slides, and plays a full-width slide show with the deck's transitions (cut, fade, wipe, push, cover,
  * uncover, split, blinds). No animations, by design.
  *
@@ -44,7 +44,7 @@ static int done;
 static WmTaskRec lastEvent;
 static GrafPortPtr docWindow = NULL;    /* the slide list window */
 static GrafPortPtr showWindow = NULL;   /* the show window, while a show runs */
-static char winTitle[] = "\pGSX Slides";
+static char winTitle[] = "\pGSX-Slides";
 static char showTitle[] = "\p";
 
 static gx_deck *deck = NULL;
@@ -72,7 +72,7 @@ static void LoadDeck(const char *path) {
   fclose(f);
   rc = gx_deck_load(buf, (gx_u32)n, &d);
   free(buf);
-  if (rc != 0 || !d) { if (d) gx_deck_free(d); message = "This is not a GSX Slides file."; return; }
+  if (rc != 0 || !d) { if (d) gx_deck_free(d); message = "This is not a GSX-Slides file."; return; }
   deck = d;
 }
 
@@ -341,7 +341,7 @@ static void ListKey(int c) {
 
 static int OpenWithDialog(void) {
   static SFReplyRec reply;
-  static char prompt[] = "\pOpen a GSX Slides file:";
+  static char prompt[] = "\pOpen a GSX-Slides file:";
   char path[130]; int n;
   SFGetFile(100, 50, (Pointer)prompt, NULL, NULL, &reply);
   if (!reply.good) return 0;
@@ -370,7 +370,7 @@ static void InitMenus(void) {
                      "--Quit\\N256*Qq\r"
                      ".\r"), 0);
   InsertMenu(NewMenu(">>@\\XN1\r"
-                     "--About GSX Slides\\N257V\r"
+                     "--About GSX-Slides\\N257V\r"
                      ".\r"), 0);
   FixAppleMenu(1);
   FixMenuBar();
@@ -386,7 +386,7 @@ static void HandleMenu(int item) {
     case file_Quit:    done = 1; break;
     case apple_About:
       FreeDeck();
-      message = "GSX Slides 0.1 - part of the GSX Office Suite (MIT).";
+      message = "GSX-Slides 0.1 - part of the GSX Office Suite (MIT).";
       ShowList();
       break;
     default: break;

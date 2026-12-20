@@ -35,9 +35,9 @@
 typedef struct { const char *label, *desc, *exe; char key; int ready; } AppRow;
 
 static const AppRow apps[NAPPS] = {
-  { "Word",   "Documents: GSX View (open, edit, style, save)",   "gsxview",   'w', 1 },
-  { "Grid",   "Spreadsheets: formulas, number formats, save",    "gsxgrid",   'g', 1 },
-  { "Slides", "Presentations: slide list, show with transitions", "gsxslides", 's', 1 },
+  { "GSX-Write",  "Documents: open, edit, style, tables, save",      "gsxwrite",   'w', 1 },
+  { "GSX-Grids",  "Spreadsheets: formulas, number formats, save",    "gsxgrids",   'g', 1 },
+  { "GSX-Slides", "Presentations: slide list, show with transitions", "gsxslides", 's', 1 },
 };
 
 static int done;

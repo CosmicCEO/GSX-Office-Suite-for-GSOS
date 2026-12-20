@@ -88,12 +88,12 @@ def main():
     vtxt = add_segments("gsxview", open(os.path.join(ROOT, "platform", "gsxview.c")).read())
     open(os.path.join(a.out, "GSXVIEW.CC"), "w", newline="").write(stage(vtxt)); files.append(("GSXVIEW.CC", "B0", "0008"))
     vl = ["echo compiling gsxview", "compile gsxview.cc keep=gsxview",
-          "link gsxview " + " ".join(o.lower() for o in objs) + " keep=gsxview", "filetype gsxview S16", "echo done"]
+          "link gsxview " + " ".join(o.lower() for o in objs) + " keep=gsxwrite", "filetype gsxwrite S16", "echo done"]
     open(os.path.join(a.out, "BUILDVIEW"), "w", newline="").write("\r".join(vl) + "\r"); files.append(("BUILDVIEW", "B0", "0006"))
     gtxt = add_segments("gsxgrid", open(os.path.join(ROOT, "platform", "gsxgrid.c")).read())
     open(os.path.join(a.out, "GRIDAPP.CC"), "w", newline="").write(stage(gtxt)); files.append(("GRIDAPP.CC", "B0", "0008"))
     gl = ["echo compiling gridapp", "compile gridapp.cc keep=gridapp",
-          "link gridapp " + " ".join(o.lower() for o in objs) + " keep=gsxgrid", "filetype gsxgrid S16", "echo done"]
+          "link gridapp " + " ".join(o.lower() for o in objs) + " keep=gsxgrids", "filetype gsxgrids S16", "echo done"]
     open(os.path.join(a.out, "BUILDGRID"), "w", newline="").write("\r".join(gl) + "\r"); files.append(("BUILDGRID", "B0", "0006"))
     stxt = add_segments("gsxslides", open(os.path.join(ROOT, "platform", "gsxslides.c")).read())
     open(os.path.join(a.out, "SLIDEAPP.CC"), "w", newline="").write(stage(stxt)); files.append(("SLIDEAPP.CC", "B0", "0008"))

@@ -107,7 +107,7 @@ Reference: DeckCraft, 191 checklist features.
 | Print | Slides, handouts and notes through the Print Manager: 1.0 |
 | Out | Animations, charts, diagrams, media, ink, comments, presenter view, ink during the show |
 
-Slides is parked until the launch failure is fixed (L-030 in `lessons-gsx.md`); the schedule above assumes it is fixed before 0.4 work starts and the 0.1 release waits on it.
+Slides now launches (L-030 solved: the ORCA shell session broke after the Slides build, not the program). The 0.1 release includes it.
 
 ## Cross-cutting work
 

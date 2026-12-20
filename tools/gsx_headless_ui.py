@@ -46,14 +46,14 @@ def main():
         m.speed(3, zip_mhz=128)
         o.run("prefix :%s:SRC" % a.src_volume)
         o.clear()
-        m.type("gsx" + a.app + "\r"); m.run(seconds=15); shot(m, "1_open")
+        m.type({"view": "gsxwrite", "grid": "gsxgrids"}.get(a.app, "gsx" + a.app) + "\r"); m.run(seconds=15); shot(m, "1_open")
         if a.app == "grid":
             m.click(133, 155); m.run(seconds=2); m.type("500\r"); m.run(seconds=3); shot(m, "2_b3")
             m.click(197, 131); m.run(seconds=2); m.type("=B2*2\r"); m.run(seconds=3); shot(m, "3_formula")
             m.hotkey("s", apple=True); m.run(seconds=5); shot(m, "4_save_dialog")
             m.type("RT1\r"); m.run(seconds=6)                       # Save As ... RT1
             m.hotkey("q", apple=True); m.run(seconds=5)
-            m.type("gsxgrid\r"); m.run(seconds=12)
+            m.type("gsxgrids\r"); m.run(seconds=12)
             m.hotkey("o", apple=True); m.run(seconds=5); shot(m, "5_open_dialog")
             m.type("RT1"); m.run(seconds=2); m.type("\r"); m.run(seconds=6); shot(m, "6_reopened")   # expect B3 500, Total 1,700.00
         elif a.app == "office":
@@ -76,7 +76,7 @@ def main():
             m.hotkey("e", apple=True); m.type("centered"); m.run(seconds=3); shot(m, "2_new_styles")
             m.hotkey("s", apple=True); m.run(seconds=5); m.type("RT2\r"); m.run(seconds=6)     # Save As ... RT2
             m.hotkey("q", apple=True); m.run(seconds=5)
-            m.type("gsxview\r"); m.run(seconds=12)
+            m.type("gsxwrite\r"); m.run(seconds=12)
             m.hotkey("o", apple=True); m.run(seconds=5); m.type("RT2"); m.run(seconds=2); m.type("\r"); m.run(seconds=6)
             shot(m, "3_reopened")                                   # expect: Hello bold plain / centered
 

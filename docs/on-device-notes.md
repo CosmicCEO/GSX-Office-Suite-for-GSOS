@@ -1,5 +1,7 @@
 # On-device notes (ORCA/C 2.3.0 B1, GS/OS 6.0.1, CiderGS)
 
+Names: the apps were renamed for 0.1: GSX View is now GSX-Write (`gsxwrite`), GSX Grid is GSX-Grids (`gsxgrids`), GSX Slides is GSX-Slides (`gsxslides`); the package is GSX Office. Older sections below keep the names used when the runs were made.
+
 What the first real runs taught us. Everything here was observed in the emulator, not on hardware.
 
 | Finding | Effect | What we did |
