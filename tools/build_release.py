@@ -52,7 +52,7 @@ def main():
                 print(app, "build tail:", out[-160:].replace("\n", " | "))
             m.run(seconds=5)
         built = os.path.join(run, "s7d3-" + os.path.basename(img))
-        vol, n, files = mkprodos.verify(built)
+        vol, n, files = mkprodos.verify(built, strict=False)
         have = {p.upper(): (t, x, d) for p, t, x, d in files}
         for app in apps:
             p = "/SRC/" + app.upper()

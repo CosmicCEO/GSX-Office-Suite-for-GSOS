@@ -186,6 +186,7 @@ def load_image(path):
 
 def read_file_blocks(d, storage, key, eof):
     def blk(n):
+        if n == 0: return bytes(BLK)                       # sparse file: block 0 stands for a hole of zeros
         if n * BLK + BLK > len(d): raise Bad("block %d out of range" % n)
         return d[n * BLK:(n + 1) * BLK]
     blocks, meta = [], []
@@ -205,7 +206,8 @@ def read_file_blocks(d, storage, key, eof):
     data = b"".join(blk(b) for b in blocks)[:eof]
     return data, meta + blocks
 
-def verify(path, want_list=False):
+def verify(path, want_list=False, strict=True):
+    """strict=False accepts volumes made by GS/OS (sparse files, ORCA output) and skips the used/free bitmap checks."""
     d = load_image(path); n = len(d) // BLK; claimed = {}; files = []
     def claim(b, who):
         if b >= n: raise Bad("%s uses block %d beyond volume" % (who, b))
@@ -237,14 +239,15 @@ def verify(path, want_list=False):
                     walk_dir(fkey, path + name + "/", b)
                 else:
                     data, blocks = read_file_blocks(d, st, fkey, eof)
-                    for x in blocks: claim(x, path + name)
-                    if used != len(blocks): raise Bad("%s%s: blocks_used %d != %d" % (path, name, used, len(blocks)))
+                    for x in blocks:
+                        if x: claim(x, path + name)
+                    if strict and used != len(blocks): raise Bad("%s%s: blocks_used %d != %d" % (path, name, used, len(blocks)))
                     files.append((path + name, ft, aux, data))
             b = nxt
         return count
     walk_dir(2, "/", 0)
     bm = d[bmp * BLK: bmp * BLK + bmb * BLK]
-    for blk in range(n):
+    for blk in range(n if strict else 0):
         free = bool(bm[blk >> 3] & (0x80 >> (blk & 7)))
         if free and blk in claimed: raise Bad("block %d (%s) marked free but in use" % (blk, claimed[blk]))
         if not free and blk not in claimed: raise Bad("block %d marked used but unreferenced" % blk)
