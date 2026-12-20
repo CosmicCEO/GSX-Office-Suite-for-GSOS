@@ -14,3 +14,7 @@ working defaults and can change. All on-device behaviour is **[verify]**: nothin
 - Nothing in the file format changes. Printing and a sorter can be added later without touching GSX v0.1.
 - The mockup already shows these choices (640 look, menus only, slide list).
 - If any default is wrong, change it here first, then the mockup, then the front end.
+
+## Release policy: real hardware
+
+Decided 2026-12-20: real-hardware testing is not required for point releases (0.x). It is a gate for the first whole-number release (1.0). Until then all device results are emulator results (`[emu]`) and reports do not repeat "real hardware not tested"; the README status line still says emulator only.

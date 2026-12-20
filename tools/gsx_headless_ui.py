@@ -46,6 +46,11 @@ def main():
             m.hotkey("n", apple=True); m.run(seconds=3)
             m.type("Hello "); m.hotkey("b", apple=True); m.type("bold"); m.hotkey("b", apple=True); m.type(" plain\r")
             m.hotkey("e", apple=True); m.type("centered"); m.run(seconds=3); shot(m, "2_new_styles")
+            m.hotkey("s", apple=True); m.run(seconds=5); m.type("RT2\r"); m.run(seconds=6)     # Save As ... RT2
+            m.hotkey("q", apple=True); m.run(seconds=5)
+            m.type("gsxview\r"); m.run(seconds=12)
+            m.hotkey("o", apple=True); m.run(seconds=5); m.type("RT2"); m.run(seconds=2); m.type("\r"); m.run(seconds=6)
+            shot(m, "3_reopened")                                   # expect: Hello bold plain / centered
 
 
 if __name__ == "__main__":
