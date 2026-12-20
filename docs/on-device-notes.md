@@ -34,3 +34,14 @@ Editing findings from GSX View (emulator only; the numbered lessons L-015 to L-0
 | `SFPutFile` works for Save As | The sample is never overwritten; file type is whatever `fopen` gives |
 
 Not checked: real hardware, memory use under the Memory Manager, speed.
+
+Headless emulator results (commit `00f2733`, image `GSX.SEG19`, driver from the iigs-dev skill repo, `[emu]`):
+
+| Check | Result |
+|---|---|
+| `compall`, `testall`, four suites | smoke 37/0, Word 364/0, Grid 304/0, Deck 53/0 |
+| `buildview` (GSX View with New and pending style) and `buildgrid` (GSX Grid 0.1) | compile 0 errors, link OK |
+| GSX Grid, scripted | opens BUDGET with headers and right-aligned numbers; typing 500 in B3 recalculates Total to 1,700.00; `=B2*2` in C2 shows 2,400.00; Apple-S opens the Save As dialog |
+| GSX View, scripted | File > New, Bold with no selection applies to the typed word, Align Center works |
+
+`tools/gsx_headless_ui.py` reproduces the UI run and saves screenshots. Not checked: real hardware, Save then reopen of a grid, Open dialog in Grid, long documents.

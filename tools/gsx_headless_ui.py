@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""Build GSX View / GSX Grid on the headless emulator and drive them with scripted clicks and keys, saving screenshots.
+
+Needs the cidergs-headless tool from the iigs-dev skill repo (tools/cidergs-headless, built with make) and the
+user's own ROM 03, ORCA boot disk and Byteworks.po. Screen coordinates are 640x400; in a screenshot add about
+(32, 32) for the border. Evidence level [emu].
+
+  python3 tools/gsx_headless_ui.py --cgh DIR --rom ROM03 --boot-disk HD.2mg --orca-disk Byteworks.po \
+      --src-disk GSX-SEG19.2mg --src-volume GSX.SEG19 --office-disk GSX-OFFICE.2mg --png-dir shots --app grid
+"""
+import argparse, os, sys
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--cgh", required=True, help="path to tools/cidergs-headless")
+    ap.add_argument("--rom", required=True); ap.add_argument("--boot-disk", required=True)
+    ap.add_argument("--orca-disk", required=True); ap.add_argument("--src-disk", required=True)
+    ap.add_argument("--src-volume", required=True); ap.add_argument("--office-disk", required=True)
+    ap.add_argument("--png-dir", required=True); ap.add_argument("--app", choices=["grid", "view"], required=True)
+    a = ap.parse_args()
+    sys.path.insert(0, os.path.join(a.cgh, "tools"))
+    from cgh import Cgh
+    from orca import Orca
+    os.makedirs(a.png_dir, exist_ok=True)
+    shot = lambda m, n: m.png(os.path.join(a.png_dir, "%s_%s.png" % (a.app, n)))
+    disks = {"s7d1": a.boot_disk, "s7d2": a.orca_disk, "s7d3": a.src_disk, "s7d4": a.office_disk}
+    with Cgh(rom=a.rom, disks=disks, speed=3) as m:
+        o = Orca(m).start()
+        m.speed(3, zip_mhz=128)                        # L-024
+        o.run("prefix :%s:SRC" % a.src_volume)
+        o.run("execute compall", timeout_s=900)
+        out = o.run("execute build" + a.app, timeout_s=900)
+        print("compile/link tail:", out[-200:].replace("\n", " | "))
+        m.type("gsx" + a.app + "\r"); m.run(seconds=15); shot(m, "1_open")
+        if a.app == "grid":
+            m.click(133, 155); m.run(seconds=2); m.type("500\r"); m.run(seconds=3); shot(m, "2_b3")
+            m.click(197, 131); m.run(seconds=2); m.type("=B2*2\r"); m.run(seconds=3); shot(m, "3_formula")
+            m.hotkey("s", apple=True); m.run(seconds=5); shot(m, "4_save_dialog")
+        else:
+            m.hotkey("n", apple=True); m.run(seconds=3)
+            m.type("Hello "); m.hotkey("b", apple=True); m.type("bold"); m.hotkey("b", apple=True); m.type(" plain\r")
+            m.hotkey("e", apple=True); m.type("centered"); m.run(seconds=3); shot(m, "2_new_styles")
+
+
+if __name__ == "__main__":
+    main()
