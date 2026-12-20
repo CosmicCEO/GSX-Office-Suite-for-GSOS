@@ -45,3 +45,20 @@ Headless emulator results (commit `00f2733`, image `GSX.SEG19`, driver from the 
 | GSX View, scripted | File > New, Bold with no selection applies to the typed word, Align Center works |
 
 `tools/gsx_headless_ui.py` reproduces the UI run and saves screenshots. GSX Grid round trip, scripted: edit B3 to 500, Save As `RT1`, quit, relaunch, File > Open..., type `RT1`, Return: B3 shows 500.00 and Total 1,700.00. GSX View round trip, scripted: File > New, type with bold and centering, Save As `RT2`, quit, relaunch, open `RT2`: text, bold and centering are all kept. Not checked yet: long documents, tables after reopen.
+
+## GSX Office start screen (commit `cfbe059`, image `GSX.SEG25`, `[emu]`)
+
+`platform/gsxoffice.c`: a window with Word, Grid and Slides rows. A click on a row (or `w`, `g`, `s`, or `1`-`3`) starts the app with the GS/OS `QuitGS` call and a pathname (`1/gsxview` next to the launcher, then the current directory). Slides is greyed out ("not available yet").
+
+| Check | Result |
+|---|---|
+| `buildoffice` | compile 0 errors, link OK (2 segments) |
+| Start screen draws | title, three bordered rows, bold app names |
+| Press `g` | GSX Grid starts with the BUDGET sample |
+| Apple-Q in Grid | the start screen is back (restartable quit) |
+| Click the Word row | GSX View starts with the welcome sample |
+
+Found on the way: the first build printed `Loader: Not found` because the linker writes a shell executable (`$B5`); `QuitGS` needs a GS/OS program (`$B3`). The build scripts now end with `filetype <app> S16`. Apps started from the shell by name are unaffected.
+
+Run it with `tools/gsx_headless_ui.py ... --app office`.
+
