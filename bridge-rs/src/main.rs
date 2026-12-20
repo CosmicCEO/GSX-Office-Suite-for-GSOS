@@ -98,7 +98,13 @@ fn docx_to_gsxt(bytes: &[u8]) -> Result<String, String> {
     let doc: Document = craft_docx::read(bytes).map_err(|e| format!("docx: {e}"))?;
     let mut out = String::from("GSXT\t1\nfamily\tword\n");
     let mut loss = Loss::default();
-    emit_blocks(&doc.body, &mut out, &mut loss);
+    // Word needs a paragraph after a final table; it carries no content, so drop it (as the Python bridge does).
+    let mut body = doc.body.clone();
+    if body.len() >= 2 {
+        let last_empty = matches!(&**body.last().unwrap(), Block::Para(p) if p.text.is_empty());
+        if last_empty && matches!(&*body[body.len() - 2], Block::Table(_)) { body.pop(); }
+    }
+    emit_blocks(&body, &mut out, &mut loss);
     for (k, n) in &loss.0 { let _ = writeln!(out, "LOSS\t{}\t{}", k, n); }
     Ok(out)
 }
@@ -119,7 +125,7 @@ fn xlsx_to_gsxt(bytes: &[u8]) -> Result<String, String> {
         let _ = writeln!(out, "S\t{}", esc(&entry.name));
         for c in &ws.part.columns {
             let Some(w) = c.width else { continue };
-            for ci in c.first..=c.last.min(255) { let _ = writeln!(out, "W\t{}\t{}", ci, (w * 42.0) as i64); }
+            for ci in c.first..=c.last.min(255) { let _ = writeln!(out, "W\t{}\t{}", ci, (w * 42.0).round() as i64); }
         }
         for row in &ws.rows {
             for cell in &row.cells {
@@ -205,26 +211,288 @@ fn pptx_to_gsxt(bytes: &[u8]) -> Result<String, String> {
             },
             None => 0,
         };
+        let dir = match &slide.transition {
+            Some(t) if matches!(t.kind.as_str(), "wipe" | "push" | "cover" | "pull" | "uncover") => match t.option.as_str() { "r" => 1, "u" => 2, "d" => 3, _ => 0 },
+            _ => 0,
+        };
         let layout = if !sub.is_empty() || (!title.is_empty() && body.is_empty()) { 0 } else { 1 };
-        let _ = writeln!(out, "SLIDE\t{}\t{}\t500\t0", layout, kind);
+        let _ = writeln!(out, "SLIDE\t{}\t{}\t500\t{}", layout, kind, dir);
         if !title.is_empty() { let _ = writeln!(out, "TITLE\t{}", esc(&title.join(" "))); }
         if !sub.is_empty() { let _ = writeln!(out, "SUB\t{}", esc(&sub.join("\n"))); }
         if !body.is_empty() { let _ = writeln!(out, "BODY\t{}", esc(&body.join("\n"))); }
         let notes = body_paras(&slide.notes);
         if notes.iter().any(|n| !n.is_empty()) { let _ = writeln!(out, "NOTES\t{}", esc(&notes.join("\n"))); }
     }
+    if !pres.masters.is_empty() { loss.add("master/theme"); }
     for (k, n) in &loss.0 { let _ = writeln!(out, "LOSS\t{}\t{}", k, n); }
     Ok(out)
 }
 
+// ---------------------------------------------------------------- gsxt -> docx
+
+fn unesc(s: &str) -> String {
+    let mut o = String::with_capacity(s.len());
+    let mut it = s.chars();
+    while let Some(c) = it.next() {
+        if c != '\\' { o.push(c); continue; }
+        match it.next() { Some('t') => o.push('\t'), Some('n') => o.push('\n'), Some('r') => o.push('\r'), Some('\\') => o.push('\\'), Some(x) => { o.push('\\'); o.push(x) }, None => o.push('\\') }
+    }
+    o
+}
+
+fn fields(line: &str) -> Vec<String> { line.split('\t').map(unesc).collect() }
+
+/// Marked text (U+0002/3/4 toggles) to a Paragraph with runs.
+fn marked_para(text: &str) -> Paragraph {
+    use craft_wordmodel::{CharProps, Run};
+    let mut p = Paragraph::new();
+    let (mut b, mut i, mut u) = (false, false, false);
+    let mut seg = String::new();
+    let flush = |p: &mut Paragraph, seg: &mut String, b: bool, i: bool, u: bool| {
+        if seg.is_empty() { return; }
+        let mut cp = CharProps::default();
+        if b { cp.bold = Some(true); }
+        if i { cp.italic = Some(true); }
+        if u { cp.underline = Some(Underline::Single); }
+        p.runs.push(Run { len: seg.len(), props: cp });
+        p.text.push_str(seg); seg.clear();
+    };
+    for c in text.chars() {
+        match c {
+            '\u{2}' | '\u{3}' | '\u{4}' => {
+                flush(&mut p, &mut seg, b, i, u);
+                match c { '\u{2}' => b = !b, '\u{3}' => i = !i, _ => u = !u }
+            }
+            _ => seg.push(c),
+        }
+    }
+    flush(&mut p, &mut seg, b, i, u);
+    p
+}
+
+fn gsxt_to_docx(gsxt: &str) -> Result<Vec<u8>, String> {
+    use craft_wordmodel::{para_block, Table};
+    use std::sync::Arc;
+    let mut doc = Document::new();
+    doc.body.clear();
+    let lines: Vec<&str> = gsxt.split('\n').collect();
+    let mut idx = 2;
+    while idx < lines.len() {
+        let line = lines[idx]; idx += 1;
+        if line.is_empty() { continue; }
+        let f = fields(line);
+        match f[0].as_str() {
+            "P" => {
+                let mut p = marked_para(f.get(3).map(|s| s.as_str()).unwrap_or(""));
+                p.props.style = match f.get(1).map(|s| s.as_str()) {
+                    Some("Title") => Some("Title".into()),
+                    Some("Heading 1") => Some("Heading1".into()),
+                    Some("Heading 2") => Some("Heading2".into()),
+                    _ => None,
+                };
+                if f.get(2).map(|s| s.as_str()) == Some("1") { p.props.align = Some(Align::Center); }
+                doc.body.push(para_block(p));
+            }
+            "T" => {
+                let rows: usize = f.get(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+                let cols: usize = f.get(2).and_then(|s| s.parse().ok()).unwrap_or(0);
+                if rows == 0 || cols == 0 { continue; }
+                let mut t = Table::new(rows, cols, 468.0);
+                for r in 0..rows {
+                    for c in 0..cols {
+                        let cl = lines.get(idx).copied().unwrap_or(""); idx += 1;
+                        let cf = fields(cl);
+                        let text = cf.get(1).cloned().unwrap_or_default();
+                        let mut paras: Vec<_> = text.split('\n').map(|l| para_block(marked_para(l))).collect();
+                        if paras.is_empty() { paras.push(para_block(Paragraph::new())); }
+                        t.rows[r].cells[c].blocks = paras;
+                    }
+                }
+                doc.body.push(Arc::new(Block::Table(t)));
+                doc.body.push(para_block(Paragraph::new()));
+            }
+            _ => {}
+        }
+    }
+    craft_docx::write(&doc).map_err(|e| format!("docx write: {e}"))
+}
+
+// ---------------------------------------------------------------- gsxt -> xlsx
+
+fn xml_esc(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+fn gsxt_to_xlsx(gsxt: &str) -> Result<Vec<u8>, String> {
+    use craft_xlsx::{builtin_format_id, Cell, CellError, CellFormula, CellRef, CellValue, Column, Document as XDoc, Limits, Range, Row, Styles};
+    struct Sh { name: String, cells: BTreeMap<(u32, u32), Vec<String>>, fmt: BTreeMap<(u32, u32), String>, merges: Vec<String>, widths: BTreeMap<u32, i64> }
+    let mut sheets: Vec<Sh> = Vec::new();
+    for line in gsxt.split('\n').skip(2) {
+        if line.is_empty() { continue; }
+        let f = fields(line);
+        let at = |i: usize| f.get(i).and_then(|r| CellRef::parse(r)).map(|c| (c.row, c.col));
+        match f[0].as_str() {
+            "S" => sheets.push(Sh { name: f.get(1).cloned().unwrap_or_default(), cells: BTreeMap::new(), fmt: BTreeMap::new(), merges: vec![], widths: BTreeMap::new() }),
+            "V" => if let (Some(sh), Some(k)) = (sheets.last_mut(), at(1)) { sh.cells.insert(k, f[2..].to_vec()); },
+            "F" => if let (Some(sh), Some(k)) = (sheets.last_mut(), at(1)) { sh.fmt.insert(k, f.get(2).cloned().unwrap_or_default()); },
+            "M" => if let Some(sh) = sheets.last_mut() { sh.merges.push(f.get(1).cloned().unwrap_or_default()); },
+            "W" => if let Some(sh) = sheets.last_mut() { if let (Some(c), Some(w)) = (f.get(1).and_then(|x| x.parse().ok()), f.get(2).and_then(|x| x.parse().ok())) { sh.widths.insert(c, w); } },
+            _ => {}
+        }
+    }
+    if sheets.is_empty() { return Err("no sheets".into()); }
+    // number formats -> styles part (cellXfs index per distinct code)
+    let mut custom: Vec<String> = Vec::new();
+    let mut xf_ids: Vec<u32> = vec![0];            // cellXfs numFmtId, index 0 = General
+    let mut xf_of: BTreeMap<String, u32> = BTreeMap::new();
+    for sh in &sheets {
+        for code in sh.fmt.values() {
+            if xf_of.contains_key(code) { continue; }
+            let id = match builtin_format_id(code) { Some(i) => i, None => { custom.push(code.clone()); 163 + custom.len() as u32 } };
+            xf_of.insert(code.clone(), xf_ids.len() as u32); xf_ids.push(id);
+        }
+    }
+    let mut sx = String::from(r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#);
+    if !custom.is_empty() {
+        let _ = write!(sx, r#"<numFmts count="{}">"#, custom.len());
+        for (i, c) in custom.iter().enumerate() { let _ = write!(sx, r#"<numFmt numFmtId="{}" formatCode="{}"/>"#, 164 + i, xml_esc(c)); }
+        sx.push_str("</numFmts>");
+    }
+    sx.push_str(r#"<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>"#);
+    let _ = write!(sx, r#"<cellXfs count="{}">"#, xf_ids.len());
+    for id in &xf_ids { let _ = write!(sx, r#"<xf numFmtId="{}" fontId="0" fillId="0" borderId="0" xfId="0"{}/>"#, id, if *id != 0 { r#" applyNumberFormat="1""# } else { "" }); }
+    sx.push_str(r#"</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>"#);
+    // skeleton workbook, then fill the model
+    let names: Vec<String> = sheets.iter().map(|s| xml_esc(&s.name)).collect();
+    let skel: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "")).collect();
+    let bytes = craft_xlsx::testing::workbook(&skel, &[]).map_err(|e| format!("xlsx skeleton: {e}"))?;
+    let mut d = XDoc::read(&bytes, &Limits::default()).map_err(|e| format!("xlsx skeleton read: {e}"))?;
+    let root = craft_xml::parse(sx.as_bytes()).map_err(|e| format!("styles: {e}"))?;
+    d.styles = Some(Styles::read(root));
+    for (i, sh) in sheets.iter().enumerate() {
+        let Some(Some(ws)) = d.worksheets.get_mut(i) else { return Err("skeleton sheet missing".into()) };
+        let mut keys: Vec<(u32, u32)> = sh.cells.keys().chain(sh.fmt.keys()).copied().collect();
+        keys.sort(); keys.dedup();
+        let mut rows: Vec<Row> = Vec::new();
+        for (r, c) in keys {
+            if rows.last().map_or(true, |x| x.index != r) { rows.push(Row { index: r, ..Default::default() }); }
+            let mut cell = Cell { at: CellRef::new(r, c), ..Default::default() };
+            if let Some(code) = sh.fmt.get(&(r, c)) { cell.style = *xf_of.get(code).unwrap_or(&0); }
+            if let Some(v) = sh.cells.get(&(r, c)) {
+                let input = v.first().map(|s| s.as_str()).unwrap_or("");
+                if let Some(ftxt) = input.strip_prefix('=') {
+                    cell.formula = Some(CellFormula { text: ftxt.to_string(), ..Default::default() });
+                    if let Some(cached) = v.get(1) {
+                        let (k, body) = (cached.get(..2).unwrap_or(""), cached.get(2..).unwrap_or(""));
+                        cell.value = match k {
+                            "n:" => body.parse::<f64>().map(CellValue::Number).unwrap_or(CellValue::Empty),
+                            "s:" => CellValue::Text(body.into()),
+                            "b:" => CellValue::Bool(body == "TRUE"),
+                            "e:" => CellError::parse(body).map(CellValue::Error).unwrap_or(CellValue::Empty),
+                            _ => CellValue::Empty,
+                        };
+                    }
+                } else if input == "TRUE" || input == "FALSE" {
+                    cell.value = CellValue::Bool(input == "TRUE");
+                } else if let Some(t) = input.strip_prefix('\'') {
+                    cell.value = CellValue::Text(t.into());
+                } else if let Some(p) = input.strip_suffix('%').and_then(|x| x.parse::<f64>().ok()) {
+                    cell.value = CellValue::Number(p / 100.0);
+                } else if let Ok(n) = input.parse::<f64>() {
+                    if n.is_finite() && !input.starts_with('+') { cell.value = CellValue::Number(n); } else { cell.value = CellValue::Text(input.into()); }
+                } else if !input.is_empty() {
+                    cell.value = CellValue::Text(input.into());
+                }
+            }
+            rows.last_mut().unwrap().cells.push(cell);
+        }
+        ws.rows = rows;
+        ws.part.columns = sh.widths.iter().map(|(c, w)| Column { first: *c, last: *c, width: Some((*w as f64 / 42.0).max(1.0)), custom_width: true, ..Default::default() }).collect();
+        ws.part.merges = sh.merges.iter().filter_map(|m| Range::parse(m)).collect();
+    }
+    d.write().map_err(|e| format!("xlsx write: {e}"))
+}
+
+// ---------------------------------------------------------------- gsxt -> pptx
+
+fn gsxt_to_pptx(gsxt: &str) -> Result<Vec<u8>, String> {
+    use craft_pptx::{text, Defaults, LayoutId, PhType, Placeholder, Presentation, Shape, ShapeId, Slide, SlideId, Transition, Xfrm};
+    use std::sync::Arc;
+    struct S { lay: String, kind: u32, ms: u32, dir: u32, title: String, sub: String, body: String, notes: Option<String> }
+    let mut slides: Vec<S> = Vec::new();
+    for line in gsxt.split('\n').skip(2) {
+        if line.is_empty() { continue; }
+        let f = fields(line);
+        let val = f.get(1).cloned().unwrap_or_default();
+        match f[0].as_str() {
+            "SLIDE" => slides.push(S { lay: val, kind: f.get(2).and_then(|x| x.parse().ok()).unwrap_or(0), ms: f.get(3).and_then(|x| x.parse().ok()).unwrap_or(500), dir: f.get(4).and_then(|x| x.parse().ok()).unwrap_or(0), title: String::new(), sub: String::new(), body: String::new(), notes: None }),
+            "TITLE" => if let Some(s) = slides.last_mut() { s.title = val },
+            "SUB" => if let Some(s) = slides.last_mut() { s.sub = val },
+            "BODY" => if let Some(s) = slides.last_mut() { s.body = val },
+            "NOTES" => if let Some(s) = slides.last_mut() { s.notes = Some(val) },
+            _ => {}
+        }
+    }
+    let mut pres = Presentation::default();
+    let (master, layout_id) = craft_pptx::Plain.master(pres.slide_size, pres.next_id);
+    pres.next_id = layout_id + 1;
+    pres.masters.push(Arc::new(master));
+    // Text with explicit size so the plain blank layout still gives a readable deck.
+    let body_text = |t: &str, size: f64, bold: bool, center: bool| {
+        let mut tb = text::TextBody::from_text(t);
+        for p in &mut tb.paragraphs {
+            if center { p.props.align = Some(text::Align::Center); }
+            for r in &mut p.runs { r.props.size = Some(size); if bold { r.props.bold = Some(true); } }
+        }
+        tb
+    };
+    let kinds = ["none", "cut", "fade", "wipe", "push", "cover", "uncover", "split", "blinds"];
+    for s in &slides {
+        let mut sl = Slide::default();
+        pres.next_id += 1; sl.id = SlideId(pres.next_id);
+        sl.layout = LayoutId(layout_id);
+        let mut shapes: Vec<Shape> = Vec::new();
+        let mut add = |name: &str, kind: PhType, idx: u32, x: f64, y: f64, w: f64, h: f64, tb: text::TextBody, pres: &mut Presentation| {
+            pres.next_id += 1;
+            shapes.push(Shape { id: ShapeId(pres.next_id), name: name.into(), xfrm: Some(Xfrm { x, y, w, h, rot: 0.0, flip_h: false, flip_v: false }),
+                ph: Some(Placeholder { kind, idx, ..Default::default() }), text: Some(tb), ..Default::default() });
+        };
+        let title_slide = s.lay == "0";
+        if !s.title.is_empty() || title_slide {
+            if title_slide { add("Title", PhType::CtrTitle, 0, 72.0, 150.0, 816.0, 110.0, body_text(&s.title, 44.0, true, true), &mut pres); }
+            else { add("Title", PhType::Title, 0, 48.0, 28.0, 864.0, 90.0, body_text(&s.title, 36.0, true, false), &mut pres); }
+        }
+        if !s.sub.is_empty() { add("Subtitle", PhType::SubTitle, 1, 72.0, 280.0, 816.0, 120.0, body_text(&s.sub, 24.0, false, true), &mut pres); }
+        if !s.body.is_empty() { add("Content", PhType::Body, 1, 48.0, 130.0, 864.0, 370.0, body_text(&s.body, 28.0, false, false), &mut pres); }
+        sl.shapes = shapes;
+        if let Some(k) = kinds.get(s.kind as usize).filter(|k| **k != "none") {
+            let option = if matches!(*k, "wipe" | "push" | "cover" | "uncover") { ["l", "r", "u", "d"][(s.dir as usize).min(3)] } else { "" };
+            sl.transition = Some(Transition { kind: (*k).into(), option: option.into(), duration_ms: s.ms.max(100), ..Default::default() });
+        }
+        if let Some(n) = &s.notes { sl.notes = text::TextBody::from_text(n); sl.has_notes_slide = true; }
+        pres.slides.push(Arc::new(sl));
+    }
+    craft_pptx::export(&pres, &craft_pptx::Plain).map_err(|e| format!("pptx write: {e}"))
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
-    if a.len() < 3 || (a[1] != "docx2gsxt" && a[1] != "xlsx2gsxt" && a[1] != "pptx2gsxt") {
-        eprintln!("usage: gsx-craft docx2gsxt|xlsx2gsxt|pptx2gsxt in.(docx|xlsx|pptx) [out.gsxt]");
+    let cmd = a.get(1).map(|s| s.as_str()).unwrap_or("");
+    let reads = ["docx2gsxt", "xlsx2gsxt", "pptx2gsxt"];
+    let writes = ["gsxt2docx", "gsxt2xlsx", "gsxt2pptx"];
+    if a.len() < 3 || !(reads.contains(&cmd) || writes.contains(&cmd)) {
+        eprintln!("usage: gsx-craft docx2gsxt|xlsx2gsxt|pptx2gsxt in.(docx|xlsx|pptx) [out.gsxt]\n       gsx-craft gsxt2docx|gsxt2xlsx|gsxt2pptx in.gsxt out.(docx|xlsx|pptx)");
         std::process::exit(2);
     }
     let bytes = std::fs::read(&a[2]).unwrap_or_else(|e| { eprintln!("{}: {e}", a[2]); std::process::exit(1) });
-    match (match a[1].as_str() { "docx2gsxt" => docx_to_gsxt(&bytes), "xlsx2gsxt" => xlsx_to_gsxt(&bytes), _ => pptx_to_gsxt(&bytes) }) {
+    if writes.contains(&cmd) {
+        let Some(out) = a.get(3) else { eprintln!("missing output path"); std::process::exit(2) };
+        let text = String::from_utf8(bytes).unwrap_or_else(|e| { eprintln!("not utf-8: {e}"); std::process::exit(1) });
+        let r = match cmd { "gsxt2docx" => gsxt_to_docx(&text), "gsxt2xlsx" => gsxt_to_xlsx(&text), "gsxt2pptx" => gsxt_to_pptx(&text), _ => unreachable!() };
+        match r { Ok(b) => std::fs::write(out, b).expect("write"), Err(e) => { eprintln!("{e}"); std::process::exit(1) } }
+        return;
+    }
+    match (match cmd { "docx2gsxt" => docx_to_gsxt(&bytes), "xlsx2gsxt" => xlsx_to_gsxt(&bytes), _ => pptx_to_gsxt(&bytes) }) {
         Ok(s) => match a.get(3) { Some(p) => std::fs::write(p, s).expect("write"), None => print!("{s}") },
         Err(e) => { eprintln!("{e}"); std::process::exit(1) }
     }

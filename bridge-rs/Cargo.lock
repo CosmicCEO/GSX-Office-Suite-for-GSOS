@@ -353,6 +353,7 @@ dependencies = [
  "craft-pptx",
  "craft-wordmodel",
  "craft-xlsx",
+ "craft-xml",
 ]
 
 [[package]]

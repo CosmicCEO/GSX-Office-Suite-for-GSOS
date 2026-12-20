@@ -10,7 +10,8 @@ license = "MIT"
 [dependencies]
 craft-docx = { path = "../../craft-libs/crates/docx" }
 craft-wordmodel = { path = "../../craft-libs/crates/wordmodel" }
-craft-xlsx = { path = "../../craft-libs/crates/xlsx" }
+craft-xlsx = { path = "../../craft-libs/crates/xlsx", features = ["test-support"] }
 craft-pptx = { path = "../../craft-libs/crates/pptx" }
+craft-xml = { path = "../../craft-libs/crates/xml" }
 
 [workspace]

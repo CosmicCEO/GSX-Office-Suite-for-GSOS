@@ -11,7 +11,7 @@ field `\\`, `\t`, `\n`, `\r` are escapes. Unknown lines are skipped and reported
 |---|---|
 | word | `P<TAB>style<TAB>align<TAB>text` (align `1` = centre, empty = style default). `T<TAB>rows<TAB>cols` is followed by rows×cols `C<TAB>text` lines. Inline toggles in text: U+0002 bold, U+0003 italic, U+0004 underline. `\n` in a field is a soft line break. |
 | grid | `S<TAB>name` starts a sheet; `V<TAB>A1<TAB>input[<TAB>cached]` (input as typed: number, `=formula`, `TRUE`/`FALSE`, `'text`); `F<TAB>A1<TAB>numberformat`; `M<TAB>A1:B2`; `W<TAB>col<TAB>width` (eighth-points). Export adds a typed cached value (`n:`, `s:`, `b:`, `e:`) to formula cells. |
-| deck | `SLIDE<TAB>layout<TAB>transKind<TAB>ms<TAB>dir`, then `TITLE`, `SUB`, `BODY`, `NOTES` lines (multi-line text uses `\n`). Layout 0 = title slide, 1 = title+body. |
+| deck | `SLIDE<TAB>layout<TAB>transKind<TAB>ms<TAB>dir`, then `TITLE`, `SUB`, `BODY`, `NOTES` lines (multi-line text uses `\n`). Layout 0 = title slide, 1 = title+body. `dir` (0-3) is where a wipe/push/cover/uncover comes from: 0 left, 1 right, 2 up, 3 down (PowerPoint's `l/r/u/d`); other kinds ignore it. |
 
 Characters outside Mac OS Roman become `?` on import and are counted as a `charset` loss.
 Import re-parses every formula in the C core, so formulas it cannot parse are kept as text and listed as `formula-unparsed`.

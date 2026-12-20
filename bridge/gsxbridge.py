@@ -3,6 +3,8 @@
 
   gsxbridge.py to-gsx   in.docx|xlsx|pptx|csv|txt  out.gsx
   gsxbridge.py from-gsx in.gsx  out.docx|xlsx|pptx|csv|txt
+  add --craft (or set GSX_ENGINE=craft) to read and write docx/xlsx/pptx with the Craft libraries
+  (bridge-rs/target/release/gsx-craft, see bridge-rs/README); csv/txt always use the built-in code.
 
 Conversion goes OOXML <-> "gsxt" (see docs/gsxt.md) <-> GSX; the gsxt<->GSX step is the C tool
 build/gsxconv, so all GSX serialisation is done by the same code that is tested on the host.
@@ -143,6 +145,9 @@ def docx_to_gsxt(path, loss):
                         lines.append("C\t" + esc(txt))
                     else: lines.append("C\t")
         elif el.tag != q(W, "sectPr"): loss.add("block", el.tag.split("}")[1])
+    # Word needs a paragraph after a final table; it carries no content (the Rust bridge drops it too).
+    if len(lines) >= 2 and lines[-1] == "P\tNormal\t\t" and lines[-2].startswith("C\t"):
+        lines.pop()
     return "GSXT\t1\nfamily\tword\n" + "\n".join(lines) + "\n"
 
 def gsxt_fields(line): return [unesc(f) for f in line.split("\t")]
@@ -240,7 +245,7 @@ def xlsx_to_gsxt(path, loss):
             for c in cols:
                 try: wch = float(c.get("width", "0"))
                 except ValueError: continue
-                for ci in range(int(c.get("min")) - 1, min(int(c.get("max")), 256)): out.append("W\t%d\t%d" % (ci, int(wch * 42)))   # ~5.25 pt per Excel char unit = 42 eighth-points
+                for ci in range(int(c.get("min")) - 1, min(int(c.get("max")), 256)): out.append("W\t%d\t%d" % (ci, round(wch * 42)))   # ~5.25 pt per Excel char unit = 42 eighth-points
         for row in root.iter(q(S, "row")):
             for c in row.findall(q(S, "c")):
                 ref = c.get("r"); t = c.get("t", "n"); v = c.find(q(S, "v")); f = c.find(q(S, "f")); val = v.text if v is not None and v.text is not None else None
@@ -366,15 +371,17 @@ def pptx_to_gsxt(path, loss):
             n = len(list(root.iter(q(P, tag))))
             if n: loss.add(what, "%d" % n)
         if root.find(q(P, "timing")) is not None: loss.add("animations", "dropped")
-        tr = root.find(q(P, "transition")); kind = 0
+        tr = root.find(q(P, "transition")); kind = 0; tdir = 0
+        if tr is None: tr = next(root.iter(q(P, "transition")), None)     # inside mc:AlternateContent (PowerPoint, craft)
         if tr is not None:
             for ch in tr:
                 nm = ch.tag.split("}")[1]
-                if nm in ("AlternateContent",): continue
+                if nm in ("AlternateContent",) or "}" in ch.tag and not ch.tag.startswith("{" + P + "}"): continue
                 kind = TRANS.get(nm, 0)
                 if not kind: loss.add("transition", nm)
+                elif nm in ("wipe", "push", "cover", "pull"): tdir = {"r": 1, "u": 2, "d": 3}.get(ch.get("dir"), 0)
         lay = 0 if (sub or (title and not body)) else 1
-        out.append("SLIDE\t%d\t%d\t500\t0" % (lay, kind))
+        out.append("SLIDE\t%d\t%d\t500\t%d" % (lay, kind, tdir))
         if title: out.append("TITLE\t" + esc(" ".join(title)))
         if sub: out.append("SUB\t" + esc("\n".join(sub)))
         if body: out.append("BODY\t" + esc("\n".join(body)))
@@ -397,7 +404,7 @@ def gsxt_to_pptx(gsxt, path):
     for line in gsxt.split("\n")[2:]:
         if not line: continue
         f = gsxt_fields(line)
-        if f[0] == "SLIDE": slides.append({"lay": f[1], "kind": int(f[2]) if len(f) > 2 else 0, "TITLE": "", "BODY": "", "SUB": "", "NOTES": None})
+        if f[0] == "SLIDE": slides.append({"lay": f[1], "kind": int(f[2]) if len(f) > 2 else 0, "dir": int(f[4]) if len(f) > 4 else 0, "TITLE": "", "BODY": "", "SUB": "", "NOTES": None})
         elif slides and f[0] in ("TITLE", "BODY", "SUB", "NOTES"): slides[-1][f[0]] = f[1] if len(f) > 1 else ""
     NS = 'xmlns:a="%s" xmlns:r="%s" xmlns:p="%s"' % (A, R, P)
     def sp(i, name, typ, x, y, cx, cy, text, bullets=False):
@@ -426,7 +433,11 @@ def gsxt_to_pptx(gsxt, path):
             if s["TITLE"] or s["lay"] == "0": shapes.append(sp(n, "Title", "ctrTitle" if s["lay"] == "0" else "title", 457200, 365125 if s["lay"] != "0" else 2130425, 8229600, 1325563, s["TITLE"])); n += 1
             if s["SUB"]: shapes.append(sp(n, "Subtitle", "subTitle", 457200, 3602038, 8229600, 1655762, s["SUB"])); n += 1
             if s["BODY"]: shapes.append(sp(n, "Content", "body", 457200, 1825625, 8229600, 4351338, s["BODY"])); n += 1
-            trn = "<p:transition>%s</p:transition>" % TRN[s["kind"]] if s["kind"] in TRN else ""
+            trn = ""
+            if s["kind"] in TRN:
+                t = TRN[s["kind"]]
+                if s["kind"] in (3, 4, 5, 6): t = t.replace("/>", ' dir="%s"/>' % "lrud"[min(s["dir"], 3)])
+                trn = "<p:transition>%s</p:transition>" % t
             z.writestr("ppt/slides/slide%d.xml" % (i + 1), '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:sld %s>%s%s</p:sld>' % (NS, tree("".join(shapes)), trn))
             nrel = '<Relationship Id="rId2" Type="%s/notesSlide" Target="../notesSlides/notesSlide%d.xml"/>' % (R, i + 1) if s["NOTES"] else ""
             z.writestr("ppt/slides/_rels/slide%d.xml.rels" % (i + 1), '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="%s"><Relationship Id="rId1" Type="%s/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>%s</Relationships>' % (PR, R, nrel))
@@ -460,9 +471,30 @@ def txt_to_gsxt(path, loss):
     return "GSXT\t1\nfamily\tword\n" + "\n".join(out) + "\n"
 
 # ================= driver =================
+CRAFT_BIN = os.path.join(HERE, "..", "bridge-rs", "target", "release", "gsx-craft")
+USE_CRAFT = os.environ.get("GSX_ENGINE") == "craft"
+
+CRAFT_LOSS_DETAIL = {"master/theme": "replaced by GSX default master"}
+
+def craft(*args):
+    if not os.path.exists(CRAFT_BIN): sys.exit("craft engine requested but %s is not built (cd bridge-rs && cargo build --release)" % CRAFT_BIN)
+    r = subprocess.run([CRAFT_BIN, *args], capture_output=True, text=True)
+    if r.returncode: sys.exit("gsx-craft: " + (r.stderr.strip() or "failed"))
+    return r.stdout
+
+def craft_to_gsxt(sub, src, loss):
+    """gsx-craft <docx|xlsx|pptx>2gsxt: split its trailing LOSS lines (key<TAB>count) into the loss report."""
+    keep = []
+    for l in craft(sub, src).split("\n"):
+        if l.startswith("LOSS\t"):
+            f = l.split("\t"); loss.items[(f[1], CRAFT_LOSS_DETAIL.get(f[1], ""))] = int(f[2]) if len(f) > 2 and f[2].isdigit() else 1
+        else: keep.append(l)
+    return "\n".join(keep)
+
 def to_gsx(src, dst):
     ext = os.path.splitext(src)[1].lower(); loss = Loss()
-    if ext == ".docx": g = docx_to_gsxt(src, loss)
+    if USE_CRAFT and ext in (".docx", ".xlsx", ".pptx"): g = craft_to_gsxt(ext[1:] + "2gsxt", src, loss)
+    elif ext == ".docx": g = docx_to_gsxt(src, loss)
     elif ext == ".xlsx": g = xlsx_to_gsxt(src, loss)
     elif ext == ".pptx": g = pptx_to_gsxt(src, loss)
     elif ext == ".csv": g = csv_to_gsxt(src, loss)
@@ -485,7 +517,13 @@ def from_gsx(src, dst):
             cat, _, d = l.partition(": "); loss.add(cat, d)
         with open(t, encoding="utf-8", newline="") as fh: g = fh.read()
     fam = g.split("\n")[1]
-    if ext == ".docx" and fam == "family\tword": gsxt_to_docx(g, dst)
+    ok = {".docx": "family\tword", ".xlsx": "family\tgrid", ".pptx": "family\tdeck"}
+    if USE_CRAFT and ok.get(ext) == fam:
+        with tempfile.TemporaryDirectory() as td:
+            t = os.path.join(td, "x.gsxt")
+            with open(t, "w", encoding="utf-8", newline="") as fh: fh.write(g)
+            craft("gsxt2" + ext[1:], t, dst)
+    elif ext == ".docx" and fam == "family\tword": gsxt_to_docx(g, dst)
     elif ext == ".xlsx" and fam == "family\tgrid": gsxt_to_xlsx(g, dst)
     elif ext == ".pptx" and fam == "family\tdeck": gsxt_to_pptx(g, dst)
     elif ext == ".txt" and fam == "family\tword": open(dst, "w", encoding="utf-8").write("\n".join(gsxt_fields(l)[3] if l.startswith("P\t") else "" for l in g.split("\n")[2:]).replace(TB, "").replace(TI, "").replace(TU, ""))
@@ -507,6 +545,8 @@ def from_gsx(src, dst):
     return loss.lines()
 
 def main(argv):
+    global USE_CRAFT
+    if "--craft" in argv: USE_CRAFT = True; argv = [a for a in argv if a != "--craft"]
     if len(argv) != 4 or argv[1] not in ("to-gsx", "from-gsx"): print(__doc__); return 2
     lines = (to_gsx if argv[1] == "to-gsx" else from_gsx)(argv[2], argv[3])
     if lines:
