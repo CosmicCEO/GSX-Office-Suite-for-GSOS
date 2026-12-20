@@ -24,16 +24,28 @@ def main():
     from orca import Orca
     os.makedirs(a.png_dir, exist_ok=True)
     shot = lambda m, n: m.png(os.path.join(a.png_dir, "%s_%s.png" % (a.app, n)))
+    # Two emulator sessions: one builds, a fresh one runs. After `execute buildslides` the ORCA shell answers
+    # "File not found" to every later command (even `filetype` on its own scratch file), so a program cannot be
+    # started in the session that built Slides; the linked file itself is fine (lessons-gsx.md, L-030).
+    work = os.path.abspath(os.path.join(a.png_dir, "build-" + a.app)); os.makedirs(work, exist_ok=True)
     disks = {"s7d1": a.boot_disk, "s7d2": a.orca_disk, "s7d3": a.src_disk, "s7d4": a.office_disk}
-    with Cgh(rom=a.rom, disks=disks, speed=3) as m:
+    with Cgh(rom=a.rom, disks=disks, speed=3, cwd=work) as m:
         o = Orca(m).start()
         m.speed(3, zip_mhz=128)                        # L-024
         o.run("prefix :%s:SRC" % a.src_volume)
         o.run("execute compall", timeout_s=900)
-        if a.app == "office":                           # the launcher starts the other apps, so build them too
-            for dep in ("view", "grid"): o.run("execute build" + dep, timeout_s=900)
-        out = o.run("execute build" + a.app, timeout_s=900)
-        print("compile/link tail:", out[-200:].replace("\n", " | "))
+        deps = ["view", "grid", "office", "slides"] if a.app == "office" else [a.app]
+        for dep in sorted(deps, key=lambda d: d == "slides"):      # Slides last: the shell is unusable after it
+            out = o.run("execute build" + dep, timeout_s=900)
+            print("build%s tail:" % dep, out[-200:].replace("\n", " | "))
+        m.run(seconds=5)
+        built = m.disk_copies["s7d3"]
+    disks["s7d3"] = built
+    with Cgh(rom=a.rom, disks=disks, speed=3) as m:
+        o = Orca(m).start()
+        m.speed(3, zip_mhz=128)
+        o.run("prefix :%s:SRC" % a.src_volume)
+        o.clear()
         m.type("gsx" + a.app + "\r"); m.run(seconds=15); shot(m, "1_open")
         if a.app == "grid":
             m.click(133, 155); m.run(seconds=2); m.type("500\r"); m.run(seconds=3); shot(m, "2_b3")
@@ -48,9 +60,16 @@ def main():
             m.type("g"); m.run(seconds=15); shot(m, "2_after_g")            # expect GSX Grid with the budget sample
             m.hotkey("q", apple=True); m.run(seconds=12); shot(m, "3_after_quit")   # expect the start screen again (or the shell)
             m.click(200, 150); m.run(seconds=15); shot(m, "4_after_click")  # click the Word row: expect GSX View
+            m.hotkey("q", apple=True); m.run(seconds=12)
+            m.type("s"); m.run(seconds=15); shot(m, "5_slides")             # expect GSX Slides with the intro deck
+            m.hotkey("g", apple=True); m.run(seconds=4); shot(m, "6_show1")
+            m.type(" "); m.run(frames=3); shot(m, "7_mid_transition"); m.run(seconds=4); shot(m, "8_show2")
+            m.key(0x33); m.run(seconds=4); shot(m, "9_back_to_1")          # Delete = previous slide
+            m.type("q"); m.run(seconds=2); m.hotkey("q", apple=True); m.run(seconds=12); shot(m, "10_after_quit")
         elif a.app == "slides":
             m.hotkey("g", apple=True); m.run(seconds=3); shot(m, "2_show1")
             m.type(" "); m.run(seconds=4); shot(m, "3_show2")
+            m.key(0x33); m.run(seconds=4); shot(m, "4_back_to_1")          # Delete = previous slide
         else:
             m.hotkey("n", apple=True); m.run(seconds=3)
             m.type("Hello "); m.hotkey("b", apple=True); m.type("bold"); m.hotkey("b", apple=True); m.type(" plain\r")

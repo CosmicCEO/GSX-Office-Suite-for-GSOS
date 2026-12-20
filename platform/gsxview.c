@@ -967,6 +967,7 @@ int main(void) {
   int event;
   memset(wcache, 255, sizeof wcache);
   startdesk(640);
+  SetSysBar(NewMenuBar(NULL)); SetMenuBar(NULL);   /* fresh bar: a QuitGS launch can leave the last app's menus */
   InitMenus();
   lastEvent.wmTaskMask = 0x1FFFL;
   ShowCursor();

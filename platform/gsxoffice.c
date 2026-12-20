@@ -3,7 +3,7 @@
  * program the way the Finder starts a document application; no OS change, no extra tool set.
  *
  * Apps are looked up next to this program ("1/" is the application directory), then in the current directory.
- * Slides is listed but marked "not available yet" until the Slides front end launches reliably.
+ * An app whose row has ready = 0 is drawn plain and only beeps (none at present).
  *
  * v0.1. Written against the ORCA/C 2.3 Toolbox headers, same program shape as gsxgrid.c. */
 
@@ -37,7 +37,7 @@ typedef struct { const char *label, *desc, *exe; char key; int ready; } AppRow;
 static const AppRow apps[NAPPS] = {
   { "Word",   "Documents: GSX View (open, edit, style, save)",   "gsxview",   'w', 1 },
   { "Grid",   "Spreadsheets: formulas, number formats, save",    "gsxgrid",   'g', 1 },
-  { "Slides", "Presentations with transitions (not available yet)", "gsxslides", 's', 0 },
+  { "Slides", "Presentations: slide list, show with transitions", "gsxslides", 's', 1 },
 };
 
 static int done;
@@ -101,6 +101,7 @@ static void OpenWin(void) {
 
 static void Boot(void) {
   startdesk(640);
+  SetSysBar(NewMenuBar(NULL)); SetMenuBar(NULL);   /* fresh bar: a QuitGS launch can leave the last app's menus */
   InsertMenu(NewMenu(">>  File \\N2\r"
                      "--Quit\\N256*Qq\r"
                      ".\r"), 0);
