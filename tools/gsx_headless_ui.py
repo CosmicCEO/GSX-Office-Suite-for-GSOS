@@ -17,7 +17,7 @@ def main():
     ap.add_argument("--rom", required=True); ap.add_argument("--boot-disk", required=True)
     ap.add_argument("--orca-disk", required=True); ap.add_argument("--src-disk", required=True)
     ap.add_argument("--src-volume", required=True); ap.add_argument("--office-disk", required=True)
-    ap.add_argument("--png-dir", required=True); ap.add_argument("--app", choices=["grid", "view"], required=True)
+    ap.add_argument("--png-dir", required=True); ap.add_argument("--app", choices=["grid", "view", "slides"], required=True)
     a = ap.parse_args()
     sys.path.insert(0, os.path.join(a.cgh, "tools"))
     from cgh import Cgh
@@ -42,6 +42,9 @@ def main():
             m.type("gsxgrid\r"); m.run(seconds=12)
             m.hotkey("o", apple=True); m.run(seconds=5); shot(m, "5_open_dialog")
             m.type("RT1"); m.run(seconds=2); m.type("\r"); m.run(seconds=6); shot(m, "6_reopened")   # expect B3 500, Total 1,700.00
+        elif a.app == "slides":
+            m.hotkey("g", apple=True); m.run(seconds=3); shot(m, "2_show1")
+            m.type(" "); m.run(seconds=4); shot(m, "3_show2")
         else:
             m.hotkey("n", apple=True); m.run(seconds=3)
             m.type("Hello "); m.hotkey("b", apple=True); m.type("bold"); m.hotkey("b", apple=True); m.type(" plain\r")
