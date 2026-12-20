@@ -88,21 +88,21 @@ def main():
     vtxt = add_segments("gsxview", open(os.path.join(ROOT, "platform", "gsxview.c")).read())
     open(os.path.join(a.out, "GSXVIEW.CC"), "w", newline="").write(stage(vtxt)); files.append(("GSXVIEW.CC", "B0", "0008"))
     vl = ["echo compiling gsxview", "compile gsxview.cc keep=gsxview",
-          "link gsxview " + " ".join(o.lower() for o in objs) + " keep=gsxview", "echo done"]
+          "link gsxview " + " ".join(o.lower() for o in objs) + " keep=gsxview", "filetype gsxview S16", "echo done"]
     open(os.path.join(a.out, "BUILDVIEW"), "w", newline="").write("\r".join(vl) + "\r"); files.append(("BUILDVIEW", "B0", "0006"))
     gtxt = add_segments("gsxgrid", open(os.path.join(ROOT, "platform", "gsxgrid.c")).read())
     open(os.path.join(a.out, "GRIDAPP.CC"), "w", newline="").write(stage(gtxt)); files.append(("GRIDAPP.CC", "B0", "0008"))
     gl = ["echo compiling gridapp", "compile gridapp.cc keep=gridapp",
-          "link gridapp " + " ".join(o.lower() for o in objs) + " keep=gsxgrid", "echo done"]
+          "link gridapp " + " ".join(o.lower() for o in objs) + " keep=gsxgrid", "filetype gsxgrid S16", "echo done"]
     open(os.path.join(a.out, "BUILDGRID"), "w", newline="").write("\r".join(gl) + "\r"); files.append(("BUILDGRID", "B0", "0006"))
     stxt = add_segments("gsxslides", open(os.path.join(ROOT, "platform", "gsxslides.c")).read())
     open(os.path.join(a.out, "SLIDEAPP.CC"), "w", newline="").write(stage(stxt)); files.append(("SLIDEAPP.CC", "B0", "0008"))
     sl = ["echo compiling slideapp", "compile slideapp.cc keep=slideapp",
-          "link slideapp " + " ".join(o.lower() for o in objs) + " keep=gsxslides", "echo done"]
+          "link slideapp " + " ".join(o.lower() for o in objs) + " keep=gsxslides", "filetype gsxslides S16", "echo done"]
     open(os.path.join(a.out, "BUILDSLIDES"), "w", newline="").write("\r".join(sl) + "\r"); files.append(("BUILDSLIDES", "B0", "0006"))
     otxt = add_segments("gsxoffice", open(os.path.join(ROOT, "platform", "gsxoffice.c")).read())
     open(os.path.join(a.out, "OFFICEAPP.CC"), "w", newline="").write(stage(otxt)); files.append(("OFFICEAPP.CC", "B0", "0008"))
-    ol = ["echo compiling officeapp", "compile officeapp.cc keep=officeapp", "link officeapp keep=gsxoffice", "echo done"]
+    ol = ["echo compiling officeapp", "compile officeapp.cc keep=officeapp", "link officeapp keep=gsxoffice", "filetype gsxoffice S16", "echo done"]
     open(os.path.join(a.out, "BUILDOFFICE"), "w", newline="").write("\r".join(ol) + "\r"); files.append(("BUILDOFFICE", "B0", "0006"))
     tl = []
     for t in ("tword", "tgrid", "tdeck", "tlayout"):
