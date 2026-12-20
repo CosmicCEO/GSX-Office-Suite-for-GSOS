@@ -62,12 +62,13 @@ def main():
             if t != 0xB3: sys.exit("%s is type $%02X, not S16 ($B3)" % (app, t))
             open(os.path.join(exedir, app.upper()), "wb").write(d)
     man = os.path.join(work, "manifest.txt")
+    rel = lambda p: os.path.relpath(p, work)          # manifests split on spaces, so use relative paths
     with open(man, "w") as f:
         f.write("dir /SAMPLES\n")
-        for app in apps: f.write("file %s /%s B3 0100\n" % (os.path.join(exedir, app.upper()), app.upper()))
-        f.write("file %s /README 04 0000\n" % os.path.join(ROOT, "disk", "README.TXT"))
+        for app in apps: f.write("file %s /%s B3 0100\n" % (rel(os.path.join(exedir, app.upper())), app.upper()))
+        f.write("file %s /README 04 0000\n" % rel(os.path.join(ROOT, "disk", "README.TXT")))
         for n, t, x in (("WELCOME", "F1", "0001"), ("BUDGET", "F2", "0002"), ("INTRO", "F3", "0003")):
-            f.write("file %s /SAMPLES/%s %s %s\n" % (os.path.join(ROOT, "build", "samples", n + ".gsx"), n, t, x))
+            f.write("file %s /SAMPLES/%s %s %s\n" % (rel(os.path.join(ROOT, "build", "samples", n + ".gsx")), n, t, x))
     name = "GSX-OFFICE-%s" % a.version
     subprocess.check_call([py, os.path.join(ROOT, "tools", "mkprodos.py"), "--volume", "GSX.OFFICE", "--size", a.size, "--manifest", man,
                            "--out", os.path.join(work, name + ".po"), "--2mg", os.path.join(work, name + ".2mg")])
