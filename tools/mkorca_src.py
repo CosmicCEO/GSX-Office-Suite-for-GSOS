@@ -23,7 +23,7 @@ def pname(fn):
 
 
 SEGS = {"gsx_base": "GXBASE", "gsx_story": "GXSTORY", "gsx_common": "GXCOMMON", "gsx_word": "GXWORD",
-        "gsx_layout": "GXLAYOUT", "gsx_grid": "GXGRID", "gsx_formula": "GXFORMULA", "gsx_deck": "GXDECK", "gsxsmoke": "GXSMOKE", "gsxview": "GXVIEW", "gsxgrid": "GXGRIDUI", "gsxslides": "GXSLIDES", "test_word": "GXTWORD", "test_grid": "GXTGRID", "test_deck": "GXTDECK", "test_layout_update": "GXTLAYUP"}
+        "gsx_layout": "GXLAYOUT", "gsx_grid": "GXGRID", "gsx_formula": "GXFORMULA", "gsx_deck": "GXDECK", "gsxsmoke": "GXSMOKE", "gsxview": "GXVIEW", "gsxgrid": "GXGRIDUI", "gsxslides": "GXSLIDES", "gsxoffice": "GXOFFICE", "test_word": "GXTWORD", "test_grid": "GXTGRID", "test_deck": "GXTDECK", "test_layout_update": "GXTLAYUP"}
 SPLIT = {"gsx_grid": 2, "gsx_formula": 2}      # object code per file is ~50-60 KB; a segment may not pass 64 KB
 
 
@@ -100,6 +100,10 @@ def main():
     sl = ["echo compiling slideapp", "compile slideapp.cc keep=slideapp",
           "link slideapp " + " ".join(o.lower() for o in objs) + " keep=gsxslides", "echo done"]
     open(os.path.join(a.out, "BUILDSLIDES"), "w", newline="").write("\r".join(sl) + "\r"); files.append(("BUILDSLIDES", "B0", "0006"))
+    otxt = add_segments("gsxoffice", open(os.path.join(ROOT, "platform", "gsxoffice.c")).read())
+    open(os.path.join(a.out, "OFFICEAPP.CC"), "w", newline="").write(stage(otxt)); files.append(("OFFICEAPP.CC", "B0", "0008"))
+    ol = ["echo compiling officeapp", "compile officeapp.cc keep=officeapp", "link officeapp keep=gsxoffice", "echo done"]
+    open(os.path.join(a.out, "BUILDOFFICE"), "w", newline="").write("\r".join(ol) + "\r"); files.append(("BUILDOFFICE", "B0", "0006"))
     tl = []
     for t in ("tword", "tgrid", "tdeck", "tlayout"):
         tl += ["echo compiling " + t, "compile %s.cc keep=%s" % (t, t), "link %s %s keep=%s.exe" % (t, " ".join(o.lower() for o in objs), t)]

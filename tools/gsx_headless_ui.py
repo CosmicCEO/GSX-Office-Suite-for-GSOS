@@ -17,7 +17,7 @@ def main():
     ap.add_argument("--rom", required=True); ap.add_argument("--boot-disk", required=True)
     ap.add_argument("--orca-disk", required=True); ap.add_argument("--src-disk", required=True)
     ap.add_argument("--src-volume", required=True); ap.add_argument("--office-disk", required=True)
-    ap.add_argument("--png-dir", required=True); ap.add_argument("--app", choices=["grid", "view", "slides"], required=True)
+    ap.add_argument("--png-dir", required=True); ap.add_argument("--app", choices=["grid", "view", "slides", "office"], required=True)
     a = ap.parse_args()
     sys.path.insert(0, os.path.join(a.cgh, "tools"))
     from cgh import Cgh
@@ -30,6 +30,8 @@ def main():
         m.speed(3, zip_mhz=128)                        # L-024
         o.run("prefix :%s:SRC" % a.src_volume)
         o.run("execute compall", timeout_s=900)
+        if a.app == "office":                           # the launcher starts the other apps, so build them too
+            for dep in ("view", "grid"): o.run("execute build" + dep, timeout_s=900)
         out = o.run("execute build" + a.app, timeout_s=900)
         print("compile/link tail:", out[-200:].replace("\n", " | "))
         m.type("gsx" + a.app + "\r"); m.run(seconds=15); shot(m, "1_open")
@@ -42,6 +44,10 @@ def main():
             m.type("gsxgrid\r"); m.run(seconds=12)
             m.hotkey("o", apple=True); m.run(seconds=5); shot(m, "5_open_dialog")
             m.type("RT1"); m.run(seconds=2); m.type("\r"); m.run(seconds=6); shot(m, "6_reopened")   # expect B3 500, Total 1,700.00
+        elif a.app == "office":
+            m.type("g"); m.run(seconds=15); shot(m, "2_after_g")            # expect GSX Grid with the budget sample
+            m.hotkey("q", apple=True); m.run(seconds=12); shot(m, "3_after_quit")   # expect the start screen again (or the shell)
+            m.click(200, 150); m.run(seconds=15); shot(m, "4_after_click")  # click the Word row: expect GSX View
         elif a.app == "slides":
             m.hotkey("g", apple=True); m.run(seconds=3); shot(m, "2_show1")
             m.type(" "); m.run(seconds=4); shot(m, "3_show2")
