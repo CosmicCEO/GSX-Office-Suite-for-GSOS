@@ -79,6 +79,16 @@ def main():
             m.type("gsxwrite\r"); m.run(seconds=12)
             m.hotkey("o", apple=True); m.run(seconds=5); m.type("RT2"); m.run(seconds=2); m.type("\r"); m.run(seconds=6)
             shot(m, "3_reopened")                                   # expect: Hello bold plain / centered
+            # 0.2: unsaved-changes prompt, undo/redo, caret blink, word and line movement
+            m.type("X"); m.run(seconds=2); shot(m, "4_typed_x")
+            m.hotkey("z", apple=True); m.run(seconds=2); shot(m, "5_undo")             # expect X gone
+            m.hotkey("y", apple=True); m.run(seconds=2); shot(m, "6_redo")             # expect X back
+            m.run(seconds=1); shot(m, "6b_blink_a"); m.run(seconds=1); shot(m, "6c_blink_b")   # the caret should differ
+            m.hotkey("left", option=True); m.run(seconds=2); m.type("Y"); m.run(seconds=2); shot(m, "7_word_left_then_y")
+            m.hotkey("n", apple=True); m.run(seconds=3); shot(m, "8_ask_on_new")       # expect the Save changes? window
+            m.type("c"); m.run(seconds=3); shot(m, "9_after_cancel")                  # expect the document unchanged
+            m.hotkey("q", apple=True); m.run(seconds=3); shot(m, "10_ask_on_quit")
+            m.type("d"); m.run(seconds=10); shot(m, "11_after_discard")               # expect the start screen or shell, no prompt
 
 
 if __name__ == "__main__":

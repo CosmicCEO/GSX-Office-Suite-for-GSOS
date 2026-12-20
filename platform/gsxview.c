@@ -84,6 +84,7 @@ static void FreeDocument(void) {
 
 static char curPath[132] = "";           /* file the document came from, "" when it has none yet */
 static int curIsSample = 0;
+static int dirty = 0;                   /* the document has changes that are not saved */
 
 static void LoadDocument(const char *path) {
   FILE *f; unsigned char *buf; size_t n; gx_wdoc *d = NULL; int rc;
@@ -100,7 +101,7 @@ static void LoadDocument(const char *path) {
   doc = d;
   strncpy(curPath, path, sizeof curPath - 1); curPath[sizeof curPath - 1] = 0;
   curIsSample = (strcmp(path, SAMPLE_PATH) == 0);
-  caret = 0; InvalFace();
+  caret = 0; dirty = 0; InvalFace();
   SetDocText("", 0);
 }
 
@@ -453,6 +454,7 @@ static void SnapLayout(void) {
 /* Relayout, keep the caret in view, and repaint. eoff is where the edit happened, delta the change in length.
  * If the line structure is unchanged only the lines near the edit are repainted; otherwise the whole window. */
 static void RedrawAfterEdit(gx_u32 eoff, int delta) {
+  dirty = 1;
   Rect vis; gx_u32 i; int full = 1, scrolled, big = (delta > 1 || delta < -1);
   StartDrawing(docWindow);
   if (cellStory) {                       /* cell text changed: relayout, repaint just the cell if nothing else moved */
@@ -616,6 +618,27 @@ static int IsWordByte(gx_u8 c) {
   return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_' || c >= 128;
 }
 
+static gx_u32 WordLeft(gx_u32 o) {
+  const gx_u8 *t = ES()->text;
+  while (o > 0 && !IsWordByte(t[o - 1])) o--;
+  while (o > 0 && IsWordByte(t[o - 1])) o--;
+  return o;
+}
+static gx_u32 WordRight(gx_u32 o) {
+  const gx_u8 *t = ES()->text; gx_u32 n = CaretMax();
+  while (o < n && IsWordByte(t[o])) o++;
+  while (o < n && !IsWordByte(t[o])) o++;
+  return o;
+}
+static gx_u32 LineStart(gx_u32 o) { int li = FindLine(o); return li >= 0 ? lay.lines[li].start : o; }
+static gx_u32 LineEnd(gx_u32 o) {
+  int li = FindLine(o); gx_u32 e;
+  if (li < 0) return o;
+  e = lay.lines[li].start + lay.lines[li].len;
+  if (e > lay.lines[li].start && ES()->text[e - 1] == GM_CR) e--;
+  return e;
+}
+
 static void TypeKey(int c, unsigned mods) {
   gx_u8 b; Rect r; int li, ext = (mods & 0x0200) != 0;
   if (!Editable()) return;
@@ -636,11 +659,15 @@ static void TypeKey(int c, unsigned mods) {
     if (c == 0x1B) { ExitCell(); return; }         /* Escape: back to the body */
   }
   switch (c) {
-    case 0x08:   /* left arrow */
+    case 0x08:   /* left arrow: Option = word, Apple = start of line */
+      if (mods & 0x0800) { SetCaret(WordLeft(caret), ext); return; }
+      if ((mods & 0x0100) && !cellStory) { SetCaret(LineStart(caret), ext); return; }
       if (!ext && anchor != caret) SetCaret(SelLo(), 0);
       else if (caret > 0) SetCaret(caret - 1, ext);
       return;
-    case 0x15:   /* right arrow */
+    case 0x15:   /* right arrow: Option = word, Apple = end of line */
+      if (mods & 0x0800) { SetCaret(WordRight(caret), ext); return; }
+      if ((mods & 0x0100) && !cellStory) { SetCaret(LineEnd(caret), ext); return; }
       if (!ext && anchor != caret) SetCaret(SelHi(), 0);
       else if (caret < CaretMax()) SetCaret(caret + 1, ext);
       return;
@@ -684,6 +711,16 @@ static void DoUndo(void) {
   if (!Editable()) return;
   CaretOff();
   if (gx_story_undo(ES()) == GX_OK) {
+    oldN = 0; if (oldLines) { free(oldLines); oldLines = NULL; }
+    anchor = caret;
+    RedrawAfterEdit(0, 0);
+  }
+}
+
+static void DoRedo(void) {
+  if (!Editable()) return;
+  CaretOff();
+  if (gx_story_redo(ES()) == GX_OK) {
     oldN = 0; if (oldLines) { free(oldLines); oldLines = NULL; }
     anchor = caret;
     RedrawAfterEdit(0, 0);
@@ -803,7 +840,8 @@ static void InitMenus(void) {
                      "--Align Right\\N276*Rr\r"
                      ".\r"), 0);
   InsertMenu(NewMenu(">> Edit \\N3\r"
-                     "--Undo\\N250V*Zz\r"
+                     "--Undo\\N250*Zz\r"
+                     "--Redo\\N264V*Yy\r"
                      "--Cut\\N251*Xx\r"
                      "--Copy\\N252*Cc\r"
                      "--Paste\\N253*Vv\r"
@@ -830,6 +868,7 @@ static void InitMenus(void) {
 /* ---- styles ----------------------------------------------------------------------------- */
 
 static void RefreshAll(void) {            /* after a change that alters how text looks but not its length */
+  dirty = 1;
   CaretOff();
   InvalFace();
   StartDrawing(docWindow);
@@ -879,34 +918,107 @@ static int WriteTo(const char *path) {
   return n == w.len;
 }
 
-static void SaveAs(void) {
+static int SaveAs(void) {
   static SFReplyRec reply;
   static char prompt[] = "\pSave GSX Word file as:";
   static char defname[] = "\pUntitled";
   char path[130]; int n;
-  if (!Editable()) return;
+  if (!Editable()) return 0;
   SFPutFile(100, 50, (Pointer)prompt, (Pointer)defname, 15, &reply);
-  if (!reply.good) return;
+  if (!reply.good) return 0;
   n = (unsigned char)reply.fullPathname[0];
   memcpy(path, reply.fullPathname + 1, (size_t)n);
   path[n] = 0;
-  if (WriteTo(path)) { strncpy(curPath, path, sizeof curPath - 1); curPath[sizeof curPath - 1] = 0; curIsSample = 0; }
-  else { SysBeep(); }
+  if (WriteTo(path)) { strncpy(curPath, path, sizeof curPath - 1); curPath[sizeof curPath - 1] = 0; curIsSample = 0; dirty = 0; return 1; }
+  SysBeep();
+  return 0;
+}
+
+static int DoSave(void) {                  /* returns 1 if the document is now saved */
+  if (!Editable()) return 0;
+  if (curIsSample || curPath[0] == 0) return SaveAs();   /* never overwrite the sample by accident */
+  if (!WriteTo(curPath)) { SysBeep(); return 0; }
+  dirty = 0;
+  return 1;
+}
+
+/* ---- "Save changes?" dialog: a small modal window drawn by hand (same pattern as the start screen) ---- */
+
+static GrafPortPtr askWin = NULL;
+static const char askMsg[] = "Save changes to this document?";
+static const char *askLabel[3] = { "Save", "Don't Save", "Cancel" };
+static const int askX0[3] = { 14, 104, 224 }, askX1[3] = { 94, 214, 304 };
+
+static void AskContents(void) {
+  Rect r; int i, k, w; const char *t;
+  MoveTo(14, 20);
+  DrawText((Pointer)askMsg, (int)strlen(askMsg));
+  for (i = 0; i < 3; i++) {
+    SetRect(&r, askX0[i], 40, askX1[i], 60);
+    EraseRect(&r); FrameRect(&r);
+    if (i == 0) { InsetRect(&r, -2, -2); FrameRect(&r); }      /* default button: Return */
+    t = askLabel[i]; w = 0;
+    for (k = 0; t[k]; k++) w += CharWidth(t[k]);
+    MoveTo(askX0[i] + (askX1[i] - askX0[i] - w) / 2, 54);
+    DrawText((Pointer)t, (int)strlen(t));
+  }
+}
+
+static int AskSave(void) {                 /* 1 = Save, 2 = Don't Save, 0 = Cancel */
+  static ParamList wp; static char title[] = "\pGSX-Write";
+  int result = -1, i;
+  memset(&wp, 0, sizeof wp);
+  wp.paramLength = 78;
+  wp.wFrameBits  = 0xC0E4;
+  wp.wTitle      = (Pointer)title;
+  wp.wDataH = 70; wp.wDataW = 320; wp.wMaxH = 70; wp.wMaxW = 320;
+  wp.wPosition.v1 = 60; wp.wPosition.h1 = 150; wp.wPosition.v2 = 138; wp.wPosition.h2 = 480;
+  wp.wPlane = (GrafPortPtr)topMost;
+  askWin = NewWindow(&wp);
+  if (!askWin) return 0;
+  SetContentDraw((VoidProcPtr)AskContents, askWin);
+  StartDrawing(askWin); AskContents();
+  while (result < 0) {
+    int ev = TaskMaster(0x076E, &lastEvent);
+    if (FrontWindow() != askWin) SelectWindow(askWin);
+    if (ev == wInGoAway) result = 0;
+    else if (ev == wInSpecial || ev == wInMenuBar) HiliteMenu(0, (int)(lastEvent.wmTaskData >> 16));
+    else if (ev == keyDownEvt) {
+      int c = (int)(lastEvent.message & 0xFF);
+      if (c >= 'A' && c <= 'Z') c += 32;
+      if (c == 0x0D || c == 's') result = 1;
+      else if (c == 'd' || c == 'n') result = 2;
+      else if (c == 0x1B || c == 'c' || c == '.') result = 0;
+    } else if (ev == wInContent) {
+      Point p = lastEvent.where;
+      StartDrawing(askWin); GlobalToLocal(&p);
+      if (p.v >= 40 && p.v < 60) for (i = 0; i < 3; i++) if (p.h >= askX0[i] && p.h < askX1[i]) result = (i == 0) ? 1 : (i == 1 ? 2 : 0);
+    }
+  }
+  CloseWindow(askWin); askWin = NULL;
+  if (docWindow) StartDrawing(docWindow);
+  return result;
+}
+
+static int ConfirmClose(void) {            /* 1 = go ahead (saved or discarded), 0 = the user cancelled */
+  int r;
+  if (!dirty || !doc || docTextIsMessage) return 1;
+  r = AskSave();
+  if (r == 0) return 0;
+  if (r == 1) return DoSave();
+  dirty = 0;
+  return 1;
 }
 
 static void DoNew(void) {
-  gx_wdoc *d = gx_wdoc_new();
+  gx_wdoc *d;
+  if (!ConfirmClose()) return;
+  d = gx_wdoc_new();
   if (!d) return;
   FreeDocument();
-  doc = d; curPath[0] = 0; curIsSample = 0; pendFace = -1;
+  doc = d; curPath[0] = 0; curIsSample = 0; pendFace = -1; dirty = 0;
   InvalFace();
   SetDocText("", 0);
-}
-
-static void DoSave(void) {
-  if (!Editable()) return;
-  if (curIsSample || curPath[0] == 0) { SaveAs(); return; }   /* never overwrite the sample by accident */
-  if (!WriteTo(curPath)) SysBeep();
 }
 
 /* Show the Standard File dialog and open the chosen file. Returns 1 if a file was chosen and loaded. */
@@ -914,6 +1026,7 @@ static int OpenWithDialog(void) {
   static SFReplyRec reply;
   static char prompt[] = "\pOpen a GSX Word file:";
   char path[130]; int n;
+  if (!ConfirmClose()) return 0;
   SFGetFile(100, 50, (Pointer)prompt, NULL, NULL, &reply);
   if (!reply.good) return 0;
   n = (unsigned char)reply.fullPathname[0];
@@ -931,7 +1044,7 @@ static void ShowDocument(void) {            /* a fresh window each time, so scro
 
 static void HandleMenu(int item) {
   switch (item) {
-    case file_Open:    LoadDocument(SAMPLE_PATH); ShowDocument(); break;
+    case file_Open:    if (ConfirmClose()) { LoadDocument(SAMPLE_PATH); ShowDocument(); } break;
     case file_OpenDlg: if (OpenWithDialog()) ShowDocument(); break;
     case 250:        DoUndo(); break;          /* Edit > Undo */
     case 251:        DoCut(); break;
@@ -949,8 +1062,9 @@ static void HandleMenu(int item) {
     case 274:        DoAlign(GA_LEFT); break;
     case 275:        DoAlign(GA_CENTER); break;
     case 276:        DoAlign(GA_RIGHT); break;
-    case file_Close: CloseDocWindow(); break;
-    case file_Quit:  done = 1; break;
+    case file_Close: if (ConfirmClose()) CloseDocWindow(); break;
+    case file_Quit:  if (ConfirmClose()) done = 1; break;
+    case 264:        DoRedo(); break;
     case apple_About:
       SetDocText("GSX-Write 0.1 - part of the GSX Office Suite (MIT).", 1);
       OpenDocWindow();
@@ -964,7 +1078,7 @@ static void HandleMenu(int item) {
 /* ---- main ---------------------------------------------------------------------------------- */
 
 int main(void) {
-  int event;
+  int event; LongWord lastBlink = 0;
   memset(wcache, 255, sizeof wcache);
   startdesk(640);
   SetSysBar(NewMenuBar(NULL)); SetMenuBar(NULL);   /* fresh bar: a QuitGS launch can leave the last app's menus */
@@ -979,11 +1093,16 @@ int main(void) {
     switch (event) {
       case wInSpecial:
       case wInMenuBar:  HandleMenu((int)lastEvent.wmTaskData); break;
-      case wInGoAway:   CloseDocWindow(); break;
+      case wInGoAway:   if (ConfirmClose()) CloseDocWindow(); break;
       case wInContent:  ClickInContent(); break;
       case keyDownEvt:
       case autoKeyEvt:  TypeKey((int)(lastEvent.message & 0xFF), lastEvent.modifiers); break;
-      default: break;
+      default:
+        if (docWindow && Editable() && anchor == caret) {           /* blink the caret about twice a second */
+          LongWord now = TickCount();
+          if (now - lastBlink >= 30) { lastBlink = now; if (caretShown) CaretOff(); else CaretOn(); }
+        }
+        break;
     }
   } while (!done);
   CloseDocWindow();
