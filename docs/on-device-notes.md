@@ -44,4 +44,4 @@ Headless emulator results (commit `00f2733`, image `GSX.SEG19`, driver from the 
 | GSX Grid, scripted | opens BUDGET with headers and right-aligned numbers; typing 500 in B3 recalculates Total to 1,700.00; `=B2*2` in C2 shows 2,400.00; Apple-S opens the Save As dialog |
 | GSX View, scripted | File > New, Bold with no selection applies to the typed word, Align Center works |
 
-`tools/gsx_headless_ui.py` reproduces the UI run and saves screenshots. GSX Grid round trip, scripted: edit B3 to 500, Save As `RT1`, quit, relaunch, File > Open..., type `RT1`, Return: B3 shows 500.00 and Total 1,700.00. Not checked: real hardware, long documents, Word save then reopen.
+`tools/gsx_headless_ui.py` reproduces the UI run and saves screenshots. GSX Grid round trip, scripted: edit B3 to 500, Save As `RT1`, quit, relaunch, File > Open..., type `RT1`, Return: B3 shows 500.00 and Total 1,700.00. GSX View round trip, scripted: File > New, type with bold and centering, Save As `RT2`, quit, relaunch, open `RT2`: text, bold and centering are all kept. Not checked yet: long documents, tables after reopen.
