@@ -3,7 +3,7 @@ GSX-Write,File,Backstage,New,file.new,0.2,"File > New, close with unsaved-change
 GSX-Write,File,Backstage,Open,file.open,shipped,
 GSX-Write,File,Backstage,Save,file.save,shipped,
 GSX-Write,File,Backstage,Save As,file.saveAs,shipped,
-GSX-Write,File,Backstage,Print,file.print,0.8,"Print Manager; scope says yes, docs/ui-decisions.md says not v1: decide"
+GSX-Write,File,Backstage,Print,file.print,1.0,Print Manager output is a 1.0 deliverable
 GSX-Write,File,Backstage,Print Markup,file.printMarkup,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
 GSX-Write,File,Backstage,Close,file.close,0.2,"File > New, close with unsaved-changes prompt"
 GSX-Write,File,Backstage,Info,file.info,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
@@ -284,8 +284,8 @@ GSX-Write,Mailings,Preview Results,Find Recipient,mailings.findRecipient,out,"ou
 GSX-Write,Mailings,Preview Results,Check for Errors,mailings.checkErrors,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
 GSX-Write,Mailings,Finish,Finish & Merge,mailings.finish,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
 GSX-Write,Mailings,Finish,Print Documents,mailings.printDocuments,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
-GSX-Write,Review,Proofing,Spelling & Grammar,review.spelling,stretch,needs a dictionary that fits; unscheduled
-GSX-Write,Review,Proofing,Thesaurus,review.thesaurus,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
+GSX-Write,Review,Proofing,Spelling & Grammar,review.spelling,1.5,needs a dictionary that fits; 1.5 or later
+GSX-Write,Review,Proofing,Thesaurus,review.thesaurus,1.5,needs a dictionary that fits; 1.5 or later
 GSX-Write,Review,Proofing,Word Count,review.wordCount,0.4,
 GSX-Write,Review,Speech,Read Aloud,review.readAloud,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
 GSX-Write,Review,Accessibility,Check Accessibility,file.accessibility,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
@@ -533,7 +533,7 @@ GSX-Grids,File,File,Open,file.open,shipped,
 GSX-Grids,File,File,Save,file.save,shipped,
 GSX-Grids,File,File,Save As,file.saveAs,shipped,
 GSX-Grids,File,File,Close,file.close,0.3,
-GSX-Grids,File,File,Print,file.print,0.8,decide with Word
+GSX-Grids,File,File,Print,file.print,1.0,printing is a 1.0 deliverable
 GSX-Grids,File,Export,Export to PDF,file.exportPdf,host,
 GSX-Grids,File,Export,CSV,file.exportCsv,host,
 GSX-Grids,File,Export,Web Page,file.exportHtml,host,
@@ -666,19 +666,19 @@ GSX-Grids,Page Layout,Themes,Themes,pageLayout.theme,out,themes and floating obj
 GSX-Grids,Page Layout,Themes,Colors,pageLayout.themeColors,out,themes and floating objects
 GSX-Grids,Page Layout,Themes,Fonts,pageLayout.themeFonts,out,themes and floating objects
 GSX-Grids,Page Layout,Themes,Effects,pageLayout.themeEffects,out,themes and floating objects
-GSX-Grids,Page Layout,Page Setup,Margins,pageLayout.margins,0.8,with printing
-GSX-Grids,Page Layout,Page Setup,Orientation,pageLayout.orientation,0.8,with printing
-GSX-Grids,Page Layout,Page Setup,Size,pageLayout.size,0.8,with printing
-GSX-Grids,Page Layout,Page Setup,Print Area,pageLayout.printArea,0.8,with printing
-GSX-Grids,Page Layout,Page Setup,Breaks,pageLayout.breaks,0.8,with printing
+GSX-Grids,Page Layout,Page Setup,Margins,pageLayout.margins,1.0,page layout for printing
+GSX-Grids,Page Layout,Page Setup,Orientation,pageLayout.orientation,1.0,page layout for printing
+GSX-Grids,Page Layout,Page Setup,Size,pageLayout.size,1.0,page layout for printing
+GSX-Grids,Page Layout,Page Setup,Print Area,pageLayout.printArea,1.0,page layout for printing
+GSX-Grids,Page Layout,Page Setup,Breaks,pageLayout.breaks,1.0,page layout for printing
 GSX-Grids,Page Layout,Page Setup,Background,pageLayout.background,out,outside the locked scope
-GSX-Grids,Page Layout,Page Setup,Print Titles,pageLayout.printTitles,0.8,with printing
+GSX-Grids,Page Layout,Page Setup,Print Titles,pageLayout.printTitles,1.0,page layout for printing
 GSX-Grids,Page Layout,Page Setup,Page Setup,pageLayout.pageSetup,out,outside the locked scope
-GSX-Grids,Page Layout,Scale to Fit,Scale to Fit,pageLayout.scaleToFit,0.8,with printing
+GSX-Grids,Page Layout,Scale to Fit,Scale to Fit,pageLayout.scaleToFit,1.0,page layout for printing
 GSX-Grids,Page Layout,Sheet Options,View Gridlines,view.gridlines,out,themes and floating objects
-GSX-Grids,Page Layout,Sheet Options,Print Gridlines,pageLayout.printGridlines,0.8,with printing
+GSX-Grids,Page Layout,Sheet Options,Print Gridlines,pageLayout.printGridlines,1.0,page layout for printing
 GSX-Grids,Page Layout,Sheet Options,View Headings,view.headings,out,themes and floating objects
-GSX-Grids,Page Layout,Sheet Options,Print Headings,pageLayout.printHeadings,0.8,with printing
+GSX-Grids,Page Layout,Sheet Options,Print Headings,pageLayout.printHeadings,1.0,page layout for printing
 GSX-Grids,Page Layout,Arrange,Bring Forward,arrange.bringForward,out,themes and floating objects
 GSX-Grids,Page Layout,Arrange,Send Backward,arrange.sendBackward,out,themes and floating objects
 GSX-Grids,Page Layout,Arrange,Selection Pane,arrange.selectionPane,out,themes and floating objects
@@ -848,7 +848,7 @@ GSX-Slides,Files,,Export to PDF,,host,
 GSX-Slides,Files,,Export slides as PNG/JPEG,,host,
 GSX-Slides,Files,,Export outline / RTF,,host,
 GSX-Slides,Files,,Export video,,host,
-GSX-Slides,Files,,Print,,0.8,decide with Word
+GSX-Slides,Files,,Print,,1.0,printing is a 1.0 deliverable
 GSX-Slides,Files,,Password protection,,out,outside the locked scope
 GSX-Slides,Files,,Reuse slides from another file,,out,outside the locked scope
 GSX-Slides,Files,,Drag and drop files onto the window,,out,outside the locked scope

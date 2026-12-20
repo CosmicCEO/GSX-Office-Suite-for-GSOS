@@ -7,7 +7,7 @@ Reads feature NAMES only (WordCraft crates/engine/src/catalog.rs; GridCraft and 
 Writes one CSV row per feature: app, tab/area, group, feature, craft id, tier, why. The rules below are the plan
 (docs/feature-plan.md); change a rule, rerun, review the diff.
 
-Tiers: shipped (in 0.1) | 0.2 ... 0.8 (planned release) | stretch (wanted, unscheduled) | host (done by the host bridge,
+Tiers: shipped (in 0.1) | 0.2 ... 0.7, 1.0, 1.5 (planned release) | stretch (wanted, unscheduled) | host (done by the host bridge,
 not on the IIgs) | preserved (not editable on the IIgs; the bridge round-trips it) | out (outside the locked scope or
 needs an OS service the stock system lacks).
 """
@@ -24,7 +24,7 @@ def rules(table, tab, group, feat):
 WORD = [
  ("File", "Backstage", "Open|Save|Save As", "shipped", ""),
  ("File", "Backstage", "New|Close", "0.2", "File > New, close with unsaved-changes prompt"),
- ("File", "Backstage", "Print", "0.8", "Print Manager; scope says yes, docs/ui-decisions.md says not v1: decide"),
+ ("File", "Backstage", "Print", "1.0", "Print Manager output is a 1.0 deliverable"),
  ("File", "Backstage", "Properties|New from Template|Save as Template|Personal Templates", "0.7", "document properties, template documents"),
  ("File", "Backstage", "Export PDF|Export Image", "host", "bridge/host export"),
  ("Quick Access", "Toolbar", "Undo|Redo", "shipped", ""),
@@ -51,7 +51,7 @@ WORD = [
  ("Layout", "Paragraph", "Indent|Spacing", "0.3", ""),
  ("References", "Footnotes", "Insert Footnote|Next Footnote|Show Notes", "0.5", "footnotes are stories in the core"),
  ("Review", "Proofing", "Word Count", "0.4", ""),
- ("Review", "Proofing", "Spelling & Grammar", "stretch", "needs a dictionary that fits; unscheduled"),
+ ("Review", "Proofing", "Spelling & Grammar|Thesaurus", "1.5", "needs a dictionary that fits; 1.5 or later"),
  ("View", "Views", "Print Layout", "shipped", "the only view"),
  ("View", "Show", "Ruler", "0.5", ""),
  ("View", "Zoom", "Zoom|100%|Page Width", "0.5", ""),
@@ -78,7 +78,7 @@ WORD = [
 GRID = [
  ("File", "File", "Open|Save|Save As", "shipped", ""),
  ("File", "File", "New|Close", "0.3", ""),
- ("File", "File", "Print", "0.8", "decide with Word"),
+ ("File", "File", "Print", "1.0", "printing is a 1.0 deliverable"),
  ("File", "Info|Options", ".*", "0.7", ""),
  ("File", "Export", "CSV", "host", ""),
  ("File", "Export", ".*", "host", ""),
@@ -98,7 +98,7 @@ GRID = [
  ("Home", "Editing", "Series|Fill Up|Fill Left", "0.6", ""),
  ("Insert", "Tables", "Table", "0.6", "shared table structure"),
  ("Insert", "Text", "Header & Footer", "0.7", ""),
- ("Page Layout", ".*", "Margins|Orientation|Size|Print Area|Print Titles|Breaks|Print Gridlines|Print Headings|Scale to Fit", "0.8", "with printing"),
+ ("Page Layout", ".*", "Margins|Orientation|Size|Print Area|Print Titles|Breaks|Print Gridlines|Print Headings|Scale to Fit", "1.0", "page layout for printing"),
  ("Formulas", "Function Library", "Insert Function", "0.4", "function picker"),
  ("Formulas", "Function Library", ".*", "0.3", "see the function tiers in docs/feature-plan.md"),
  ("Formulas", "Defined Names", ".*", "0.6", ""),
@@ -123,7 +123,7 @@ DECK = [
  ("Files", "Native file format.*|Open PowerPoint.*|Save as PowerPoint.*", "host", "bridge"),
  ("Files", "New blank presentation|Document properties", "0.4", ""),
  ("Files", "Export.*|Save as template", "host", ""),
- ("Files", "Print.*", "0.8", "decide with Word"),
+ ("Files", "Print.*", "1.0", "printing is a 1.0 deliverable"),
  ("Slides", "New slide by layout|Duplicate.*|Reorder.*|Delete.*|Slide layouts|Reset slide", "0.4", "slide list pane, not thumbnails"),
  ("Slides", "Slides from outline", "0.5", "core has gx_deck_from_outline"),
  ("Views", "Normal.*|Slide sorter.*|Slide show.*", "0.4", ""),
@@ -185,7 +185,7 @@ def main():
     if a.summary or not a.csv:
         cnt = collections.defaultdict(collections.Counter)
         for r in out: cnt[r[0]][r[5]] += 1
-        order = ["shipped", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "stretch", "host", "preserved", "out"]
+        order = ["shipped", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "1.0", "1.5", "stretch", "host", "preserved", "out"]
         print("| App | Features | " + " | ".join(order) + " |"); print("|---|---|" + "---|" * len(order))
         for app, c in cnt.items(): print("| %s | %d | " % (app, sum(c.values())) + " | ".join(str(c.get(t, 0)) for t in order) + " |")
 

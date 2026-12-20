@@ -11,17 +11,17 @@ Target: every catalog feature inside the locked scope is either **editable on th
 | Tier | Meaning |
 |---|---|
 | shipped | in the 0.1 volume |
-| 0.2 to 0.8 | planned release |
-| stretch | wanted, unscheduled |
+| 0.2 to 0.7, 1.0, 1.5 | planned release (printing is a 1.0 deliverable; spelling is 1.5 or later) |
+| stretch | wanted, targeted at 0.9 if it fits (pictures) |
 | host | done by the host bridge, not on the IIgs (PDF/PNG export, file-format conversion) |
 | preserved | not editable on the IIgs; the bridge keeps it through a round trip (comments, tracked changes, pictures, charts, equations) |
 | out | outside the locked scope, or needs an OS service stock GS/OS lacks (mail merge, ink, cloud, speech, add-ins) |
 
-| App | Catalog features | shipped | 0.2 | 0.3 | 0.4 | 0.5 | 0.6 | 0.7 | 0.8 | stretch | host | preserved | out |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| GSX-Write | 529 | 16 | 37 | 30 | 30 | 17 | 24 | 4 | 1 | 2 | 2 | 125 | 241 |
-| GSX-Grids | 296 | 4 | 0 | 42 | 16 | 18 | 29 | 5 | 10 | 0 | 3 | 0 | 169 |
-| GSX-Slides | 191 | 0 | 0 | 0 | 47 | 24 | 34 | 0 | 1 | 11 | 8 | 0 | 66 |
+| App | Catalog features | shipped | 0.2 | 0.3 | 0.4 | 0.5 | 0.6 | 0.7 | 1.0 | 1.5 | stretch | host | preserved | out |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| GSX-Write | 529 | 16 | 37 | 30 | 30 | 17 | 24 | 4 | 1 | 2 | 1 | 2 | 125 | 240 |
+| GSX-Grids | 296 | 4 | 0 | 42 | 16 | 18 | 29 | 5 | 10 | 0 | 0 | 3 | 0 | 169 |
+| GSX-Slides | 191 | 0 | 0 | 0 | 47 | 24 | 34 | 0 | 1 | 0 | 11 | 8 | 0 | 66 |
 
 Worksheet functions are tracked apart (below): GridCraft implements about 514 of Excel's 523; GSX-Grids has 29 today.
 
@@ -38,9 +38,10 @@ The point of the large "out" and "preserved" columns: the Craft apps copy a whol
 | 0.5 | Masters, notes, footnotes | Slides: one master with layouts, tables, notes page, from outline. Write: footnotes, ruler, zoom, symbol palette, borders and shading, format painter. Grids: multiple sheets, freeze panes, paste special (values), wrap text, hide and AutoFit |
 | 0.6 | Shapes, headers, page setup | Slides: rectangle, ellipse and line, fill and line colours, move, size and order. Write: headers and footers, page numbers, margins, orientation and size, table sort and formulas, repeat header rows. Grids: tables, defined names, cell styles, series fill, zoom, remove duplicates. Function set C |
 | 0.7 | Documents as files | Properties, templates (Write), data validation, text to columns, Grids header and footer |
-| 0.8 | Printing and page layout | Print Manager output for all three apps, print area and titles (Grids), page layout. Gated on the open decision below |
-| 0.9 | Beta | Stretch items that fit (pictures from host-made SHR previews, spelling if a dictionary fits), performance and memory pass, completeness of the bridge for everything marked preserved, user guide |
-| **1.0** | Real hardware | The same tests on a real IIgs (the only gate that needs one) |
+| 0.8 | Feature freeze and polish | No new features. Bug fixes, look and About boxes, memory and speed pass, bridge coverage for everything marked preserved |
+| 0.9 | Beta | Pictures in Write and Slides from host-made SHR previews (stretch, if they fit), user guide, release candidates for the 1.0 print work |
+| **1.0** | Print and real hardware | **Printing** through the Print Manager for all three apps, page setup and print area (Grids), page layout. The same tests on a real IIgs with a real printer driver (the only gate that needs hardware) |
+| 1.5 or later | Spelling | Spelling check with a dictionary that fits; thesaurus |
 
 Every release ends with the same exit check: all suites pass in the emulator (`[emu]`), the sample round trip through the bridge is clean, the release volume boots and starts each app (`tools/build_release.py`).
 
@@ -55,7 +56,7 @@ Reference: WordCraft, 529 catalog commands.
 | Paragraph formatting | Left, right, justify, indent, spacing 0.2 to 0.3; bullets and numbers 0.4 (single level) |
 | Styles | Palette of named styles from 0.3 (the core's style table exists); no style gallery thumbnails |
 | Tables | Edit cells now; insert, delete, merge, size 0.4; borders and shading 0.5; sort and formulas 0.6 on the shared grid engine |
-| Page items | Page break 0.4; footnotes 0.5; header, footer, page numbers 0.6; margins, orientation, size 0.6 |
+| Page items | Page break 0.4; footnotes 0.5; header, footer, page numbers 0.6; margins, orientation, size 0.6 (on screen); printing 1.0 |
 | Find and Replace | 0.3, case and whole-word options only |
 | View | Print layout view only; ruler and zoom 0.5; full screen 0.5 |
 | Preserved, not edited | Comments, tracked changes, pictures, text boxes, fields, links, equations, charts, diagrams (125 catalog commands) |
@@ -73,7 +74,7 @@ Reference: GridCraft, 296 catalog commands and about 523 worksheet functions.
 | Sort and find | Sort 0.4 (limited to a column range); find and replace 0.4; remove duplicates 0.6 |
 | Tables | Header row, total row, banding 0.6 on the shared table structure |
 | Names and calculation | Calculation options and show formulas 0.4; defined names 0.6 |
-| Print | Page setup and print area 0.8 |
+| Print | Page setup, print area and titles, printing 1.0 |
 | Out | Charts, pivots, macros and scripts, queries, data types, forecasting, conditional formatting |
 
 ### Function tiers
@@ -103,6 +104,7 @@ Reference: DeckCraft, 191 checklist features.
 | Tables | The shared table structure: 0.5 |
 | Shapes and format | Rectangle, ellipse, line; fill and line from 16 colours; move, size, order: 0.6 |
 | Pictures | Stretch: the host converts to SHR previews; none decoded on the device |
+| Print | Slides, handouts and notes through the Print Manager: 1.0 |
 | Out | Animations, charts, diagrams, media, ink, comments, presenter view, ink during the show |
 
 Slides is parked until the launch failure is fixed (L-030 in `lessons-gsx.md`); the schedule above assumes it is fixed before 0.4 work starts and the 0.1 release waits on it.
@@ -122,12 +124,15 @@ Slides is parked until the launch failure is fixed (L-030 in `lessons-gsx.md`); 
 | Tests | One emulator scenario per release theme; sample files that use the new features | each release |
 | Docs | A user guide page per app, a keyboard reference, and the release notes | 0.9 |
 
+## Decisions made
+
+1. **Printing** is a 1.0 deliverable, for all three apps. `docs/ui-decisions.md` (printing not in v1) is superseded.
+2. **Pictures** stay a stretch goal for 0.9, via host-converted SHR previews.
+3. **Spelling** is 1.5 or later.
+
 ## Open decisions
 
-1. **Printing.** The locked scope lists Print Manager output; `docs/ui-decisions.md` says printing is not in v1 and documents print by converting on a modern machine. The plan puts it at 0.8. Decide before 0.4.
-2. **Pictures in Write and Slides.** Stretch, via host-converted SHR previews. Decide whether 0.9 or later.
-3. **Spelling.** No dictionary in scope; a small word list could fit. Decide at 0.9.
-4. **Per-app executables.** Each app links the full core today. A shared library or segment loader would cut size and load time; decide after the 0.4 memory measurements.
+1. **Per-app executables.** Each app links the full core today. A shared library or segment loader would cut size and load time; decide after the 0.4 memory measurements.
 
 ## Regenerate
 
