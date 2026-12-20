@@ -64,7 +64,7 @@ def main():
     man = os.path.join(work, "manifest.txt")
     with open(man, "w") as f:
         f.write("dir /SAMPLES\n")
-        for app in apps: f.write("file %s /%s B3 0000\n" % (os.path.join(exedir, app.upper()), app.upper()))
+        for app in apps: f.write("file %s /%s B3 0100\n" % (os.path.join(exedir, app.upper()), app.upper()))
         f.write("file %s /README 04 0000\n" % os.path.join(ROOT, "disk", "README.TXT"))
         for n, t, x in (("WELCOME", "F1", "0001"), ("BUDGET", "F2", "0002"), ("INTRO", "F3", "0003")):
             f.write("file %s /SAMPLES/%s %s %s\n" % (os.path.join(ROOT, "build", "samples", n + ".gsx"), n, t, x))
