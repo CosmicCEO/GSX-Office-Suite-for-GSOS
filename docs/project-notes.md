@@ -9,7 +9,7 @@ A concept for a native office suite for the Apple IIgs: Word, Grid (spreadsheet)
 - Portable C core compiles with ORCA/C 2.3.0 B1; suites pass in CiderGS: smoke 37/37, Word 364/364, Grid 304/304, Deck 53/53 `[emu]`. Real hardware untested.
 - GSX View (`platform/gsxview.c`) edits in the emulator: caret, mouse selection (drag, word, paragraph), Cut/Copy/Paste/Clear/Select All through the Scrap Manager, typing in table cells, Style menu (bold, italic, underline, plain, alignment), undo, Save and Save As. Font sizes ignored; no caret blink, no unsaved-changes prompt, no New `[emu]`.
 - `platform/gsxword.c` is an old sketch that was never compiled. Treat as superseded.
-- GSX Office start screen (`platform/gsxoffice.c`): lists the apps, `QuitGS` to start one, verified in the emulator; Slides is greyed out (its exe is not found at run time, cause unknown; see L-030 and lessons-gsx.md).
+- GSX Office start screen (`platform/gsxoffice.c`): lists the apps, `QuitGS` to start one, verified in the emulator for Word, Grid and Slides. GSX Slides 0.1 (`platform/gsxslides.c`): slide list, show with transitions, next and previous `[emu]`. Build Slides last in an ORCA session and run programs in a fresh session (L-030).
 - Host bridge (Python stdlib, plus an opt-in Rust engine `bridge-rs`/`gsx-craft` on craft-libs that reads and writes docx/xlsx/pptx, `--craft`): docx, xlsx, pptx, csv, txt ↔ GSX with a loss report; cross-checked by reading output with python-docx, openpyxl, python-pptx `[host]`.
 - ProDOS image builder (`.po`/`.hdv`/`.2mg`, up to 32 MiB) and verifier: self-consistency tests only.
 
