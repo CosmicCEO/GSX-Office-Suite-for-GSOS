@@ -713,7 +713,8 @@ static void DoUndo(void) {
   if (gx_story_undo(ES()) == GX_OK) {
     oldN = 0; if (oldLines) { free(oldLines); oldLines = NULL; }
     anchor = caret;
-    RedrawAfterEdit(0, 0);
+    RefreshAll();                       /* whole text changed: relayout and repaint */
+    StartDrawing(docWindow); CaretOn();
   }
 }
 
@@ -723,7 +724,8 @@ static void DoRedo(void) {
   if (gx_story_redo(ES()) == GX_OK) {
     oldN = 0; if (oldLines) { free(oldLines); oldLines = NULL; }
     anchor = caret;
-    RedrawAfterEdit(0, 0);
+    RefreshAll();                       /* whole text changed: relayout and repaint */
+    StartDrawing(docWindow); CaretOn();
   }
 }
 

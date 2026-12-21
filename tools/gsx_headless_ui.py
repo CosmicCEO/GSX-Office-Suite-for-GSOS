@@ -77,11 +77,11 @@ def main():
             m.hotkey("e", apple=True); m.type("centered"); m.run(seconds=3); shot(m, "2_new_styles")
             m.hotkey("s", apple=True); m.run(seconds=5); m.type("RT2\r"); m.run(seconds=6); shot(m, "3_saved")   # Save As ... RT2
             # 0.2 checks in the same session (a relaunch after a quit is flaky in the harness):
-            m.type("X"); m.run(seconds=2); shot(m, "4_typed_x")
-            m.hotkey("z", apple=True); m.run(seconds=2); shot(m, "5_undo")             # expect X gone
-            m.hotkey("y", apple=True); m.run(seconds=2); shot(m, "6_redo")             # expect X back
+            m.type("AB"); m.run(seconds=2); shot(m, "4_typed_ab")
+            m.hotkey("z", apple=True); m.run(seconds=2); shot(m, "5_undo")             # expect only A typed after "centered"
+            m.hotkey("y", apple=True); m.run(seconds=2); shot(m, "6_redo")             # expect AB back
             m.run(seconds=1); shot(m, "6b_blink_a"); m.run(seconds=1); shot(m, "6c_blink_b")   # the caret should differ
-            m.hotkey("left", option=True); m.run(seconds=2); m.type("Y"); m.run(seconds=2); shot(m, "7_word_left_then_y")
+            m.key(0x3A, down=True); m.key(0x3B, down=True); m.key(0x3B, down=False); m.key(0x3A, down=False); m.run(seconds=2); m.type("Y"); m.run(seconds=2); shot(m, "7_word_left_then_y")
             m.hotkey("n", apple=True); m.run(seconds=3); shot(m, "8_ask_on_new")       # expect the Save changes? window
             m.type("c"); m.run(seconds=3); shot(m, "9_after_cancel")                  # expect the document unchanged
             m.hotkey("q", apple=True); m.run(seconds=3); shot(m, "10_ask_on_quit")
