@@ -907,15 +907,16 @@ static void DoAlign(int al) {             /* paragraph alignment for every parag
 /* ---- save ------------------------------------------------------------------------------- */
 
 static int WriteTo(const char *path) {
-  gx_wbuf w; FILE *f; size_t n;
+  gx_wbuf w; FILE *f; size_t n, want;
   gx_wb_init(&w);
   if (gx_wdoc_save(doc, &w) != 0 || w.err) { gx_wb_free(&w); return 0; }
   f = fopen(path, "wb");
   if (!f) { gx_wb_free(&w); return 0; }
-  n = fwrite(w.p, 1, w.len, f);
+  want = w.len;                       /* gx_wb_free clears the length, so keep it for the comparison */
+  n = fwrite(w.p, 1, want, f);
   fclose(f);
   gx_wb_free(&w);
-  return n == w.len;
+  return n == want;
 }
 
 static int SaveAs(void) {
