@@ -708,9 +708,12 @@ static void TypeKey(int c, unsigned mods) {
 }
 
 static void DoUndo(void) {
+  int urc; char dbg[40];
   if (!Editable()) return;
   CaretOff();
-  if (gx_story_undo(ES()) == GX_OK) {
+  urc = gx_story_undo(ES());
+  sprintf(dbg, "U%d n%d", urc, ES()->nundo); StartDrawing(docWindow); MoveTo(300, 60); DrawCString(dbg);
+  if (urc == GX_OK) {
     oldN = 0; if (oldLines) { free(oldLines); oldLines = NULL; }
     anchor = caret;
     RefreshAll();                       /* whole text changed: relayout and repaint */
