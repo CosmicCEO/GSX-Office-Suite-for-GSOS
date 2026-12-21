@@ -86,3 +86,5 @@ Seen in `view_10_ask_on_quit` (Apple-Q at the prompt): the menu bar title area i
 **L-043 · `[emu]` · L-041 solved: menu id read after a nested event loop.**
 `HandleMenu` took the menu id for `HiliteMenu` from `lastEvent` after `AskSave` had reused it for its own `TaskMaster` loop. The junk id drew garbage over the menu bar. Fix: copy the id on entry.
 
+**L-044 · `[emu]` · After the Write 0.2 link the ORCA shell hangs on the next build.**
+`execute buildgrid` after `execute buildview` in one session never finished (empty shell window); same family as L-030. Fix: `build_release.py` runs each build step in a fresh emulator session on the disk the previous one left.

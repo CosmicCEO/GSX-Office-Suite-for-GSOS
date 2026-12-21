@@ -40,19 +40,20 @@ def main():
         sys.path.insert(0, os.path.join(a.cgh, "tools"))
         from cgh import Cgh
         from orca import Orca
-        run = os.path.join(work, "run"); shutil.rmtree(run, ignore_errors=True); os.makedirs(run)
-        disks = {"s7d1": a.boot_disk, "s7d2": a.orca_disk, "s7d3": img}
-        with Cgh(rom=a.rom, disks=disks, speed=3, cwd=run) as m:
-            o = Orca(m).start(); m.speed(3, zip_mhz=128)
-            o.run("prefix :%s:SRC" % SRC_VOL)
-            o.run("execute compall", timeout_s=900)
-            # Slides last: after `execute buildslides` the ORCA shell fails every later command (L-030).
-            for app in sorted(apps, key=lambda x: x == "gsxslides"):
-                build = {"gsxoffice": "buildoffice", "gsxwrite": "buildview", "gsxgrids": "buildgrid", "gsxslides": "buildslides"}[app]
-                out = o.run("execute " + build, timeout_s=900)
-                print(app, "build tail:", out[-160:].replace("\n", " | "))
-            m.run(seconds=5)
-        built = os.path.join(run, "s7d3-" + os.path.basename(img))
+        # One emulator session per step: after a very large link the ORCA shell can stop finding files or hang
+        # (L-030), so each app is built in a fresh session on the disk the previous one left behind.
+        steps = ["compall"] + [{"gsxoffice": "buildoffice", "gsxwrite": "buildview", "gsxgrids": "buildgrid", "gsxslides": "buildslides"}[x] for x in apps]
+        built = img
+        for k, step in enumerate(steps):
+            run = os.path.join(work, "run%d" % k); shutil.rmtree(run, ignore_errors=True); os.makedirs(run)
+            disks = {"s7d1": a.boot_disk, "s7d2": a.orca_disk, "s7d3": built}
+            with Cgh(rom=a.rom, disks=disks, speed=3, cwd=run) as m:
+                o = Orca(m).start(); m.speed(3, zip_mhz=128)
+                o.run("prefix :%s:SRC" % SRC_VOL)
+                out = o.run("execute " + step, timeout_s=300)
+                print(step, "tail:", out[-160:].replace("\n", " | "), flush=True)
+                m.run(seconds=5)
+                built = m.disk_copies["s7d3"]
         vol, n, files = mkprodos.verify(built, strict=False)
         have = {p.upper(): (t, x, d) for p, t, x, d in files}
         for app in apps:

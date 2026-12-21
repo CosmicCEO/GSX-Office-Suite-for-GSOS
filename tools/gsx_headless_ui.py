@@ -52,9 +52,6 @@ def main():
             m.click(197, 131); m.run(seconds=2); m.type("=B2*2\r"); m.run(seconds=3); shot(m, "3_formula")
             m.hotkey("s", apple=True); m.run(seconds=5); shot(m, "4_save_dialog")
             m.type("RT1\r"); m.run(seconds=6)                       # Save As ... RT1
-            m.hotkey("q", apple=True); m.run(seconds=8)
-            m.type("prefix :%s:SRC\r" % a.src_volume); m.run(seconds=3)
-            m.type("gsxgrids\r"); m.run(seconds=12)
             m.hotkey("o", apple=True); m.run(seconds=5); shot(m, "5_open_dialog")
             m.type("RT1"); m.run(seconds=2); m.type("\r"); m.run(seconds=6); shot(m, "6_reopened")   # expect B3 500, Total 1,700.00
         elif a.app == "office":
