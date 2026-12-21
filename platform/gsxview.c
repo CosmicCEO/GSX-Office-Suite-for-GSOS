@@ -29,6 +29,8 @@
 #include <stdfile.h>
 #include <scrap.h>
 #include <memory.h>
+#include <locator.h>
+#include <font.h>
 
 #include "gsx_doc.h"
 
@@ -64,6 +66,7 @@ static gx_table *cellTab = NULL;
 static gx_u32 cellIdx = 0;
 static gx_u32 bodyCaret = 0;
 static int pendFace = -1;               /* style chosen with nothing selected: applies to the next typed character; -1 = none */
+static int pendFont = -1, pendSize = -1; /* same for font (table index) and size (points) */
 static int caretShown = 0;             /* the caret is currently inverted on screen */
 
 static void InvalFace(void);
@@ -105,36 +108,67 @@ static void LoadDocument(const char *path) {
   SetDocText("", 0);
 }
 
-/* Character widths in pixels, cached per face: a Toolbox call per character is far too slow on a IIgs. */
-static unsigned char wcache[32][256];  /* 255 = not measured yet */
+/* Fonts are stored by name in the document; map the names this system ships to Font Manager family numbers.
+ * 0 means the system font (Shaston), which is also used for names we do not know. */
+static const char *famName[6] = { "Shaston", "Geneva", "Helvetica", "Times", "Courier", "Venice" };
+static const Word famNum[6] = { 0, geneva, helvetica, times, courier, venice };
 
-static int PxWidth(gx_u8 face, unsigned char ch) {
-  unsigned char *w = &wcache[face & 31][ch];
-  if (*w == 255) { int v; SetTextFace(face); v = CharWidth(ch); SetTextFace(0); *w = (unsigned char)(v > 254 ? 254 : v); }
+static Word FamOf(gx_u8 font) {
+  int i;
+  if (!doc || font >= doc->c.nfonts) return 0;
+  for (i = 1; i < 6; i++) if (strcmp(doc->c.fonts[font].name, famName[i]) == 0) return famNum[i];
+  return 0;
+}
+
+/* The QuickDraw font is per window, so forget what is selected whenever drawing starts in a window. */
+static long curFont = -1;
+static void UseFont(Word fam, int pt) {
+  long key = fam ? ((long)fam << 8) | pt : 0;
+  if (key == curFont) return;
+  curFont = key;
+  if (!fam) SetFont(GetSysFont());
+  else { FontID id; id.fidRec.famNum = fam; id.fidRec.fontStyle = 0; id.fidRec.fontSize = (Byte)pt; InstallFont(id, 0); }
+}
+
+/* Character widths in pixels, cached per font, size and face: a Toolbox call per character is far too slow on a IIgs. */
+#define WSLOTS 8
+static unsigned char wcache[WSLOTS][256];  /* 255 = not measured yet */
+static long wkey[WSLOTS];
+static int wlast = 0, wnext = 0;
+
+static int PxWidth(gx_u8 font, gx_u16 size8, gx_u8 face, unsigned char ch) {
+  Word fam = FamOf(font); int pt = size8 / 8, i; long key; unsigned char *w;
+  key = 1L + (fam ? (((long)fam << 16) | ((long)pt << 8)) : 0L) + (face & 31);
+  if (wkey[wlast] != key) {
+    for (i = 0; i < WSLOTS && wkey[i] != key; i++) ;
+    if (i == WSLOTS) { i = wnext; wnext = (wnext + 1) % WSLOTS; wkey[i] = key; memset(wcache[i], 255, 256); }
+    wlast = i;
+  }
+  w = &wcache[wlast][ch];
+  if (*w == 255) { int v; UseFont(fam, pt); SetTextFace(face); v = CharWidth(ch); SetTextFace(0); *w = (unsigned char)(v > 254 ? 254 : v); }
   return *w;
 }
 
 /* Width of one character in eighth-points, for the core layout engine. */
 static gx_u16 Measure(void *ctx, gx_u8 font, gx_u16 size8, gx_u8 face, gx_u8 ch) {
-  (void)ctx; (void)font; (void)size8;
-  return (gx_u16)(PxWidth(face, ch) * 8);
+  (void)ctx;
+  return (gx_u16)(PxWidth(font, size8, face, ch) * 8);
 }
 
-/* Text face at an offset, cached for the stretch of text that shares one paragraph and one run. */
-static gx_u32 fcStart = 0, fcEnd = 0; static gx_u8 fcFace = 0;
+/* Effective attributes at an offset, cached for the stretch of text that shares one paragraph and one run. */
+static gx_u32 fcStart = 0, fcEnd = 0; static gx_eff fcEff;
 static void InvalFace(void) { fcStart = fcEnd = 0; }
-static gx_u8 FaceAt(gx_u32 off) {
-  const gx_story *b; gx_eff e; gx_u32 ps = 0, rs = 0, pe, re;
-  if (off >= fcStart && off < fcEnd) return fcFace;
-  b = doc->body;
-  gx_eff_par(&doc->c, b, off, &e); gx_eff_char(&doc->c, b, off, &e);
-  fcFace = e.face;
-  if (b->npars == 0 || b->nruns == 0) { fcStart = off; fcEnd = off + 1; return fcFace; }
-  { gx_u32 pi = gx_story_par_index(b, off, &ps), ri = gx_story_run_index(b, off, &rs);
-    pe = ps + b->pars[pi].len; re = rs + b->runs[ri].len; }
+static const gx_eff *EffAt(const gx_story *st, gx_u32 off) {
+  static gx_eff other; gx_u32 ps = 0, rs = 0, pe, re;
+  if (st != doc->body) { gx_eff_par(&doc->c, st, off, &other); gx_eff_char(&doc->c, st, off, &other); return &other; }
+  if (off >= fcStart && off < fcEnd) return &fcEff;
+  gx_eff_par(&doc->c, st, off, &fcEff); gx_eff_char(&doc->c, st, off, &fcEff);
+  if (st->npars == 0 || st->nruns == 0) { fcStart = off; fcEnd = off + 1; return &fcEff; }
+  { gx_u32 pi = gx_story_par_index(st, off, &ps), ri = gx_story_run_index(st, off, &rs);
+    pe = ps + st->pars[pi].len; re = rs + st->runs[ri].len; }
   fcStart = ps > rs ? ps : rs; fcEnd = pe < re ? pe : re;
   if (fcEnd <= off) { fcStart = off; fcEnd = off + 1; }
-  return fcFace;
+  return &fcEff;
 }
 
 /* Record the laid-out height and tell the window about it. */
@@ -203,18 +237,18 @@ static void DrawRun(const char *buf, int n, gx_u8 face) {
 }
 
 static void DrawStoryBytes(const gx_story *s, gx_u32 start, gx_u32 len) {
-  char buf[96]; int n = 0; gx_u32 i; gx_u8 face = 0, cur = 0; gx_eff e;
+  char buf[96]; int n = 0; gx_u32 i; gx_u8 face = 0; Word fam = 0; int pt = 0;
   for (i = start; i < start + len && i < s->tlen; i++) {
-    unsigned char c = s->text[i];
+    unsigned char c = s->text[i]; const gx_eff *e; Word f;
     if (c < 32 || c == 127) continue;
-    face = (s == doc->body) ? FaceAt(i) : 0;
-    if (s != doc->body) { gx_eff_par(&doc->c, s, i, &e); gx_eff_char(&doc->c, s, i, &e); face = e.face; }
-    if (n > 0 && (face != cur || n >= 95)) { DrawRun(buf, n, cur); n = 0; }
-    cur = face;
+    e = EffAt(s, i); f = FamOf(e->font);
+    if (n > 0 && (e->face != face || f != fam || e->size8 / 8 != pt || n >= 95)) { UseFont(fam, pt); DrawRun(buf, n, face); n = 0; }
+    face = e->face; fam = f; pt = e->size8 / 8;
     buf[n++] = (char)c;
   }
-  if (n > 0) DrawRun(buf, n, cur);
+  if (n > 0) { UseFont(fam, pt); DrawRun(buf, n, face); }
   SetTextFace(0);
+  UseFont(0, 0);
 }
 
 static void DrawTableBlock(const gx_line *ln) {
@@ -299,13 +333,6 @@ static int CellHit(int x, int y, gx_table **tout, gx_u32 *idxout) {
   return 0;
 }
 
-static gx_u8 StoryFace(const gx_story *st, gx_u32 off) {
-  gx_eff e;
-  if (st == doc->body) return FaceAt(off);
-  gx_eff_par(&doc->c, st, off, &e); gx_eff_char(&doc->c, st, off, &e);
-  return e.face;
-}
-
 static int Editable(void) { return doc && haveLay && !docTextIsMessage; }
 
 static gx_u32 CaretMax(void) {        /* the final paragraph end cannot be passed */
@@ -317,7 +344,7 @@ static gx_u32 CaretMax(void) {        /* the final paragraph end cannot be passe
 static int CharW(gx_u32 off) {
   unsigned char c = ES()->text[off];
   if (c < 32 || c == 127) return 0;
-  return PxWidth(StoryFace(ES(), off), c);
+  { const gx_eff *e = EffAt(ES(), off); return PxWidth(e->font, e->size8, e->face, c); }
 }
 
 static int FindLine(gx_u32 off) {     /* index of the text line holding off, or -1 */
@@ -538,7 +565,7 @@ static void ExitCell(void) {
 }
 
 static void SetCaret(gx_u32 off, int extend) {
-  pendFace = -1;
+  pendFace = pendFont = pendSize = -1;
   CaretOff();
   caret = off;
   if (!extend) anchor = off;
@@ -639,6 +666,15 @@ static gx_u32 LineEnd(gx_u32 o) {
   return e;
 }
 
+/* Give the character just typed at `at` the pending style; it stays on while you type and undoes with the character. */
+static void ApplyPending(gx_u32 at) {
+  int any = 0; gx_u8 v[2];
+  if (pendFace >= 0) { v[0] = (gx_u8)pendFace; if (gx_story_format(ES(), at, 1, GP_FACE, v, 1) == GX_OK) { gx_story_undo_join(ES()); any = 1; } }
+  if (pendFont >= 0) { v[0] = (gx_u8)pendFont; if (gx_story_format(ES(), at, 1, GP_FONT, v, 1) == GX_OK) { gx_story_undo_join(ES()); any = 1; } }
+  if (pendSize >= 0) { v[0] = (gx_u8)(pendSize * 8); v[1] = (gx_u8)((pendSize * 8) >> 8); if (gx_story_format(ES(), at, 1, GP_SIZE, v, 2) == GX_OK) { gx_story_undo_join(ES()); any = 1; } }
+  if (any) RefreshAll();
+}
+
 static void TypeKey(int c, unsigned mods) {
   gx_u8 b; Rect r; int li, ext = (mods & 0x0200) != 0;
   if (!Editable()) return;
@@ -671,8 +707,15 @@ static void TypeKey(int c, unsigned mods) {
       if (!ext && anchor != caret) SetCaret(SelHi(), 0);
       else if (caret < CaretMax()) SetCaret(caret + 1, ext);
       return;
-    case 0x0B:   /* up arrow */
+    case 0x0B:   /* up arrow: Option = paragraph, Apple = start of document */
     case 0x0A:   /* down arrow */
+      if (!cellStory && (mods & 0x0100)) { SetCaret(c == 0x0B ? 0 : CaretMax(), ext); return; }
+      if (!cellStory && (mods & 0x0800)) {
+        const gx_u8 *t = doc->body->text; gx_u32 o = caret;
+        if (c == 0x0B) { if (o > 0) o--; while (o > 0 && t[o - 1] != GM_CR) o--; }
+        else { while (o < CaretMax() && t[o] != GM_CR) o++; if (o < CaretMax()) o++; }
+        SetCaret(o, ext); return;
+      }
       li = FindLine(caret);
       if (li >= 0 && CaretRect(&r, caret)) {
         int ny = (c == 0x0B) ? r.v1 - 2 : r.v2 + 2;
@@ -682,6 +725,7 @@ static void TypeKey(int c, unsigned mods) {
     case 0x7F:   /* delete key: remove the selection, or the character before the caret */
       if (DeleteSelection()) return;
       if (caret == 0) return;
+      if (mods & 0x0800) { anchor = WordLeft(caret); DeleteSelection(); return; }   /* Option-Delete: previous word */
       CaretOff(); SnapLayout();
       if (gx_story_delete(ES(), caret - 1, 1) == GX_OK) { caret--; anchor = caret; RedrawAfterEdit(caret, -1); }
       return;
@@ -700,10 +744,7 @@ static void TypeKey(int c, unsigned mods) {
   CaretOff(); SnapLayout();
   if (gx_story_insert(ES(), caret, &b, 1) == GX_OK) {
     gx_u32 at = caret; caret++; anchor = caret; RedrawAfterEdit(at, 1);
-    if (pendFace >= 0) {
-      gx_u8 pf = (gx_u8)pendFace;
-      if (gx_story_format(ES(), at, 1, GP_FACE, &pf, 1) == GX_OK) { gx_story_undo_join(ES()); RefreshAll(); }   /* the pending style stays on while you type */
-    }
+    ApplyPending(at);
   }
 }
 
@@ -785,7 +826,7 @@ static void ClickInContent(void) {
 static void DrawLine(const gx_line *ln) {
   int top = (int)(ln->y / 8), bot = top + (int)(ln->height / 8) + 1;
   if (ln->table_oid) { DrawTableBlock(ln); return; }
-  MoveTo(ln->x / 8 + 4, bot - 3);
+  { int h = (int)(ln->height / 8); MoveTo(ln->x / 8 + 4, bot - (h / 5 > 3 ? h / 5 : 3)); }
   DrawStoryBytes(doc->body, ln->start, ln->len);
 }
 
@@ -793,7 +834,7 @@ static void DrawContents(void) {
   Rect r; gx_u32 i;
   GetPortRect(&r);
   EraseRect(&r);
-  caretShown = 0;
+  caretShown = 0; curFont = -1;
   if (!doc || !haveLay || docTextIsMessage) { DrawMessage(&r); return; }
   for (i = 0; i < lay.nlines; i++) {
     const gx_line *ln = &lay.lines[i];
@@ -832,6 +873,22 @@ static void CloseDocWindow(void) {
 /* ---- menus --------------------------------------------------------------------------------- */
 
 static void InitMenus(void) {
+  InsertMenu(NewMenu(">>  Font \\N5\r"
+                     "--Shaston\\N280*11\r"
+                     "--Geneva\\N281*22\r"
+                     "--Helvetica\\N282*33\r"
+                     "--Times\\N283*44\r"
+                     "--Courier\\N284*55\r"
+                     "--Venice\\N285V*66\r"
+                     "--9 Point\\N290\r"
+                     "--10 Point\\N291\r"
+                     "--12 Point\\N292\r"
+                     "--14 Point\\N293\r"
+                     "--18 Point\\N294\r"
+                     "--24 Point\\N295V\r"
+                     "--Bigger\\N296*+=\r"
+                     "--Smaller\\N297*-_\r"
+                     ".\r"), 0);
   InsertMenu(NewMenu(">>  Style \\N4\r"
                      "--Bold\\N270*Bb\r"
                      "--Italic\\N271*Ii\r"
@@ -881,17 +938,55 @@ static void RefreshAll(void) {            /* after a change that alters how text
   DrawContents();
 }
 
-static void DoFace(int bit) {             /* bit 0 = plain; otherwise toggle that face bit on the selection */
+static void DoFace(int bit) {             /* toggle a face bit on the selection, or for the next typed character */
   gx_u32 lo = SelLo(), hi = SelHi(); gx_u8 f, nf;
   if (!Editable()) return;
-  if (lo == hi) {                       /* no selection: remember the style for the next typed character */
-    gx_u8 cur = (pendFace >= 0) ? (gx_u8)pendFace : StoryFace(ES(), (lo > 0) ? lo - 1 : lo);
-    pendFace = (bit == 0) ? 0 : ((cur & bit) ? (cur & ~bit) : (cur | bit));
+  if (lo == hi) {
+    gx_u8 cur = (pendFace >= 0) ? (gx_u8)pendFace : EffAt(ES(), (lo > 0) ? lo - 1 : lo)->face;
+    pendFace = (cur & bit) ? (cur & ~bit) : (cur | bit);
     return;
   }
-  f = StoryFace(ES(), lo);
-  nf = bit == 0 ? 0 : ((f & bit) ? (gx_u8)(f & ~bit) : (gx_u8)(f | bit));
+  f = EffAt(ES(), lo)->face;
+  nf = (f & bit) ? (gx_u8)(f & ~bit) : (gx_u8)(f | bit);
   if (gx_story_format(ES(), lo, hi - lo, GP_FACE, &nf, 1) == GX_OK) RefreshAll();
+}
+
+/* Font by family: names go into the document's font table. Entry 0 is what unmarked text uses, so keep it Shaston. */
+static void DoFont(int which) {
+  gx_u32 lo = SelLo(), hi = SelHi(); gx_u8 v; int idx;
+  if (!Editable()) return;
+  if (doc->c.nfonts == 0 && gx_common_add_font(&doc->c, famName[0]) < 0) return;
+  idx = gx_common_add_font(&doc->c, famName[which]);
+  if (idx < 0) return;
+  if (lo == hi) { pendFont = idx; return; }
+  v = (gx_u8)idx;
+  if (gx_story_format(ES(), lo, hi - lo, GP_FONT, &v, 1) == GX_OK) RefreshAll();
+}
+
+static void DoSize(int pt) {
+  gx_u32 lo = SelLo(), hi = SelHi(); gx_u8 v[2];
+  if (!Editable()) return;
+  if (lo == hi) { pendSize = pt; return; }
+  v[0] = (gx_u8)(pt * 8); v[1] = (gx_u8)((pt * 8) >> 8);
+  if (gx_story_format(ES(), lo, hi - lo, GP_SIZE, v, 2) == GX_OK) RefreshAll();
+}
+
+static const int sizes[6] = { 9, 10, 12, 14, 18, 24 };
+static void DoGrow(int dir) {             /* next size up or down from the one at the selection */
+  gx_u32 lo = SelLo(); int pt, i;
+  if (!Editable()) return;
+  pt = (lo == SelHi() && pendSize >= 0) ? pendSize : EffAt(ES(), (lo == SelHi() && lo > 0) ? lo - 1 : lo)->size8 / 8;
+  if (dir > 0) { for (i = 0; i < 6 && sizes[i] <= pt; i++) ; if (i < 6) DoSize(sizes[i]); }
+  else { for (i = 5; i >= 0 && sizes[i] >= pt; i--) ; if (i >= 0) DoSize(sizes[i]); }
+}
+
+static void DoClearFormat(void) {         /* Plain: drop face, font and size */
+  gx_u32 lo = SelLo(), hi = SelHi(); int i;
+  static const gx_u8 ids[3] = { GP_FACE, GP_FONT, GP_SIZE };
+  if (!Editable()) return;
+  if (lo == hi) { pendFace = 0; pendFont = 0; pendSize = 12; return; }
+  for (i = 0; i < 3; i++) if (gx_story_format(ES(), lo, hi - lo, ids[i], NULL, 0) == GX_OK && i) gx_story_undo_join(ES());
+  RefreshAll();
 }
 
 static void DoAlign(int al) {             /* paragraph alignment for every paragraph the selection touches */
@@ -999,6 +1094,7 @@ static int AskSave(void) {                 /* 1 = Save, 2 = Don't Save, 0 = Canc
     }
   }
   CloseWindow(askWin); askWin = NULL;
+  curFont = -1;
   if (docWindow) StartDrawing(docWindow);
   return result;
 }
@@ -1019,7 +1115,7 @@ static int DoNew(void) {
   d = gx_wdoc_new();
   if (!d) return 0;
   FreeDocument();
-  doc = d; curPath[0] = 0; curIsSample = 0; pendFace = -1; dirty = 0;
+  doc = d; curPath[0] = 0; curIsSample = 0; pendFace = pendFont = pendSize = -1; dirty = 0;
   InvalFace();
   SetDocText("", 0);
   return 1;
@@ -1063,7 +1159,11 @@ static void HandleMenu(int item) {
     case 270:        DoFace(GF_BOLD); break;
     case 271:        DoFace(GF_ITALIC); break;
     case 272:        DoFace(GF_UNDERLINE); break;
-    case 273:        DoFace(0); break;
+    case 273:        DoClearFormat(); break;
+    case 280: case 281: case 282: case 283: case 284: case 285: DoFont(item - 280); break;
+    case 290: case 291: case 292: case 293: case 294: case 295: DoSize(sizes[item - 290]); break;
+    case 296:        DoGrow(1); break;
+    case 297:        DoGrow(-1); break;
     case 274:        DoAlign(GA_LEFT); break;
     case 275:        DoAlign(GA_CENTER); break;
     case 276:        DoAlign(GA_RIGHT); break;
@@ -1084,8 +1184,13 @@ static void HandleMenu(int item) {
 
 int main(void) {
   int event; LongWord lastBlink = 0;
-  memset(wcache, 255, sizeof wcache);
   startdesk(640);
+  if (!FMStatus()) {                     /* font and size need the Font Manager */
+    Handle dp;
+    LoadOneTool(0x1B, 0);
+    dp = NewHandle(0x100L, userid(), 0xC005, NULL);
+    if (!toolerror()) FMStartUp(userid(), (Word)*dp);
+  }
   SetSysBar(NewMenuBar(NULL)); SetMenuBar(NULL);   /* fresh bar: a QuitGS launch can leave the last app's menus */
   InitMenus();
   lastEvent.wmTaskMask = 0x1FFFL;

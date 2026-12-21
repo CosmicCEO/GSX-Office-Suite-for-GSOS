@@ -81,6 +81,12 @@ def main():
             m.hotkey("z", apple=True); m.run(seconds=2); shot(m, "5_undo")             # expect only A typed after "centered"
             m.hotkey("y", apple=True); m.run(seconds=2); shot(m, "6_redo")             # expect AB back
             m.run(seconds=1); shot(m, "6b_blink_a"); m.run(seconds=1); shot(m, "6c_blink_b")   # the caret should differ
+            # font, size, clear formatting:
+            m.hotkey("a", apple=True); m.hotkey("3", apple=True); m.run(seconds=3); shot(m, "6d_helvetica")
+            m.hotkey("=", apple=True); m.run(seconds=3); m.hotkey("=", apple=True); m.run(seconds=3); shot(m, "6e_bigger")
+            m.hotkey("p", apple=True); m.run(seconds=3); shot(m, "6f_plain")
+            m.key(0x3C); m.run(seconds=1)                                             # right arrow: drop the selection
+            m.hotkey("4", apple=True); m.hotkey("=", apple=True); m.type(" Times"); m.run(seconds=3); shot(m, "6g_pending")
             m.key(0x3A, down=True); m.key(0x3B, down=True); m.key(0x3B, down=False); m.key(0x3A, down=False); m.run(seconds=2); m.type("Y"); m.run(seconds=2); shot(m, "7_word_left_then_y")
             m.hotkey("n", apple=True); m.run(seconds=3); shot(m, "8_ask_on_new")       # expect the Save changes? window
             m.type("c"); m.run(seconds=3); shot(m, "9_after_cancel")                  # expect the document unchanged
