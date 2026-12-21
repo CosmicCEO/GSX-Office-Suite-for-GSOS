@@ -64,3 +64,18 @@ Writing .docx/.xlsx/.pptx through craft-libs (`gsx-craft gsxt2docx|xlsx|pptx`, G
 **L-034 · `[emu]` · `QuitGS` needs an S16, not the linker's EXE.**
 A launcher app starting another with `QuitGS` (pathname, flags `$8000` = restartable) printed `Loader: Not found` until the target was typed `$B3` (S16). ORCA's `link keep=x` writes a shell executable (`$B5`), which the shell runs by name but GS/OS will not quit-and-run. End the build script with `filetype x S16`. Verified in GSX `cfbe059`: start screen to Grid, Apple-Q back, click to Word. Shell launches by name keep working with S16.
 
+
+**L-037 · `[emu]` · `WriteTo` compared a length after freeing the buffer.**
+`gx_wb_free(&w)` clears `w.len`, so `n == w.len` was always false and every Save/Save As reported failure (the file was still written). Capture `want = w.len` before `fwrite`. Fixed in `gsxview.c` and `gsxgrid.c` (`d0f257d`). Found by drawing a debug string into the dialog; `fopen` tracing crashed the app.
+
+**L-038 · `[emu]` · Headless relaunch after a quit is flaky.**
+After `QuitGS`/Apple-Q the shell prefix resets to `/`, and typing a `prefix` command then fails with "keyboard did not accept all text". Run all checks in one session instead (`gsx_headless_ui.py`, `5d23463`).
+
+**L-039 · `[emu]` · Option-Left via `m.hotkey("left", option=True)` types a stray character (¬).**
+Use raw key codes: Option = 0x3A down, Left = 0x3B down/up, Option up. Then Option-Left moves by word.
+
+**L-040 · `[emu]` · UNRESOLVED: Undo (Apple-Z) leaves typed text on screen.**
+Typed "AB", Apple-Z: text unchanged, also after moving Undo to id 265 (250 is a reserved system-edit id; kept the move). Redo untested for the same reason. Host undo test passes. Next probe: on-screen readout of `gx_story_undo` return code (branch `handoff/wip`, `6db9114`), or choose Undo with the mouse to see whether the key equivalent or the handler is at fault.
+
+**L-041 · `[emu]` · UNRESOLVED: menu bar shows garbage glyphs behind the Save-changes window.**
+Seen in `view_10_ask_on_quit` (Apple-Q at the prompt): the menu bar title area is a row of `?` boxes. Not seen in shot 8 (Apple-N). Theory: Apple-Q highlights/redraws the menu bar while the custom modal is up.
