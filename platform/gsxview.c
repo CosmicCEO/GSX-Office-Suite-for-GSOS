@@ -842,7 +842,7 @@ static void InitMenus(void) {
                      "--Align Right\\N276*Rr\r"
                      ".\r"), 0);
   InsertMenu(NewMenu(">> Edit \\N3\r"
-                     "--Undo\\N250*Zz\r"
+                     "--Undo\\N265*Zz\r"
                      "--Redo\\N264V*Yy\r"
                      "--Cut\\N251*Xx\r"
                      "--Copy\\N252*Cc\r"
@@ -1049,7 +1049,7 @@ static void HandleMenu(int item) {
   switch (item) {
     case file_Open:    if (ConfirmClose()) { LoadDocument(SAMPLE_PATH); ShowDocument(); } break;
     case file_OpenDlg: if (OpenWithDialog()) ShowDocument(); break;
-    case 250:        DoUndo(); break;          /* Edit > Undo */
+    case 265:        DoUndo(); break;          /* Edit > Undo (not a reserved system-edit id) */
     case 251:        DoCut(); break;
     case 252:        DoCopy(); break;
     case 253:        DoPaste(); break;
