@@ -79,3 +79,10 @@ Typed "AB", Apple-Z: text unchanged, also after moving Undo to id 265 (250 is a 
 
 **L-041 · `[emu]` · UNRESOLVED: menu bar shows garbage glyphs behind the Save-changes window.**
 Seen in `view_10_ask_on_quit` (Apple-Q at the prompt): the menu bar title area is a row of `?` boxes. Not seen in shot 8 (Apple-N). Theory: Apple-Q highlights/redraws the menu bar while the custom modal is up.
+
+**L-042 · `[emu]` · L-040 solved: a pending style made two undo steps per keystroke.**
+`TypeKey` inserted and then formatted each character, so Apple-Z removed only the format snapshot. Fix: `gx_story_undo_join` after the format (host test `test_undo_join`).
+
+**L-043 · `[emu]` · L-041 solved: menu id read after a nested event loop.**
+`HandleMenu` took the menu id for `HiliteMenu` from `lastEvent` after `AskSave` had reused it for its own `TaskMaster` loop. The junk id drew garbage over the menu bar. Fix: copy the id on entry.
+

@@ -78,6 +78,16 @@ static void test_edit(void) {
   gx_story_free(s);
 }
 
+static void test_undo_join(void) {        /* typing with a pending style is one undo step, not two */
+  gx_wdoc *d = gx_wdoc_new(); gx_story *s = d->body; gx_u8 bold = GF_BOLD; gx_u32 n0 = s->tlen;
+  CHECK_EQ(gx_story_insert(s, 0, "A", 1), 0);
+  CHECK_EQ(gx_story_insert(s, 1, "B", 1), 0);
+  CHECK_EQ(gx_story_format(s, 1, 1, GP_FACE, &bold, 1), 0);
+  gx_story_undo_join(s);
+  CHECK_EQ(gx_story_undo(s), 0); CHECK_EQ(s->tlen, n0 + 1); CHECK_EQ(s->text[0], 'A');
+  CHECK_EQ(gx_story_redo(s), 0); CHECK_EQ(s->tlen, n0 + 2); CHECK_EQ(gx_story_check(s), 0);
+  gx_wdoc_free(d);
+}
 static void test_serialize_story(void) {
   gx_story *s = gx_story_new(9, 0), *t; int err; gx_node *n; gx_u8 b = 3; gx_wbuf pw; gx_u8 fonts[1] = {2};
   gx_story_insert(s, 0, "bold italic\rsecond", 18); gx_story_format(s, 0, 4, GP_FACE, &b, 1); gx_story_format(s, 5, 6, GP_FONT, fonts, 1);
@@ -151,4 +161,4 @@ static void test_layout(void) {
   gx_wdoc_free(d);
 }
 
-int main(void) { RUN(test_container); RUN(test_worked_example); RUN(test_edit); RUN(test_serialize_story); RUN(test_utf8); RUN(test_tables_and_text); RUN(test_layout); DONE(); }
+int main(void) { RUN(test_container); RUN(test_worked_example); RUN(test_edit); RUN(test_undo_join); RUN(test_serialize_story); RUN(test_utf8); RUN(test_tables_and_text); RUN(test_layout); DONE(); }

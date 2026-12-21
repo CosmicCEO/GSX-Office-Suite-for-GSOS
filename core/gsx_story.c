@@ -136,6 +136,9 @@ int gx_story_undo(gx_story *s) {
   rc = restore_from(s, nd);
   gx_node_free_list(nd); return rc;
 }
+void gx_story_undo_join(gx_story *s) {
+  if (s->undo_on && s->nundo > 1) gx_node_free_list(s->undo[--s->nundo]);
+}
 int gx_story_redo(gx_story *s) {
   gx_node *nd; int rc;
   if (!s->nredo) return GX_E_FORMAT;

@@ -702,7 +702,7 @@ static void TypeKey(int c, unsigned mods) {
     gx_u32 at = caret; caret++; anchor = caret; RedrawAfterEdit(at, 1);
     if (pendFace >= 0) {
       gx_u8 pf = (gx_u8)pendFace;
-      if (gx_story_format(ES(), at, 1, GP_FACE, &pf, 1) == GX_OK) RefreshAll();   /* the pending style stays on while you type */
+      if (gx_story_format(ES(), at, 1, GP_FACE, &pf, 1) == GX_OK) { gx_story_undo_join(ES()); RefreshAll(); }   /* the pending style stays on while you type */
     }
   }
 }
@@ -1013,15 +1013,16 @@ static int ConfirmClose(void) {            /* 1 = go ahead (saved or discarded),
   return 1;
 }
 
-static void DoNew(void) {
+static int DoNew(void) {
   gx_wdoc *d;
-  if (!ConfirmClose()) return;
+  if (!ConfirmClose()) return 0;
   d = gx_wdoc_new();
-  if (!d) return;
+  if (!d) return 0;
   FreeDocument();
   doc = d; curPath[0] = 0; curIsSample = 0; pendFace = -1; dirty = 0;
   InvalFace();
   SetDocText("", 0);
+  return 1;
 }
 
 /* Show the Standard File dialog and open the chosen file. Returns 1 if a file was chosen and loaded. */
@@ -1046,6 +1047,7 @@ static void ShowDocument(void) {            /* a fresh window each time, so scro
 }
 
 static void HandleMenu(int item) {
+  int menu = (int)(lastEvent.wmTaskData >> 16);   /* read now: the save dialog reuses lastEvent */
   switch (item) {
     case file_Open:    if (ConfirmClose()) { LoadDocument(SAMPLE_PATH); ShowDocument(); } break;
     case file_OpenDlg: if (OpenWithDialog()) ShowDocument(); break;
@@ -1056,7 +1058,7 @@ static void HandleMenu(int item) {
     case 254:        DeleteSelection(); break;
     case 260:        DoSelectAll(); break;
     case 261:        DoSave(); break;
-    case 263:        DoNew(); ShowDocument(); break;
+    case 263:        if (DoNew()) ShowDocument(); break;
     case 262:        SaveAs(); break;
     case 270:        DoFace(GF_BOLD); break;
     case 271:        DoFace(GF_ITALIC); break;
@@ -1075,7 +1077,7 @@ static void HandleMenu(int item) {
       break;
     default: break;
   }
-  HiliteMenu(0, (int)(lastEvent.wmTaskData >> 16));
+  HiliteMenu(0, menu);
 }
 
 /* ---- main ---------------------------------------------------------------------------------- */

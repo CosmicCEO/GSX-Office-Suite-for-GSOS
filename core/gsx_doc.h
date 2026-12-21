@@ -61,6 +61,7 @@ gx_u32 gx_story_run_index(const gx_story *s, gx_u32 off, gx_u32 *start);
 gx_u32 gx_story_marker_index(const gx_story *s, gx_u32 off);               /* markers strictly before off */
 int  gx_story_undo(gx_story *s);
 int  gx_story_redo(gx_story *s);
+void gx_story_undo_join(gx_story *s);   /* make the last edit part of the one before it */
 gx_node *gx_story_to_node(const gx_story *s, int *err);
 gx_story *gx_story_from_node(const gx_node *n, int *err);
 gx_story *gx_story_clone(const gx_story *s);
