@@ -88,6 +88,10 @@ def main():
             m.key(0x3C); m.run(seconds=1)                                             # right arrow: drop the selection
             m.hotkey("4", apple=True); m.hotkey("=", apple=True); m.type(" Times"); m.run(seconds=3); shot(m, "6g_pending")
             m.key(0x3A, down=True); m.key(0x3B, down=True); m.key(0x3B, down=False); m.key(0x3A, down=False); m.run(seconds=2); m.type("Y"); m.run(seconds=2); shot(m, "7_word_left_then_y")
+            m.hotkey("s", apple=True); m.run(seconds=6)                              # save to RT2, then round-trip it
+            m.hotkey("n", apple=True); m.run(seconds=4)
+            m.hotkey("o", apple=True); m.run(seconds=5); m.type("RT2"); m.run(seconds=2); m.type("\r"); m.run(seconds=8); shot(m, "7b_reopened")
+            m.type("Z"); m.run(seconds=2)                                             # dirty again for the prompt checks
             m.hotkey("n", apple=True); m.run(seconds=3); shot(m, "8_ask_on_new")       # expect the Save changes? window
             m.type("c"); m.run(seconds=3); shot(m, "9_after_cancel")                  # expect the document unchanged
             m.hotkey("q", apple=True); m.run(seconds=3); shot(m, "10_ask_on_quit")

@@ -2,13 +2,8 @@
  * desktop window. Written against the ORCA/C 2.3 Toolbox headers; the API shape (startdesk, menu strings,
  * TaskMaster, ParamList, SetContentDraw) comes from those headers and the documented samples.
  *
- * STATUS: written, not yet compiled. Every Toolbox call is unverified until it builds and runs.
- * Not part of `make check` (the host has no Toolbox).
- *
- * v0.2: opens one fixed sample path; lays the text out with the core layout engine (QuickDraw character widths),
- * draws bold/italic/underline and simple tables, scrolls with the window scroll bar. Font sizes are ignored.
- * v0.4: caret, selection, Cut/Copy/Paste via the Scrap Manager, editing in table cells, Style menu, Save / Save As.
- * Also: File > New, pending style at the caret. Not yet: font sizes, caret blink, unsaved-changes prompt.
+ * Runs under the headless emulator (tools/gsx_headless_ui.py); not part of `make check` (the host has no Toolbox).
+ * Editing, selection, table cells, fonts and sizes, styles, undo/redo, Save/Save As, unsaved-changes prompt.
  */
 #include <orca.h>
 #include <stddef.h>
@@ -1171,7 +1166,7 @@ static void HandleMenu(int item) {
     case file_Quit:  if (ConfirmClose()) done = 1; break;
     case 264:        DoRedo(); break;
     case apple_About:
-      SetDocText("GSX-Write 0.1 - part of the GSX Office Suite (MIT).", 1);
+      SetDocText("GSX-Write 0.2 - part of the GSX Office Suite (MIT).", 1);
       OpenDocWindow();
       if (docWindow) { StartDrawing(docWindow); DrawContents(); }
       break;

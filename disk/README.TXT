@@ -1,4 +1,4 @@
-GSX Office 0.1 for GS/OS
+GSX Office 0.2 for GS/OS
 
 Apps on this volume (GS/OS 6.0.x, 640 mode, stock Toolbox):
   GSXOFFICE  start screen. Run this one. Click a row, or press W, G, S.
@@ -14,7 +14,7 @@ hard disk. The apps look for samples at :GSX.OFFICE:SAMPLES. Keep the
 volume name GSX.OFFICE if you want the samples to open at start-up.
 Apple-Q returns to the start screen.
 
-Known limits in 0.1: tested in an emulator only, not on real hardware.
+Known limits in 0.2: tested in an emulator only, not on real hardware.
 Save As only; limited undo; no printing yet (planned for 1.0).
 GSX files convert to and from .docx/.xlsx/.pptx with the host bridge
 (see the project README).
