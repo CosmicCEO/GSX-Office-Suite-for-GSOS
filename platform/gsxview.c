@@ -2774,14 +2774,14 @@ static void ClearAllFormatting(void) {
 
 /* ---- moving about ------------------------------------------------------------------------ */
 
-static void PageMove(int dir, int extend) {
-  Rect vis, c; int high, y;
-  if (!Editable()) return;
-  if (cellStory) ExitCell();
-  if (!CaretRect(&c, caret)) return;
+static void PageMove(int dir, int extend) {   /* one window height; lands in a table cell if one is there */
+  Rect vis, c; int high, y; gx_table *t; gx_u32 idx;
+  if (!Editable() || !CaretRect(&c, caret)) return;
+  if (cellStory) { ExitCell(); extend = 0; }
   StartDrawing(docWindow); GetPortRect(&vis);
   high = vis.v2 - vis.v1 - topPad - LINE_H;
   y = c.v1 + dir * high + 2;
+  if (!extend && y >= 0 && CellHit(c.h1, y, &t, &idx)) { EnterCell(t, idx, 0); EnsureCaretVisible(); StartDrawing(docWindow); DrawContents(); return; }
   SetCaret(y < 0 ? 0 : OffsetAtPoint(c.h1, y), extend);
 }
 static void MovePar(int dir) {
