@@ -336,6 +336,121 @@ static void test_history(void) {
   gx_hist_clear(&h); gx_grid_free(G);
 }
 
+static double val(const char *formula) {          /* calculate in a scratch cell */
+  F("Z90", formula); gx_grid_recalc(G); return numat("Z90");
+}
+static const char *txt(const char *formula) { F("Z90", formula); gx_grid_recalc(G); return disp("Z90"); }
+static int err_of(const char *formula) { F("Z90", formula); gx_grid_recalc(G); return errat("Z90"); }
+#define NEAR(a, b) (fabs((a) - (b)) < 1e-6)
+static void test_func_set_c(void) {
+  int i; char b[8];
+  static const char *x[] = {"1", "2", "3", "4", "5"}, *y[] = {"2", "4", "6", "8", "10"}, *k[] = {"a", "b", "a", "b", "c"};
+  G = gx_grid_new();
+  for (i = 0; i < 5; i++) { sprintf(b, "A%d", i + 1); IN(b, x[i]); sprintf(b, "B%d", i + 1); IN(b, y[i]); sprintf(b, "C%d", i + 1); IN(b, k[i]); }
+  CHECK(val("AVERAGEA(A1:A5,C1:C5)") == 1.5);
+  CHECK(val("MAXIFS(B1:B5,C1:C5,\"a\")") == 6 && val("MINIFS(B1:B5,C1:C5,\"b\",A1:A5,\">2\")") == 8);
+  CHECK(val("PERCENTILE(B1:B5,0.25)") == 4 && val("QUARTILE(B1:B5,3)") == 8);
+  CHECK(NEAR(val("CORREL(A1:A5,B1:B5)"), 1) && NEAR(val("SLOPE(B1:B5,A1:A5)"), 2) && NEAR(val("INTERCEPT(B1:B5,A1:A5)"), 0) && NEAR(val("FORECAST(7,B1:B5,A1:A5)"), 14));
+  CHECK(val("SUMSQ(A1:A3)") == 14 && val("FACT(5)") == 120 && val("COMBIN(5,2)") == 10 && val("GCD(12,18,30)") == 6 && val("LCM(4,6)") == 12);
+  CHECK(val("SUBTOTAL(9,A1:A5)") == 15 && val("SUBTOTAL(1,A1:A5)") == 3 && val("SUBTOTAL(3,C1:C5)") == 5);
+  IN("A6", "=SUBTOTAL(9,A1:A5)"); gx_grid_recalc(G);
+  CHECK(val("SUBTOTAL(9,A1:A6)") == 15);                          /* subtotals are not counted twice */
+  S()->rowh = (gx_u16 *)gx_alloc(2 * 2); S()->nrowh = 2; S()->rowh[0] = 0; S()->rowh[1] = GX_HIDDEN;
+  CHECK(val("SUBTOTAL(9,A1:A5)") == 15 && val("SUBTOTAL(109,A1:A5)") == 13);
+  S()->rowh[1] = 0;
+  IN("D1", "=1/0"); IN("D2", "7"); gx_grid_recalc(G);
+  CHECK(val("AGGREGATE(9,6,D1:D2)") == 7 && err_of("AGGREGATE(9,0,D1:D2)") == GE_DIV0 && val("AGGREGATE(14,6,B1:B5,2)") == 8);
+  CHECK(err_of("MEDIAN(D1:D2)") == GE_DIV0);                        /* #DIV/0! is error value 0 */
+  CHECK(!strcmp(txt("TEXTJOIN(\"-\",TRUE,C1:C3,\"\",\"z\")"), "a-b-a-z"));
+  CHECK(!strcmp(txt("CLEAN(\"a\tb\")"), "ab") && val("UNICODE(\"A\")") == 65 && !strcmp(txt("VALUETOTEXT(\"q\",1)"), "\"q\""));
+  CHECK(val("XLOOKUP(3,A1:A5,B1:B5)") == 6 && !strcmp(txt("XLOOKUP(9,A1:A5,B1:B5,\"none\")"), "none") && val("XLOOKUP(3.5,A1:A5,B1:B5,,-1)") == 6 && val("XLOOKUP(3.5,A1:A5,B1:B5,,1)") == 8);
+  CHECK(!strcmp(txt("XLOOKUP(\"a\",C1:C5,A1:A5)"), "1") && val("XLOOKUP(\"a\",C1:C5,A1:A5,,0,-1)") == 3 && err_of("XLOOKUP(\"q\",C1:C5,A1:A5)") == GE_NA);
+  CHECK(val("SUM(OFFSET(A1,1,0,3,2))") == 27 && val("OFFSET(A1,2,1)") == 6 && err_of("OFFSET(A1,-1,0)") == GE_REF);
+  CHECK(val("SUM(INDIRECT(\"A1:A\"&A3))") == 6 && val("INDIRECT(\"Sheet1!$B$2\")") == 4 && err_of("INDIRECT(\"zz\")") == GE_REF);
+  IN("E1", "=INDIRECT(\"E2\")"); IN("E2", "=A5*10"); gx_grid_recalc(G); CHECK(numat("E1") == 50);   /* a cell not yet calculated */
+  CHECK(!strcmp(txt("ADDRESS(2,3)"), "$C$2") && !strcmp(txt("ADDRESS(2,3,4)"), "C2") && !strcmp(txt("ADDRESS(2,3,1,FALSE)"), "R2C3") && !strcmp(txt("ADDRESS(1,1,1,TRUE,\"My S\")"), "'My S'!$A$1"));
+  IN("H1", "=TRANSPOSE($A$1:$B$3)"); IN("I1", "=TRANSPOSE($A$1:$B$3)"); IN("J1", "=TRANSPOSE($A$1:$B$3)");
+  IN("H2", "=TRANSPOSE($A$1:$B$3)"); IN("I2", "=TRANSPOSE($A$1:$B$3)"); IN("J2", "=TRANSPOSE($A$1:$B$3)"); gx_grid_recalc(G);
+  CHECK(numat("H1") == 1 && numat("I1") == 2 && numat("J1") == 3 && numat("H2") == 2 && numat("I2") == 4 && numat("J2") == 6);
+  CHECK(NEAR(val("DB(1000000,100000,6,1,7)"), 186083.333333) && NEAR(val("DB(1000000,100000,6,2,7)"), 259639.416667));
+  CHECK(NEAR(val("DDB(2400,300,10,1)"), 480) && NEAR(val("DDB(2400,300,10,2,1.5)"), 306) && NEAR(val("SYD(30000,7500,10,1)"), 4090.909091));
+  IN("K1", "-10000"); IN("K2", "2750"); IN("K3", "4250"); IN("K4", "3250"); IN("K5", "2750");
+  IN("L1", "=DATE(2008,1,1)"); IN("L2", "=DATE(2008,3,1)"); IN("L3", "=DATE(2008,10,30)"); IN("L4", "=DATE(2009,2,15)"); IN("L5", "=DATE(2009,4,1)"); gx_grid_recalc(G);
+  CHECK(fabs(val("XNPV(0.09,K1:K5,L1:L5)") - 2086.6476) < 1e-3 && fabs(val("XIRR(K1:K5,L1:L5)") - 0.373362535) < 1e-6);
+  gx_grid_free(G);
+}
+static void test_library(void) {       /* every function is in exactly one category of the library */
+  int c, total = 0;
+  for (c = 0; c < GX_NCATS; c++) {
+    const char *p = gx_func_category(c); char name[20];
+    while (*p) {
+      size_t n = strcspn(p, ",");
+      memcpy(name, p, n); name[n] = 0; total++;
+      if (!gx_func_known(name)) printf("  unknown %s\n", name);
+      CHECK(gx_func_known(name));
+      p += n; if (*p) p++;
+    }
+  }
+  CHECK_EQ(total + 0, gx_func_count() - 0);
+}
+static void test_names_tables(void) {
+  gx_grid *g2 = NULL; gx_wbuf w; gx_tbl *t; gx_merge crit; gx_u8 keep[8]; gx_u8 key[4] = {1, 0, 0, 0}; char title[64], author[64]; int widths[2] = {1, 3};
+  G = gx_grid_new();
+  IN("A1", "Item"); IN("B1", "Cost"); IN("A2", "pen"); IN("B2", "3"); IN("A3", "ink"); IN("B3", "4"); IN("A4", "Pen"); IN("B4", "3"); IN("A5", "pad"); IN("B5", "9");
+  CHECK(gx_grid_define_name(G, "Costs", 0, 1, 1, 4, 1) == GX_OK && gx_grid_define_name(G, "B2", 0, 0, 0, 0, 0) != GX_OK && gx_grid_define_name(G, "TRUE", 0, 0, 0, 0, 0) != GX_OK);
+  F("D1", "SUM(costs)"); F("D2", "Nothing+1"); gx_grid_recalc(G);
+  CHECK(numat("D1") == 19 && errat("D2") == GE_NAME);
+  gx_wb_init(&w); gx_grid_formula_text(G, gx_sheet_cell(S(), 0, 3), &w); CHECK(w.len == 10 && !memcmp(w.p, "SUM(costs)", 10)); gx_wb_free(&w);
+  t = gx_grid_add_table(G, S(), 0, 0, 4, 1, 1);
+  CHECK(t && !strcmp(t->name, "Table1") && !gx_grid_add_table(G, S(), 2, 1, 6, 2, 1));
+  F("D3", "SUM(Table1)"); gx_grid_recalc(G); CHECK(numat("D3") == 19);
+  CHECK(gx_grid_table_total(G, S(), t, 1) == GX_OK && t->r2 == 5 && numat("B6") == 19 && !strcmp(disp("A6"), "Total"));
+  CHECK(gx_grid_table_resize(G, S(), t, 6, 0, 2) == GX_OK && t->r2 == 7 && (t->flags & GX_TB_TOTAL));
+  CHECK(gx_grid_table_resize(G, S(), t, 4, 0, 1) == GX_OK && t->r2 == 5 && numat("B6") == 19);
+  CHECK(gx_grid_shift(G, S(), 0, 1, 1) == GX_OK && t->r2 == 6 && gx_grid_name(G, "Costs")->r2 == 5 && numat("B7") == 19);
+  CHECK(gx_grid_shift(G, S(), 0, 1, -1) == GX_OK && t->r2 == 5);
+  CHECK(gx_grid_shift_cells(G, S(), 2, 1, 2, 1, 1, 1) != GX_OK);                 /* would tear the table */
+  CHECK(gx_grid_rename_name(G, "costs", "Price") == GX_OK && gx_grid_rename_name(G, "Price", "Table1") != GX_OK && gx_grid_rename_name(G, "Table1", "Stock") == GX_OK);
+  gx_wb_init(&w); gx_grid_formula_text(G, gx_sheet_cell(S(), 0, 3), &w); CHECK(w.len == 10 && !memcmp(w.p, "SUM(Price)", 10)); gx_wb_free(&w);
+  CHECK(numat("D1") == 19 && numat("D3") == 19);
+  CHECK(gx_grid_rename_name(G, "Price", "Costs") == GX_OK && gx_grid_rename_name(G, "Stock", "Table1") == GX_OK);
+  /* filter: criteria D8:E9 against the data of the table */
+  IN("F1", "Cost"); IN("F2", ">3"); crit.r1 = 0; crit.c1 = 5; crit.r2 = 1; crit.c2 = 5;
+  CHECK(gx_grid_filter(G, S(), 0, 0, 4, 1, &crit, 0, keep) == GX_OK && !keep[0] && keep[1] && !keep[2] && keep[3]);
+  CHECK(gx_grid_filter(G, S(), 0, 0, 4, 1, NULL, 1, keep) == GX_OK && keep[0] && keep[1] && !keep[2] && keep[3]);
+  IN("F1", "item"); IN("F2", "p"); CHECK(gx_grid_filter(G, S(), 0, 0, 4, 1, &crit, 0, keep) == GX_OK && keep[0] && !keep[1] && keep[2] && keep[3]);
+  gx_sheet_clear(S(), 0, 5); gx_sheet_clear(S(), 1, 5);
+  CHECK_EQ(gx_grid_remove_dups(G, S(), 1, 0, 4, 1, key), 1);
+  CHECK(t->r2 == 4 && !strcmp(disp("A4"), "pad") && numat("B5") == 16);
+  /* text to columns */
+  IN("H1", "a,\"b,c\",007"); IN("H2", "xyzzy");
+  CHECK_EQ(gx_grid_split(G, S(), 0, 0, 7, ",", NULL, 0, 1), 3); CHECK_EQ(gx_grid_split(G, S(), 0, 0, 7, ",", NULL, 0, 0), 3);
+  CHECK(!strcmp(disp("H1"), "a") && !strcmp(disp("I1"), "b,c") && numat("J1") == 7);
+  CHECK_EQ(gx_grid_split(G, S(), 1, 1, 7, NULL, widths, 2, 0), 3);
+  CHECK(!strcmp(disp("H2"), "x") && !strcmp(disp("I2"), "yz") && !strcmp(disp("J2"), "zy"));
+  /* validation */
+  CHECK(gx_grid_set_dval(S(), 9, 0, 9, 0, "whole 1..10 ? Enter a score ! Out of range") == GX_OK);
+  CHECK(gx_grid_set_dval(S(), 9, 1, 9, 1, "list red,green") == GX_OK && gx_grid_set_dval(S(), 9, 2, 9, 2, "length <=3") == GX_OK);
+  CHECK(gx_grid_set_dval(S(), 9, 3, 9, 3, "date >=2026-01-01") == GX_OK && gx_grid_set_dval(S(), 9, 4, 9, 4, "time not 9:00..17:00") == GX_OK);
+  CHECK(gx_grid_set_dval(S(), 9, 5, 10, 5, "custom =F10>2") == GX_OK);
+  CHECK(gx_grid_set_dval(S(), 9, 6, 9, 6, "list =$A$2:$A$3") == GX_OK);
+  CHECK(gx_grid_set_dval(S(), 9, 7, 9, 7, "whole banana") != GX_OK && gx_grid_set_dval(S(), 9, 7, 9, 7, "nonsense 1") != GX_OK);
+  IN("A10", "5"); CHECK(gx_grid_dval_ok(G, S(), 9, 0)); IN("A10", "2.5"); CHECK(!gx_grid_dval_ok(G, S(), 9, 0)); IN("A10", "11"); CHECK(!gx_grid_dval_ok(G, S(), 9, 0));
+  IN("B10", "Green"); CHECK(gx_grid_dval_ok(G, S(), 9, 1)); IN("B10", "blue"); CHECK(!gx_grid_dval_ok(G, S(), 9, 1));
+  IN("C10", "abcd"); CHECK(!gx_grid_dval_ok(G, S(), 9, 2));
+  IN("D10", "=DATE(2026,2,1)"); gx_grid_recalc(G); CHECK(gx_grid_dval_ok(G, S(), 9, 3));
+  IN("E10", "0.5"); CHECK(!gx_grid_dval_ok(G, S(), 9, 4)); IN("E10", "0.9"); CHECK(gx_grid_dval_ok(G, S(), 9, 4));
+  IN("F10", "4"); IN("F11", "1"); gx_grid_recalc(G); CHECK(gx_grid_dval_ok(G, S(), 9, 5) && !gx_grid_dval_ok(G, S(), 10, 5) && !gx_sheet_cell(S(), GX_MAX_ROWS - 1u, GX_MAX_COLS - 1u));
+  IN("G10", "ink"); CHECK(gx_grid_dval_ok(G, S(), 9, 6)); IN("G10", "cup"); CHECK(!gx_grid_dval_ok(G, S(), 9, 6));
+  /* everything survives a save */
+  CHECK(gx_grid_set_meta(G, "Budget", "Me") == GX_OK && gx_grid_set_meta(G, "Budget 2", "Me") == GX_OK);
+  strcpy(S()->header, "a|b|c");
+  gx_wb_init(&w); CHECK(gx_grid_save(G, &w) == 0); CHECK(gx_grid_load(w.p, w.len, &g2) == 0); gx_wb_free(&w);
+  CHECK(g2 && g2->nnames == 1 && g2->sheets[0]->ntables == 1 && g2->sheets[0]->ndvals == 7 && !strcmp(g2->sheets[0]->header, "a|b|c"));
+  if (g2) { gx_grid_get_meta(g2, title, author); CHECK(!strcmp(title, "Budget 2") && !strcmp(author, "Me")); gx_grid_free(g2); }
+  CHECK(gx_grid_add_sheet(G, "Two") != NULL && gx_grid_delete_sheet(G, 0) == GX_OK && G->nnames == 0);
+  gx_grid_free(G);
+}
 static void test_cells_merge_series(void) {
   gx_grid *g = gx_grid_new(); gx_sheet *sh = g->sheets[0]; gx_wbuf w; const gx_gcell *c;
   gx_grid_set_number(g, sh, 0, 0, 1); gx_grid_set_number(g, sh, 1, 0, 3);
@@ -357,4 +472,4 @@ static void test_cells_merge_series(void) {
   gx_wb_init(&w); CHECK(gx_grid_save(g, &w) == 0); gx_wb_free(&w);
   gx_grid_free(g);
 }
-int main(void) { RUN(test_cells_merge_series); RUN(test_history); RUN(test_sheet_ops); RUN(test_replace); RUN(test_arith); RUN(test_func_set_a); RUN(test_func_set_b); RUN(test_edit_ops); RUN(test_decimals); RUN(test_chain); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }
+int main(void) { RUN(test_func_set_c); RUN(test_library); RUN(test_names_tables); RUN(test_cells_merge_series); RUN(test_history); RUN(test_sheet_ops); RUN(test_replace); RUN(test_arith); RUN(test_func_set_a); RUN(test_func_set_b); RUN(test_edit_ops); RUN(test_decimals); RUN(test_chain); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }

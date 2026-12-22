@@ -18,6 +18,12 @@ typedef struct {
 } gx_gcell;
 
 typedef struct { gx_u32 r1; gx_u16 c1; gx_u32 r2; gx_u16 c2; } gx_merge;
+#define GX_NAME_LEN 32
+enum { GX_TB_HEADER = 1, GX_TB_TOTAL = 2, GX_TB_BANDR = 4, GX_TB_FIRST = 8, GX_TB_LAST = 16, GX_TB_BANDC = 32 };
+typedef struct { char name[GX_NAME_LEN]; gx_u32 r1, r2; gx_u16 c1, c2; gx_u8 flags, style; } gx_tbl;   /* r1 is the heading row; with a total row it is r2 */
+typedef struct { gx_u32 r1, r2; gx_u16 c1, c2; char rule[80]; } gx_dval;   /* rule: "whole 1..10 ? prompt ! message" */
+typedef struct { char name[GX_NAME_LEN]; gx_u8 sheet; gx_u32 r1, r2; gx_u16 c1, c2; } gx_name;   /* workbook scope */
+#define GX_NCATS 7       /* function library: Financial, Logical, Text, Date & Time, Lookup, Math & Trig, More */
 typedef struct {
   gx_u32 oid; char name[64];
   gx_gcell *cells; gx_u32 ncells, cap;    /* sorted by (row, col) */
@@ -25,6 +31,9 @@ typedef struct {
   gx_u16 *rowh; gx_u32 nrowh; gx_u16 defrowh;
   gx_merge *merges; gx_u32 nmerges;
   gx_u32 frozen_rows, frozen_cols;
+  gx_tbl *tables; gx_u32 ntables;
+  gx_dval *dvals; gx_u32 ndvals;
+  char header[64], footer[64];            /* "left|center|right"; printed from 1.0 */
   gx_node *extras;
 } gx_sheet;
 
@@ -36,6 +45,7 @@ typedef struct {
   char **fmts; gx_u32 nfmts;             /* number format codes; index 0 = "General" */
   gx_xf *xfs; gx_u32 nxfs;               /* index 0 = default */
   gx_sheet **sheets; gx_u32 nsheets;
+  gx_name *names; gx_u32 nnames;
 } gx_grid;
 
 gx_grid *gx_grid_new(void);                    /* one empty sheet "Sheet1" */
@@ -86,6 +96,33 @@ int  gx_grid_shift_cells(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 
 int  gx_grid_fill_series(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2, int down);
 int  gx_grid_set_merge(gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2);
 
+const char *gx_func_category(int c);                     /* comma-separated function names */
+int  gx_func_known(const char *name);
+int  gx_func_count(void);
+int  gx_name_valid(const char *s);                       /* a name that cannot be read as a cell or TRUE/FALSE */
+gx_name *gx_grid_name(const gx_grid *g, const char *name);              /* case-blind; NULL if not defined */
+int  gx_grid_define_name(gx_grid *g, const char *name, gx_u32 sheet, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2);   /* replaces */
+void gx_grid_delete_name(gx_grid *g, gx_u32 index);
+gx_tbl *gx_grid_table_named(const gx_grid *g, const char *name, gx_u32 *sheet);
+gx_tbl *gx_sheet_table_at(const gx_sheet *sh, gx_u32 row, gx_u16 col);
+/* gsx_edit.c: tables, data tools, validation, document properties */
+int  gx_grid_rename_name(gx_grid *g, const char *from, const char *to);   /* a defined name or table; formulas follow */
+gx_tbl *gx_grid_add_table(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2, int has_header);   /* NULL: overlaps a table or merge */
+void gx_sheet_remove_table(gx_sheet *sh, gx_tbl *t);
+int  gx_grid_table_total(gx_grid *g, gx_sheet *sh, gx_tbl *t, int on);
+int  gx_grid_table_resize(gx_grid *g, gx_sheet *sh, gx_tbl *t, gx_u32 r2, gx_u16 c1, gx_u16 c2);
+/* key[column - c1] != 0 is compared; returns rows removed, -1 on error */
+long gx_grid_remove_dups(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2, const gx_u8 *key);
+/* keep[i] is set for data row r1 + 1 + i of a list whose first row holds headings. crit: heading row plus condition rows, or NULL. */
+int  gx_grid_filter(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2, const gx_merge *crit, int unique, gx_u8 *keep);
+/* Splits the text of one column into the columns from it on: at any character of delims, or at nw widths. Returns the
+ * widest row (0: nothing to split, -1: error); dry: change nothing. */
+int  gx_grid_split(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u32 r2, gx_u16 col, const char *delims, const int *widths, int nw, int dry);
+gx_dval *gx_sheet_dval_at(const gx_sheet *sh, gx_u32 row, gx_u16 col);
+int  gx_grid_set_dval(gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2, const char *rule);   /* "" or "any" removes; GX_E_FORMAT: bad rule */
+int  gx_grid_dval_ok(gx_grid *g, gx_sheet *sh, gx_u32 row, gx_u16 col);                  /* does the cell's value pass its rule */
+void gx_grid_get_meta(const gx_grid *g, char *title, char *author);                      /* 64 bytes each */
+int  gx_grid_set_meta(gx_grid *g, const char *title, const char *author);
 int  gx_numfmt(const char *code, double v, gx_wbuf *w);                              /* formatted number, UTF-8 */
 
 int  gx_grid_import_csv(gx_grid *g, gx_sheet *sh, const char *text, gx_u32 n, char delim);

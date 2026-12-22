@@ -20,10 +20,28 @@ static const FuncDef FUNCS[] = {
   {"DATE",91,3,3},{"TODAY",92,0,0},{"NOW",93,0,0},{"YEAR",94,1,1},{"MONTH",95,1,1},{"DAY",96,1,1},{"HOUR",97,1,1},{"MINUTE",98,1,1},{"SECOND",99,1,1},{"WEEKDAY",100,1,2},
   {"DATEVALUE",101,1,1},{"TIME",102,3,3},{"EDATE",103,2,2},{"EOMONTH",104,2,2},{"DAYS",105,2,2},{"NETWORKDAYS",106,2,3},
   {"PMT",107,3,5},{"PV",108,3,5},{"FV",109,3,5},{"NPV",110,2,-1},{"IRR",111,1,2},{"RATE",112,3,6},{"NPER",113,3,5},{"SLN",114,3,3},
-  {"ISTEXT",115,1,1},{"ISERROR",116,1,1},{"ISNA",117,1,1},{"ISLOGICAL",118,1,1},{"NA",119,0,0},{"TYPE",120,1,1}
+  {"ISTEXT",115,1,1},{"ISERROR",116,1,1},{"ISNA",117,1,1},{"ISLOGICAL",118,1,1},{"NA",119,0,0},{"TYPE",120,1,1},
+  {"AVERAGEA",121,1,-1},{"MAXIFS",122,3,-1},{"MINIFS",123,3,-1},{"PERCENTILE",124,2,2},{"QUARTILE",125,2,2},{"CORREL",126,2,2},{"SLOPE",127,2,2},{"INTERCEPT",128,2,2},{"FORECAST",129,3,3},
+  {"SUMSQ",130,1,-1},{"FACT",131,1,1},{"COMBIN",132,2,2},{"GCD",133,1,-1},{"LCM",134,1,-1},{"SUBTOTAL",135,2,-1},{"AGGREGATE",136,3,-1},
+  {"TEXTJOIN",137,3,-1},{"CLEAN",138,1,1},{"UNICODE",139,1,1},{"VALUETOTEXT",140,1,2},
+  {"XLOOKUP",141,3,6},{"OFFSET",142,3,5},{"INDIRECT",143,1,2},{"TRANSPOSE",144,1,1},{"ADDRESS",145,2,5},
+  {"DB",146,4,5},{"DDB",147,4,5},{"SYD",148,4,4},{"XNPV",149,3,3},{"XIRR",150,2,3}
 };
 #define NFUNCS (sizeof FUNCS / sizeof FUNCS[0])
 static const FuncDef *func_by_name(const char *n) { size_t i; for (i = 0; i < NFUNCS; i++) if (!strcmp(FUNCS[i].name, n)) return &FUNCS[i]; return NULL; }
+/* The function library by category: every function above is in exactly one (checked by the tests). */
+static const char *const CATS[GX_NCATS] = {
+  "DB,DDB,FV,IRR,NPER,NPV,PMT,PV,RATE,SLN,SYD,XIRR,XNPV",
+  "AND,FALSE,IF,IFERROR,IFS,NOT,OR,TRUE,XOR",
+  "CHAR,CLEAN,CODE,CONCAT,CONCATENATE,EXACT,FIND,LEFT,LEN,LOWER,MID,PROPER,REPLACE,REPT,RIGHT,SEARCH,SUBSTITUTE,T,TEXT,TEXTJOIN,TRIM,UNICODE,UPPER,VALUE,VALUETOTEXT",
+  "DATE,DATEVALUE,DAY,DAYS,EDATE,EOMONTH,HOUR,MINUTE,MONTH,NETWORKDAYS,NOW,SECOND,TIME,TODAY,WEEKDAY,YEAR",
+  "ADDRESS,CHOOSE,COLUMN,COLUMNS,HLOOKUP,INDEX,INDIRECT,MATCH,OFFSET,ROW,ROWS,TRANSPOSE,VLOOKUP,XLOOKUP",
+  "ABS,AGGREGATE,CEILING,COMBIN,EVEN,EXP,FACT,FLOOR,GCD,INT,LCM,LN,LOG,LOG10,MOD,ODD,PI,POWER,PRODUCT,RAND,RANDBETWEEN,ROUND,ROUNDDOWN,ROUNDUP,SIGN,SQRT,SUBTOTAL,SUM,SUMIF,SUMIFS,SUMPRODUCT,SUMSQ,TRUNC",
+  "AVERAGE,AVERAGEA,AVERAGEIF,CORREL,COUNT,COUNTA,COUNTBLANK,COUNTIF,COUNTIFS,FORECAST,INTERCEPT,ISBLANK,ISERROR,ISLOGICAL,ISNA,ISNUMBER,ISTEXT,LARGE,MAX,MAXIFS,MEDIAN,MIN,MINIFS,MODE,NA,PERCENTILE,QUARTILE,RANK,SLOPE,SMALL,STDEV,TYPE,VAR"
+};
+const char *gx_func_category(int c) { return c >= 0 && c < GX_NCATS ? CATS[c] : ""; }
+int gx_func_known(const char *name) { return func_by_name(name) != NULL; }
+int gx_func_count(void) { return (int)NFUNCS; }
 static const FuncDef *func_by_id(gx_u16 id) { size_t i; for (i = 0; i < NFUNCS; i++) if (FUNCS[i].id == id) return &FUNCS[i]; return NULL; }
 
 int gx_fmt_double(double v, char *out, size_t cap) {
@@ -121,6 +139,7 @@ static void primary(P *p) {
         char up[80]; size_t q;
         for (q = 0; name[q]; q++) up[q] = (char)((name[q] >= 'a' && name[q] <= 'z') ? name[q] - 32 : name[q]); up[q] = 0;
         if (!strcmp(up, "TRUE") || !strcmp(up, "FALSE")) { p->i = j; gx_wb_u8(p->o, T_BOOL); gx_wb_u8(p->o, up[0] == 'T'); return; }
+        if (s[j] != '$' && gx_name_valid(name)) { p->i = j; gx_wb_u8(p->o, T_NAME); gx_wb_pstr(p->o, name); return; }      /* not defined: #NAME? */
       }
     }
     if (!parse_cellref(p, &c1, &r1, &f1, &sv)) { p->i = st; fail(p); return; }
@@ -200,6 +219,7 @@ int gx_formula_unparse(const gx_grid *g, const gx_u8 *tok, gx_u32 n, gx_wbuf *w)
         for (q = s; *q; q++) { if (*q == '"') gx_wb_u8(&b, '"'); gx_wb_u8(&b, (gx_u8)*q); } gx_wb_u8(&b, '"'); gx_wb_u8(&b, 0); st[sp].t = gx_strdup((const char *)b.p); gx_wb_free(&b); st[sp++].prec = 10; break; }
       case T_BOOL: st[sp].t = gx_strdup(gx_rb_u8(&r) ? "TRUE" : "FALSE"); st[sp++].prec = 10; break;
       case T_MISSING: st[sp].t = gx_strdup(""); st[sp++].prec = 10; break;
+      case T_NAME: if (gx_rb_pstr(&r, buf, 80)) { rc = GX_E_FORMAT; goto out; } st[sp].t = gx_strdup(buf); st[sp++].prec = 10; break;
       case T_ERR: { static const char *E[] = {"#DIV/0!", "#N/A", "#NAME?", "#NULL!", "#NUM!", "#REF!", "#VALUE!"}; gx_u8 k = gx_rb_u8(&r); st[sp].t = gx_strdup(k < 7 ? E[k] : "#VALUE!"); st[sp++].prec = 10; break; }
       case T_REF: ref_text(&r, buf); st[sp].t = sheetpfx ? sdup2(sheetpfx, buf, "") : gx_strdup(buf); st[sp++].prec = 10; break;
       case T_RANGE: { char b2[96]; ref_text(&r, buf); ref_text(&r, b2); { char *m = sdup2(buf, ":", b2); st[sp].t = sheetpfx ? sdup2(sheetpfx, m, "") : m; if (sheetpfx) gx_free(m); } st[sp++].prec = 10; break; }
@@ -269,8 +289,8 @@ static gx_val eval_cell(gx_ectx *e, gx_u32 sheet, gx_u32 row, gx_u16 col) {
       if (c->vis == 1 || c->vis == 3) return v_err(GE_VALUE);   /* circular reference */
       if (c->vis == 0) {
         c->vis = 1;
-        if (e->depth > 200) v = v_err(GE_VALUE);
-        else { gx_u32 pr = e->row; gx_u16 pc = e->col; e->row = row; e->col = col; e->depth++; v = run_tokens(e, sheet, c->tok, c->ntok); e->depth--; e->row = pr; e->col = pc; }
+        if (e->depth > 16) v = v_err(GE_VALUE);
+        else { gx_u32 pr = e->row; gx_u16 pc = e->col; gx_u8 ps = e->sheet; e->row = row; e->col = col; e->sheet = (gx_u8)sheet; e->depth++; v = run_tokens(e, sheet, c->tok, c->ntok); e->depth--; e->row = pr; e->col = pc; e->sheet = ps; }
         c = gx_sheet_cell(e->g->sheets[sheet], row, col);   /* the cell array may have grown? it does not during eval, but be safe */
         v = to_scalar(e, v);                                /* a reference returned by INDEX or CHOOSE */
         switch (v.t) {
@@ -448,6 +468,7 @@ static gx_val call_func(gx_ectx *e, gx_u16 id, gx_val *a, int n) {
     }
   }
   (void)s2; (void)b2;
+  if (id > 120) return gx_func_c(e, id, a, n);
   return gx_func_more(e, id, a, n);
 }
 
@@ -464,6 +485,7 @@ static gx_val run_on(gx_ectx *e, gx_u32 sheet, const gx_u8 *tok, gx_u32 n, gx_va
       case T_STR: { gx_val s; gx_u32 idx = gx_rb_vu(&r); memset(&s, 0, sizeof s); s.t = V_STR; s.s = gx_grid_str(e->g, idx); st[sp++] = s; break; }
       case T_BOOL: st[sp++] = v_bool(gx_rb_u8(&r)); break;
       case T_MISSING: st[sp++] = v_blank(); break;
+      case T_NAME: { gx_val v; char nm[GX_NAME_LEN]; if (gx_rb_pstr(&r, nm, sizeof nm) || !gx_name_range(e->g, nm, &v)) v = v_err(GE_NAME); st[sp++] = v; break; }
       case T_ERR: st[sp++] = v_err(gx_rb_u8(&r)); break;
       case T_REF: case T_RANGE: {
         gx_val v; gx_u16 c1 = gx_rb_u16(&r); gx_u32 r1 = gx_rb_u16(&r); gx_u8 f; gx_u16 c2 = c1; gx_u32 r2 = r1;
@@ -542,6 +564,35 @@ static int need(gx_ectx *e, Work *w, gx_u32 sheet, gx_u32 r1, gx_u16 c1, gx_u32 
   }
   return 1;
 }
+int gx_name_range(const gx_grid *g, const char *name, gx_val *out) {
+  const gx_name *n = gx_grid_name(g, name); gx_u32 s = 0; const gx_tbl *t;
+  memset(out, 0, sizeof *out); out->t = V_RANGE;
+  if (n) { out->sheet = n->sheet; out->r1 = n->r1; out->c1 = n->c1; out->r2 = n->r2; out->c2 = n->c2; return 1; }
+  if (!(t = gx_grid_table_named(g, name, &s))) return 0;
+  out->sheet = (gx_u8)s; out->c1 = t->c1; out->c2 = t->c2; out->r1 = t->r1 + 1; out->r2 = t->r2 - ((t->flags & GX_TB_TOTAL) ? 1 : 0);
+  if (out->r2 < out->r1) out->r2 = out->r1;
+  return 1;
+}
+int gx_formula_uses(const gx_u8 *tok, gx_u32 n, gx_u16 id1, gx_u16 id2) {
+  gx_rbuf r; gx_rb_init(&r, tok, n);
+  while (!gx_rb_eof(&r) && !r.err) {
+    gx_u8 t = gx_rb_u8(&r); gx_u32 skip = 0; gx_u16 id;
+    switch (t) {
+      case T_SHEET: skip = 1; break;
+      case T_REF: skip = 5; break;
+      case T_RANGE: skip = 10; break;
+      case T_NUM: skip = 8; break;
+      case T_STR: gx_rb_vu(&r); break;
+      case T_BOOL: case T_ERR: skip = 1; break;
+      case T_NAME: skip = gx_rb_u8(&r); break;
+      case T_FUNCN: skip = gx_rb_u8(&r) + 1u; break;
+      case T_FUNC: id = gx_rb_u16(&r); if (id == id1 || id == id2) return 1; skip = 1; break;
+      default: break;
+    }
+    if (skip) gx_rb_take(&r, skip);
+  }
+  return 0;
+}
 static int need_refs(gx_ectx *e, Work *w, gx_u32 own, const gx_u8 *tok, gx_u32 n) {
   static char name[256];
   gx_rbuf r; gx_rb_init(&r, tok, n);
@@ -558,6 +609,7 @@ static int need_refs(gx_ectx *e, Work *w, gx_u32 own, const gx_u8 *tok, gx_u32 n
       case T_NUM: for (k = 0; k < 8; k++) gx_rb_u8(&r); break;
       case T_STR: gx_rb_vu(&r); break;
       case T_BOOL: case T_ERR: gx_rb_u8(&r); break;
+      case T_NAME: { gx_val v; if (gx_rb_pstr(&r, name, 200)) return 1; if (gx_name_range(e->g, name, &v) && !need(e, w, v.sheet, v.r1, v.c1, v.r2, v.c2)) return 0; break; }
       case T_FUNC: gx_rb_u16(&r); gx_rb_u8(&r); break;
       case T_FUNCN: if (gx_rb_pstr(&r, name, 200)) return 1; gx_rb_u8(&r); break;
       default: break;

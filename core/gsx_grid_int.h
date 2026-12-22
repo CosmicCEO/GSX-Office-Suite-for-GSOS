@@ -9,12 +9,12 @@ void gx_col_name(gx_u16 col, char out[4]);
 
 /* evaluator internals shared by gsx_formula.c and gsx_func.c */
 /* tokens */
-enum { T_NUM = 1, T_STR = 2, T_REF = 3, T_RANGE = 4, T_FUNC = 5, T_FUNCN = 6, T_SHEET = 7, T_BOOL = 8, T_MISSING = 9, T_ERR = 10,
+enum { T_NUM = 1, T_STR = 2, T_REF = 3, T_RANGE = 4, T_FUNC = 5, T_FUNCN = 6, T_SHEET = 7, T_BOOL = 8, T_MISSING = 9, T_ERR = 10, T_NAME = 11,
        T_ADD = 0x10, T_SUB, T_MUL, T_DIV, T_POW, T_CAT, T_EQ, T_NE, T_LT, T_LE, T_GT, T_GE, T_NEG, T_PCT, T_POS };
 
 enum { V_BLANK, V_NUM, V_STR, V_BOOL, V_ERR, V_RANGE };
 typedef struct { gx_u8 t; double n; const char *s; gx_u8 err; gx_u8 sheet; gx_u32 r1, r2; gx_u16 c1, c2; } gx_val;
-typedef struct { gx_grid *g; char **arena; gx_u32 narena, caparena; int depth; gx_u32 row; gx_u16 col; } gx_ectx;   /* row/col: the cell being calculated */
+typedef struct { gx_grid *g; char **arena; gx_u32 narena, caparena; int depth; gx_u32 row; gx_u16 col; gx_u8 sheet; } gx_ectx;   /* row/col/sheet: the cell being calculated */
 
 gx_val v_num(double n); gx_val v_err(gx_u8 e); gx_val v_bool(int b); gx_val v_blank(void); gx_val v_str(gx_ectx *e, const char *s);
 gx_val cell_value(gx_ectx *e, gx_u32 sheet, gx_u32 row, gx_u16 col);
@@ -27,6 +27,11 @@ gx_val gx_func_more(gx_ectx *e, gx_u16 id, gx_val *a, int n);
 gx_val gx_func_b(gx_ectx *e, gx_u16 id, gx_val *a, int n);              /* function set B */
 gx_val compare(gx_ectx *e, int op, gx_val a, gx_val b);
 int rank(gx_val v);
+int gx_name_range(const gx_grid *g, const char *name, gx_val *out);     /* a defined name or a table's data; 0 if unknown */
+int gx_formula_uses(const gx_u8 *tok, gx_u32 n, gx_u16 id1, gx_u16 id2); /* does it call either function */
+int gx_criteria(gx_ectx *e, gx_val v, gx_val crit);                     /* "5", ">=10", "ap*" */
+int gx_date_serial(const char *s, double *out);                         /* typed date; 0 if not one */
+gx_val gx_func_c(gx_ectx *e, gx_u16 id, gx_val *a, int n);              /* function set C */
 typedef struct { double *v; gx_u32 n, cap; } gx_nums;
 gx_u8 gx_gather(gx_ectx *e, gx_val *a, int n, gx_nums *out);            /* numbers of the arguments; error code */
 int gx_wild(const char *pattern, const char *s);                        /* whole-string wildcard match, no case */

@@ -1,12 +1,13 @@
 /* Sheet editing: insert and delete rows or columns, copy, restyle. References in formulas follow the cells. */
 #include "gsx_grid_int.h"
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
 #include <ctype.h>
 
 /* How one rewrite treats references. shift: insert/delete at `at` on sheet `target`. Otherwise: move relative refs. */
-typedef struct { int shift, columns, target, own; gx_u32 at; long n, drow, dcol; const int *map; int band; long lo, hi; } Ed;   /* band: only cells whose other coordinate is in lo..hi move */
+typedef struct { int shift, columns, target, own; gx_u32 at; long n, drow, dcol; const int *map; int band; long lo, hi; const char *was, *now; } Ed;   /* band: only cells whose other coordinate is in lo..hi move */
 typedef Ed EdBand;   /* map: new place of each sheet, -1 = gone */
 
 /* one end of a reference under insert/delete; -1 = deleted or pushed off. end: this is the far end of a range */
@@ -71,7 +72,7 @@ static int rewrite(gx_gcell *c, const Ed *d) {
     }
     if (t == T_REF || t == T_RANGE) {
       rd_ref(&r, &a); if (t == T_RANGE) rd_ref(&r, &b);
-      if (d->map || adjust(d, sheet, &a, t == T_RANGE ? &b : NULL)) { gx_wb_u8(&w, t); wr_ref(&w, &a); if (t == T_RANGE) wr_ref(&w, &b); }
+      if (d->map || d->was || adjust(d, sheet, &a, t == T_RANGE ? &b : NULL)) { gx_wb_u8(&w, t); wr_ref(&w, &a); if (t == T_RANGE) wr_ref(&w, &b); }
       else { w.len = mark; gx_wb_u8(&w, T_ERR); gx_wb_u8(&w, GE_REF); }
       continue;
     }
@@ -79,6 +80,7 @@ static int rewrite(gx_gcell *c, const Ed *d) {
     switch (t) {
       case T_NUM: for (k = 0; k < 8; k++) gx_wb_u8(&w, gx_rb_u8(&r)); break;
       case T_STR: gx_wb_vu(&w, gx_rb_vu(&r)); break;
+      case T_NAME: if (gx_rb_pstr(&r, name, 200)) { gx_wb_free(&w); return GX_E_FORMAT; } gx_wb_pstr(&w, d->was && !ci_cmp(name, d->was) ? d->now : name); break;
       case T_BOOL: case T_ERR: gx_wb_u8(&w, gx_rb_u8(&r)); break;
       case T_FUNC: gx_wb_u16(&w, gx_rb_u16(&r)); gx_wb_u8(&w, gx_rb_u8(&r)); break;
       case T_FUNCN:
@@ -117,6 +119,12 @@ static int reorder(gx_grid *g, gx_u32 from, long to) {
     if (c->type == GC_FORMULA && s != from) { d.own = (int)s; if (rewrite(c, &d)) return GX_E_NOMEM; }
     else if (c->type == GC_FORMULA && to >= 0) { d.own = (int)s; if (rewrite(c, &d)) return GX_E_NOMEM; }
   }
+  for (s = 0, k = 0; s < g->nnames; s++) {
+    gx_name n = g->names[s];
+    if (map[n.sheet] < 0) continue;
+    n.sheet = (gx_u8)map[n.sheet]; g->names[k++] = n;
+  }
+  g->nnames = k;
   sh = g->sheets[from];
   memmove(g->sheets + from, g->sheets + from + 1, (g->nsheets - from - 1) * sizeof g->sheets[0]);
   if (to < 0) { g->nsheets--; gx_sheet_free(sh); }
@@ -135,6 +143,27 @@ int gx_grid_rename_sheet(gx_grid *g, gx_u32 index, const char *name) {
   }
   strcpy(g->sheets[index]->name, name);
   return GX_OK;
+}
+
+/* one rectangle under an insert or delete; 0 if nothing is left of it */
+static int adjust_rect(const Ed *d, int sheet, gx_u32 *r1, gx_u16 *c1, gx_u32 *r2, gx_u16 *c2) {
+  Ref a, b;
+  a.row = *r1; a.col = *c1; a.fl = 0; b.row = *r2; b.col = *c2; b.fl = 0;
+  if (!adjust(d, sheet, &a, &b)) return 0;
+  *r1 = (gx_u32)a.row; *c1 = (gx_u16)a.col; *r2 = (gx_u32)b.row; *c2 = (gx_u16)b.col;
+  return 1;
+}
+/* merged blocks, tables, validation areas and names follow the cells */
+static void shift_areas(gx_grid *g, gx_sheet *sh, const Ed *d) {
+  gx_u32 i, keep;
+  for (i = 0, keep = 0; i < sh->nmerges; i++) { gx_merge m = sh->merges[i]; if (adjust_rect(d, d->target, &m.r1, &m.c1, &m.r2, &m.c2)) sh->merges[keep++] = m; }
+  sh->nmerges = keep;
+  for (i = 0, keep = 0; i < sh->ntables; i++) { gx_tbl t = sh->tables[i]; if (adjust_rect(d, d->target, &t.r1, &t.c1, &t.r2, &t.c2)) sh->tables[keep++] = t; }
+  sh->ntables = keep;
+  for (i = 0, keep = 0; i < sh->ndvals; i++) { gx_dval v = sh->dvals[i]; if (adjust_rect(d, d->target, &v.r1, &v.c1, &v.r2, &v.c2)) sh->dvals[keep++] = v; }
+  sh->ndvals = keep;
+  for (i = 0, keep = 0; i < g->nnames; i++) { gx_name n = g->names[i]; if (adjust_rect(d, (int)n.sheet, &n.r1, &n.c1, &n.r2, &n.c2)) g->names[keep++] = n; }
+  g->nnames = keep;
 }
 
 int gx_grid_shift(gx_grid *g, gx_sheet *sh, int columns, gx_u32 at, long n) {
@@ -173,14 +202,7 @@ int gx_grid_shift(gx_grid *g, gx_sheet *sh, int columns, gx_u32 at, long n) {
       memmove(sh->rowh + at, sh->rowh + at + cut, (sh->nrowh - at - cut) * 2u); sh->nrowh -= cut;
     }
   }
-  for (i = 0, keep = 0; i < sh->nmerges; i++) {
-    gx_merge m = sh->merges[i]; Ref a, b;
-    a.row = m.r1; a.col = m.c1; a.fl = 0; b.row = m.r2; b.col = m.c2; b.fl = 0;
-    if (!adjust(&d, d.target, &a, &b)) continue;
-    m.r1 = (gx_u32)a.row; m.c1 = (gx_u16)a.col; m.r2 = (gx_u32)b.row; m.c2 = (gx_u16)b.col;
-    sh->merges[keep++] = m;
-  }
-  sh->nmerges = keep;
+  shift_areas(g, sh, &d);
   return gx_grid_recalc(g);
 }
 
@@ -241,6 +263,20 @@ void gx_numfmt_decimals(const char *code, int delta, char *out, size_t cap) {
     size_t cut = (last && out[last - 1] == '.') ? 2 : 1;
     memmove(out + last + 1 - cut, out + last + 1, n - last);
   }
+}
+
+int gx_grid_rename_name(gx_grid *g, const char *from, const char *to) {
+  Ed d; gx_u32 s, i; static char old[GX_NAME_LEN];
+  gx_name *n = gx_grid_name(g, from); gx_tbl *t = n ? NULL : gx_grid_table_named(g, from, NULL);
+  if ((!n && !t) || !gx_name_valid(to) || (ci_cmp(from, to) && (gx_grid_name(g, to) || gx_grid_table_named(g, to, NULL)))) return GX_E_FORMAT;
+  strcpy(old, n ? n->name : t->name);
+  strcpy(n ? n->name : t->name, to);
+  memset(&d, 0, sizeof d); d.was = old; d.now = to;
+  for (s = 0; s < g->nsheets; s++) for (i = 0; i < g->sheets[s]->ncells; i++) {
+    gx_gcell *c = &g->sheets[s]->cells[i];
+    if (c->type == GC_FORMULA) { d.own = (int)s; if (rewrite(c, &d)) return GX_E_NOMEM; }
+  }
+  return gx_grid_recalc(g);
 }
 
 /* Case-blind replace in what each cell was typed as. A result that is no longer a valid formula stays as it was. */
@@ -308,9 +344,10 @@ int gx_grid_shift_cells(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r
   d.lo = down ? (long)c1 : (long)r1; d.hi = down ? (long)c2 : (long)r2;
   for (s = 0; s < g->nsheets; s++) if (g->sheets[s] == sh) d.target = (int)s;
   if (d.target < 0) return GX_E_FORMAT;
-  for (i = 0; i < sh->nmerges; i++) {                  /* a merged block cannot be torn apart */
-    const gx_merge *m = &sh->merges[i];
-    long a = down ? (long)m->c1 : (long)m->r1, b = down ? (long)m->c2 : (long)m->r2, end = down ? (long)m->r2 : (long)m->c2;
+  for (i = 0; i < sh->nmerges + sh->ntables; i++) {    /* a merged block or a table cannot be torn apart */
+    const gx_merge *m = i < sh->nmerges ? &sh->merges[i] : NULL; const gx_tbl *t = m ? NULL : &sh->tables[i - sh->nmerges];
+    long a = down ? (long)(m ? m->c1 : t->c1) : (long)(m ? m->r1 : t->r1), b = down ? (long)(m ? m->c2 : t->c2) : (long)(m ? m->r2 : t->r2);
+    long end = down ? (long)(m ? m->r2 : t->r2) : (long)(m ? m->c2 : t->c2);
     if (b >= d.lo && a <= d.hi && end >= (long)d.at && (a < d.lo || b > d.hi)) return GX_E_FORMAT;
   }
   if (insert) for (i = 0; i < sh->ncells; i++) {
@@ -333,14 +370,7 @@ int gx_grid_shift_cells(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r
   }
   sh->ncells = keep;
   if (keep) qsort(sh->cells, keep, sizeof sh->cells[0], by_place);
-  for (i = 0, keep = 0; i < sh->nmerges; i++) {
-    gx_merge m = sh->merges[i]; Ref a, b;
-    a.row = m.r1; a.col = m.c1; a.fl = 0; b.row = m.r2; b.col = m.c2; b.fl = 0;
-    if (!adjust(&d, d.target, &a, &b)) continue;
-    m.r1 = (gx_u32)a.row; m.c1 = (gx_u16)a.col; m.r2 = (gx_u32)b.row; m.c2 = (gx_u16)b.col;
-    sh->merges[keep++] = m;
-  }
-  sh->nmerges = keep;
+  shift_areas(g, sh, &d);
   return gx_grid_recalc(g);
 }
 
@@ -361,4 +391,325 @@ int gx_grid_fill_series(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r
     }
   }
   return done ? gx_grid_recalc(g) : GX_E_FORMAT;
+}
+
+/* ---------- tables ---------- */
+static int overlaps(gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2, gx_u32 s1, gx_u16 d1, gx_u32 s2, gx_u16 d2) { return !(r2 < s1 || r1 > s2 || c2 < d1 || c1 > d2); }
+/* does the block touch a merged cell or a table other than `self`? */
+static int taken(const gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2, const gx_tbl *self) {
+  gx_u32 i;
+  for (i = 0; i < sh->nmerges; i++) if (overlaps(r1, c1, r2, c2, sh->merges[i].r1, sh->merges[i].c1, sh->merges[i].r2, sh->merges[i].c2)) return 1;
+  for (i = 0; i < sh->ntables; i++) if (&sh->tables[i] != self && overlaps(r1, c1, r2, c2, sh->tables[i].r1, sh->tables[i].c1, sh->tables[i].r2, sh->tables[i].c2)) return 1;
+  return 0;
+}
+gx_tbl *gx_grid_add_table(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2, int has_header) {
+  gx_tbl *np, *t; char name[GX_NAME_LEN]; int i; gx_u16 c;
+  if (r2 < r1 || (has_header && r2 == r1) || c2 >= GX_MAX_COLS || r2 + 1 >= GX_MAX_ROWS || sh->ntables >= 64 || taken(sh, r1, c1, r2, c2, NULL)) return NULL;
+  if (!has_header) {                                      /* the data moves down and headings go above it */
+    if (gx_grid_shift_cells(g, sh, r1, c1, r1, c2, 1, 1)) return NULL;
+    r2++;
+    for (c = c1; c <= c2; c++) { sprintf(name, "Column%u", (unsigned)(c - c1) + 1); gx_grid_set_string(g, sh, r1, c, name); }
+  }
+  for (i = 1; ; i++) { sprintf(name, "Table%d", i); if (!gx_grid_table_named(g, name, NULL) && !gx_grid_name(g, name)) break; }
+  np = (gx_tbl *)gx_realloc(sh->tables, (sh->ntables + 1) * (gx_u32)sizeof(gx_tbl)); if (!np) return NULL;
+  sh->tables = np; t = &np[sh->ntables++]; memset(t, 0, sizeof *t);
+  strcpy(t->name, name); t->r1 = r1; t->c1 = c1; t->r2 = r2; t->c2 = c2; t->flags = GX_TB_HEADER | GX_TB_BANDR;
+  gx_grid_recalc(g);
+  return t;
+}
+void gx_sheet_remove_table(gx_sheet *sh, gx_tbl *t) {
+  gx_u32 i = (gx_u32)(t - sh->tables);
+  if (i >= sh->ntables) return;
+  memmove(t, t + 1, (sh->ntables - i - 1) * sizeof *t); sh->ntables--;
+}
+/* The total row: "Total" at the left and SUBTOTAL over the last column (a sum, or a count of text). */
+int gx_grid_table_total(gx_grid *g, gx_sheet *sh, gx_tbl *t, int on) {
+  gx_u32 row, r; gx_u16 c, c1 = t->c1, c2 = t->c2; char f[48], col[4]; int used = 0, numbers = 0, ep, rc;
+  if (!on == !(t->flags & GX_TB_TOTAL)) return GX_OK;
+  if (!on) {
+    for (c = c1; c <= c2; c++) gx_sheet_clear(sh, t->r2, c);
+    t->r2--; t->flags &= (gx_u8)~GX_TB_TOTAL;
+    return gx_grid_recalc(g);
+  }
+  row = t->r2 + 1;
+  if (row >= GX_MAX_ROWS) return GX_E_LIMIT;
+  for (c = c1; c <= c2; c++) { const gx_gcell *x = gx_sheet_cell(sh, row, c); if (x && x->type != GC_BLANK) used = 1; }
+  if (used || taken(sh, row, c1, row, c2, t)) if ((rc = gx_grid_shift_cells(g, sh, row, c1, row, c2, 1, 1))) return rc;
+  for (r = t->r1 + 1; r < row; r++) { const gx_gcell *x = gx_sheet_cell(sh, r, c2); if (x && (x->type == GC_NUM || (x->type == GC_FORMULA && x->ctype == GC_NUM))) numbers = 1; }
+  gx_col_name(c2, col);
+  sprintf(f, "SUBTOTAL(%d,%s%u:%s%u)", numbers ? 109 : 103, col, (unsigned)t->r1 + 2, col, (unsigned)(row > t->r1 + 1 ? row : row + 1));
+  if (c1 != c2) gx_grid_set_string(g, sh, row, c1, "Total");
+  if ((rc = gx_grid_set_formula(g, sh, row, c2, f, &ep))) return rc;
+  if (numbers) {                                     /* a total shows in the column's number format */
+    const gx_gcell *x = gx_sheet_cell(sh, row - 1, c2); gx_u32 xf = x ? x->xf : 0; gx_gcell *y = gx_sheet_touch(sh, row, c2);
+    if (y && xf) y->xf = xf;
+  }
+  t->r2 = row; t->flags |= GX_TB_TOTAL;
+  return gx_grid_recalc(g);
+}
+/* The heading row stays where it is; r2 is the last data row, c1..c2 must still cover part of the old table. */
+int gx_grid_table_resize(gx_grid *g, gx_sheet *sh, gx_tbl *t, gx_u32 r2, gx_u16 c1, gx_u16 c2) {
+  int total = (t->flags & GX_TB_TOTAL) != 0, rc;
+  if (r2 <= t->r1 || r2 + 1 >= GX_MAX_ROWS || c2 < c1 || c2 >= GX_MAX_COLS || c2 < t->c1 || c1 > t->c2 || taken(sh, t->r1, c1, r2, c2, t)) return GX_E_FORMAT;
+  if (total && (rc = gx_grid_table_total(g, sh, t, 0))) return rc;
+  t->r2 = r2; t->c1 = c1; t->c2 = c2;
+  if (total) return gx_grid_table_total(g, sh, t, 1);
+  return gx_grid_recalc(g);
+}
+
+/* ---------- data tools ---------- */
+static void shown(const gx_grid *g, const gx_sheet *sh, gx_u32 r, gx_u16 c, char *out, size_t cap) {
+  const gx_gcell *x = gx_sheet_cell(sh, r, c); gx_wbuf w; size_t n = 0;
+  gx_wb_init(&w);
+  if (x && x->type != GC_BLANK && !gx_grid_display(g, sh, x, &w) && !w.err) { n = w.len < cap - 1 ? (size_t)w.len : cap - 1; memcpy(out, w.p, n); }
+  out[n] = 0; gx_wb_free(&w);
+}
+/* do two rows show the same text in the chosen columns? */
+static int same_row(const gx_grid *g, const gx_sheet *sh, gx_u32 p, gx_u32 q, gx_u16 c1, gx_u16 c2, const gx_u8 *key) {
+  static char a[128], b[128]; gx_u16 c;
+  for (c = c1; c <= c2; c++) {
+    if (key && !key[c - c1]) continue;
+    shown(g, sh, p, c, a, sizeof a); shown(g, sh, q, c, b, sizeof b);
+    if (ci_cmp(a, b)) return 0;
+  }
+  return 1;
+}
+long gx_grid_remove_dups(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2, const gx_u8 *key) {
+  gx_u32 r, to = r1, q, removed; gx_u16 c; const gx_tbl *t;
+  if (r2 < r1 || c2 < c1) return -1;
+  for (r = r1; r <= r2; r++) {
+    for (q = r1; q < to && !same_row(g, sh, q, r, c1, c2, key); q++) ;
+    if (q < to) continue;
+    if (to != r) for (c = c1; c <= c2; c++) if (gx_grid_copy_cell(g, sh, r, c, to, c)) return -1;
+    to++;
+  }
+  removed = r2 + 1 - to;
+  if (removed) {
+    t = gx_sheet_table_at(sh, r1, c1);
+    if (t && t->c1 == c1 && t->c2 == c2) { if (gx_grid_shift_cells(g, sh, to, c1, r2, c2, 1, 0)) return -1; }    /* the table shrinks */
+    else for (r = to; r <= r2; r++) for (c = c1; c <= c2; c++) gx_sheet_clear(sh, r, c);
+  }
+  gx_grid_recalc(g);
+  return (long)removed;
+}
+int gx_grid_filter(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2, const gx_merge *crit, int unique, gx_u8 *keep) {
+  static char head[64], want[64]; gx_ectx e; gx_u32 r, cr, q, s, i; gx_u16 cc, c;
+  if (r2 <= r1 || c2 < c1 || (crit && crit->r2 <= crit->r1)) return GX_E_FORMAT;
+  memset(&e, 0, sizeof e); e.g = g;
+  for (s = 0; s < g->nsheets && g->sheets[s] != sh; s++) ;
+  for (r = r1 + 1; r <= r2; r++) {
+    int pass = crit == NULL;
+    for (cr = crit ? crit->r1 + 1 : 0; !pass && cr <= crit->r2; cr++) {       /* any condition row, all of its cells */
+      pass = 1;
+      for (cc = crit->c1; pass && cc <= crit->c2; cc++) {
+        gx_val v, k;
+        k = cell_value(&e, s, cr, cc);
+        if (k.t == V_BLANK) continue;
+        shown(g, sh, crit->r1, cc, want, sizeof want);
+        for (c = c1; c <= c2; c++) { shown(g, sh, r1, c, head, sizeof head); if (!ci_cmp(head, want)) break; }
+        if (c > c2) { pass = 0; break; }
+        v = cell_value(&e, s, r, c);
+        if (k.t == V_STR && !strchr("<>=", k.s[0]) && strlen(k.s) < sizeof want - 1) {   /* plain text: "begins with" */
+          sprintf(want, "%s*", k.s); k = v_str(&e, want);
+        }
+        pass = gx_criteria(&e, v, k);
+      }
+    }
+    if (pass && unique) for (q = r1 + 1; q < r; q++) if (keep[q - r1 - 1] && same_row(g, sh, q, r, c1, c2, NULL)) { pass = 0; break; }
+    keep[r - r1 - 1] = (gx_u8)pass;
+  }
+  for (i = 0; i < e.narena; i++) gx_free(e.arena[i]);
+  gx_free(e.arena);
+  return GX_OK;
+}
+int gx_grid_split(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u32 r2, gx_u16 col, const char *delims, const int *widths, int nw, int dry) {
+  static char text[256], part[256]; gx_u32 r; int widest = 0;
+  for (r = r1; r <= r2; r++) {
+    const gx_gcell *x = gx_sheet_cell(sh, r, col); const char *p; int k = 0; size_t pos = 0, len, xf;
+    if (!x || x->type != GC_STR) continue;
+    strncpy(text, gx_grid_str(g, x->str), sizeof text - 1); text[sizeof text - 1] = 0; xf = x->xf;
+    len = strlen(text); p = text;
+    for (;;) {
+      size_t n = 0; int last;
+      if (delims) {
+        if (*p == '"') {                                    /* quoted: delimiters inside are text */
+          for (p++; *p && !(*p == '"' && p[1] != '"'); p++) { if (*p == '"') p++; part[n++] = *p; }
+          if (*p) p++;
+        }
+        while (*p && !strchr(delims, *p)) part[n++] = *p++;
+        last = !*p;
+        if (!last) { if (*p == ' ') while (p[1] == ' ') p++; p++; }
+      } else {
+        size_t end = k < nw && widths[k] > (int)pos && (size_t)widths[k] < len ? (size_t)widths[k] : len;
+        n = end - pos; memcpy(part, text + pos, n); pos = end; last = pos >= len;
+      }
+      part[n] = 0;
+      if (col + k >= GX_MAX_COLS) return -1;
+      if (!dry) {
+        gx_u16 c = (gx_u16)(col + k); gx_gcell *y; int rc;
+        if (part[0] == '=' || part[0] == '\'') rc = gx_grid_set_string(g, sh, r, c, part);
+        else rc = gx_grid_set_input(g, sh, r, c, part);
+        if (rc) return -1;
+        if (!k && (y = gx_sheet_cell(sh, r, c)) != NULL && !y->xf) y->xf = (gx_u32)xf;
+      }
+      k++;
+      if (last) break;
+    }
+    if (k > widest) widest = k;
+  }
+  if (!dry && widest) gx_grid_recalc(g);
+  return widest;
+}
+
+/* ---------- data validation ---------- */
+enum { DV_WHOLE, DV_DECIMAL, DV_LIST, DV_DATE, DV_TIME, DV_LENGTH, DV_CUSTOM };
+static const char *const DVNAME[] = {"whole", "decimal", "list", "date", "time", "length", "custom"};
+static int dv_number(int type, const char *s, size_t n, double *out) {
+  char b[32]; char *end; long h, m, sec = 0;
+  while (n && *s == ' ') { s++; n--; }
+  while (n && s[n - 1] == ' ') n--;
+  if (!n || n >= sizeof b) return 0;
+  memcpy(b, s, n); b[n] = 0;
+  if (type == DV_DATE && gx_date_serial(b, out)) return 1;
+  if (type == DV_TIME && strchr(b, ':')) {
+    h = strtol(b, &end, 10); if (*end != ':') return 0;
+    m = strtol(end + 1, &end, 10); if (*end == ':') sec = strtol(end + 1, &end, 10);
+    if (*end || h < 0 || h > 23 || m < 0 || m > 59 || sec < 0 || sec > 59) return 0;
+    *out = (h * 3600L + m * 60L + sec) / 86400.0; return 1;
+  }
+  *out = strtod(b, &end); return !*end;
+}
+/* The condition of a rule without its prompt and message. Returns the type, or -1. */
+static int dv_split(const char *rule, char *cond, size_t cap) {
+  int t; size_t n = 0; const char *p;
+  for (t = 0; t < 7; t++) { n = strlen(DVNAME[t]); if (!strncmp(rule, DVNAME[t], n) && rule[n] == ' ') break; }
+  if (t == 7) return -1;
+  for (p = rule + n; *p == ' '; p++) ;
+  for (n = 0; *p && n < cap - 1; p++) { if (*p == ' ' && (p[1] == '?' || p[1] == '!') && (p[2] == ' ' || !p[2])) break; cond[n++] = *p; }
+  while (n && cond[n - 1] == ' ') n--;
+  cond[n] = 0;
+  return n ? t : -1;
+}
+/* "a..b", "not a..b", ">=x", "<=x", "<>x", ">x", "<x", "=x". have == NULL: only check the syntax. */
+static int dv_range(int type, const char *cond, const double *have) {
+  const char *dots; double a, b; int neg = 0, op = 0, hit;
+  if (!strncmp(cond, "not ", 4)) { neg = 1; cond += 4; }
+  if ((dots = strstr(cond, "..")) != NULL) {
+    if (!dv_number(type, cond, (size_t)(dots - cond), &a) || !dv_number(type, dots + 2, strlen(dots + 2), &b)) return -1;
+    hit = have && *have >= a && *have <= b;
+  } else {
+    if (!strncmp(cond, ">=", 2)) { op = 1; cond += 2; }
+    else if (!strncmp(cond, "<=", 2)) { op = 2; cond += 2; }
+    else if (!strncmp(cond, "<>", 2)) { op = 3; cond += 2; }
+    else if (*cond == '>') { op = 4; cond++; }
+    else if (*cond == '<') { op = 5; cond++; }
+    else if (*cond == '=') cond++;
+    else return -1;
+    if (!dv_number(type, cond, strlen(cond), &a)) return -1;
+    if (!have) return 1;
+    hit = op == 1 ? *have >= a : op == 2 ? *have <= a : op == 3 ? *have != a : op == 4 ? *have > a : op == 5 ? *have < a : *have == a;
+  }
+  return have ? neg ? !hit : hit : 1;
+}
+gx_dval *gx_sheet_dval_at(const gx_sheet *sh, gx_u32 row, gx_u16 col) {
+  gx_u32 i;
+  for (i = sh->ndvals; i--;) { gx_dval *v = &sh->dvals[i]; if (row >= v->r1 && row <= v->r2 && col >= v->c1 && col <= v->c2) return v; }
+  return NULL;
+}
+int gx_grid_set_dval(gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2, const char *rule) {
+  static char cond[80]; gx_dval *np, *v; gx_u32 i, keep; int t, none = !*rule || !strcmp(rule, "any");
+  if (r2 < r1 || c2 < c1 || strlen(rule) >= sizeof v->rule) return GX_E_FORMAT;
+  if (!none) {
+    t = dv_split(rule, cond, sizeof cond);
+    if (t < 0 || (t == DV_CUSTOM && (cond[0] != '=' || !cond[1])) || (t != DV_CUSTOM && t != DV_LIST && dv_range(t, cond, NULL) < 0)) return GX_E_FORMAT;
+  }
+  for (i = 0, keep = 0; i < sh->ndvals; i++) {           /* drop rules wholly inside the new area */
+    const gx_dval *o = &sh->dvals[i];
+    if (o->r1 >= r1 && o->r2 <= r2 && o->c1 >= c1 && o->c2 <= c2) continue;
+    if (none && overlaps(r1, c1, r2, c2, o->r1, o->c1, o->r2, o->c2)) continue;      /* shortcut: clearing part of a rule removes all of it */
+    sh->dvals[keep++] = *o;
+  }
+  sh->ndvals = keep;
+  if (none) return GX_OK;
+  if (sh->ndvals >= 256) return GX_E_LIMIT;
+  np = (gx_dval *)gx_realloc(sh->dvals, (sh->ndvals + 1) * (gx_u32)sizeof(gx_dval)); if (!np) return GX_E_NOMEM;
+  sh->dvals = np; v = &np[sh->ndvals++]; memset(v, 0, sizeof *v);
+  v->r1 = r1; v->c1 = c1; v->r2 = r2; v->c2 = c2; strcpy(v->rule, rule);
+  return GX_OK;
+}
+#define DV_ROW (GX_MAX_ROWS - 1u)
+#define DV_COL (GX_MAX_COLS - 1u)
+int gx_grid_dval_ok(gx_grid *g, gx_sheet *sh, gx_u32 row, gx_u16 col) {
+  static char cond[80], text[128], item[128];
+  const gx_dval *v = gx_sheet_dval_at(sh, row, col); const gx_gcell *x = gx_sheet_cell(sh, row, col);
+  int t; double d; gx_u8 ct;
+  if (!v || !x || x->type == GC_BLANK || (t = dv_split(v->rule, cond, sizeof cond)) < 0) return 1;
+  ct = x->type == GC_FORMULA ? x->ctype : x->type;
+  d = x->type == GC_FORMULA ? x->cnum : x->num;
+  shown(g, sh, row, col, text, sizeof text);
+  if (t == DV_CUSTOM) {                                    /* the formula is written for the top left cell of the area */
+    gx_gcell *s; int ep, pass = 0; gx_u32 dr = row - v->r1; long dc = (long)col - (long)v->c1;
+    if (gx_grid_set_formula(g, sh, DV_ROW, DV_COL, cond + 1, &ep)) return 1;
+    gx_grid_move_refs(g, gx_sheet_cell(sh, DV_ROW, DV_COL), (long)dr, dc);
+    gx_grid_recalc(g);
+    s = gx_sheet_cell(sh, DV_ROW, DV_COL);
+    if (s) pass = (s->ctype == GC_BOOL || s->ctype == GC_NUM) && s->cnum != 0;
+    gx_sheet_clear(sh, DV_ROW, DV_COL);
+    gx_grid_recalc(g);
+    return pass;
+  }
+  if (t == DV_LIST) {
+    const char *p = cond; gx_u32 r1, r2, r; gx_u16 c1, c2, c; char *colon, *q, *o; const gx_name *n;
+    if (*p == '=') {                                       /* a range on this sheet, or a name */
+      const gx_sheet *from = sh;
+      strcpy(item, p + 1); colon = strchr(item, ':'); if (colon) *colon = 0;
+      if (!colon && (n = gx_grid_name(g, item)) != NULL) { from = g->sheets[n->sheet]; r1 = n->r1; c1 = n->c1; r2 = n->r2; c2 = n->c2; }
+      else {
+        for (q = o = item; *q; q++) if (*q != '$') *o++ = *q;
+        *o = 0;
+        if (colon) { for (q = o = colon + 1; *q; q++) if (*q != '$') *o++ = *q; *o = 0; }
+        if (gx_grid_parse_ref(item, &r1, &c1) || gx_grid_parse_ref(colon ? colon + 1 : item, &r2, &c2)) return 1; }
+      for (r = r1; r <= r2; r++) for (c = c1; c <= c2; c++) { shown(g, from, r, c, item, sizeof item); if (!ci_cmp(item, text)) return 1; }
+      return 0;
+    }
+    for (;;) {
+      const char *end = strchr(p, ','); size_t n2 = end ? (size_t)(end - p) : strlen(p);
+      while (n2 && *p == ' ') { p++; n2--; }
+      while (n2 && p[n2 - 1] == ' ') n2--;
+      memcpy(item, p, n2); item[n2] = 0;
+      if (!ci_cmp(item, text)) return 1;
+      if (!end) return 0;
+      p = end + 1;
+    }
+  }
+  if (t == DV_LENGTH) d = (double)strlen(text);
+  else if (ct != GC_NUM || (t == DV_WHOLE && d != floor(d))) return 0;
+  return dv_range(t, cond, &d) == 1;
+}
+
+/* ---------- document properties: the ancillary "meta" chunk ---------- */
+static const gx_node *meta_node(const gx_grid *g) { const gx_node *n; for (n = g->c.extras; n; n = n->next) if (!memcmp(n->tag, "meta", 4)) return n; return NULL; }
+void gx_grid_get_meta(const gx_grid *g, char *title, char *author) {
+  const gx_node *n = meta_node(g); gx_rbuf r;
+  title[0] = 0; author[0] = 0;
+  if (!n) return;
+  gx_rb_init(&r, n->data, n->len);
+  if (!gx_rb_pstr(&r, title, 64)) gx_rb_pstr(&r, author, 64);
+}
+int gx_grid_set_meta(gx_grid *g, const char *title, const char *author) {
+  static char skip[256]; gx_node *n = (gx_node *)meta_node(g); gx_wbuf w; gx_rbuf r; int i, rc;
+  gx_wb_init(&w); gx_wb_pstr(&w, title); gx_wb_pstr(&w, author);
+  if (n) {                                                  /* keep the dates and id that follow */
+    gx_rb_init(&r, n->data, n->len);
+    gx_rb_pstr(&r, skip, sizeof skip); gx_rb_pstr(&r, skip, sizeof skip);
+    if (!r.err) gx_wb_bytes(&w, r.p + r.pos, r.len - r.pos);
+  } else {
+    for (i = 0; i < 24; i++) gx_wb_u8(&w, 0);               /* created, modified, document id */
+    n = gx_node_new("meta", 0);
+    if (!n) { gx_wb_free(&w); return GX_E_NOMEM; }
+    gx_node_append(&g->c.extras, n);
+  }
+  rc = w.err ? w.err : gx_node_set(n, w.p, w.len);
+  gx_wb_free(&w);
+  return rc;
 }
