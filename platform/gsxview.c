@@ -2655,11 +2655,12 @@ static void CreateStyle(void) {
   dirty = 1; CaretOn();
 }
 static void ModifyStyleId(int id) {
-  static char look[FIND_MAX + 1]; char now[80]; int keep = askMax;
-  gx_style_describe(doc, id, now);
-  strncpy(look, now, FIND_MAX); look[FIND_MAX] = 0;
-  if (!AskText("Font size bold italic center red:", look)) return;
+  static char look[80]; int keep = askMax, ok1;
+  gx_style_describe(doc, id, look);
+  askMax = 70;
+  ok1 = AskText("Font size bold italic center red:", look);
   askMax = keep;
+  if (!ok1) return;
   if (gx_style_modify(doc, id, look) != GX_OK) { Ask("A word there is not understood.", "OK", NULL); return; }
   RefreshAll(); CaretOn();
 }
@@ -2892,7 +2893,7 @@ static void DateLine(char *out, const char *label, gx_u32 t) {
 }
 static void Properties(void) {
   static const char *label[5] = { "Title", "Author", "Subject", "Keywords", "Comments" };
-  static char buf[FIND_MAX + 1];
+  static char buf[128];
   if (!Editable()) return;
   for (;;) {
     gx_meta m; char line[96]; char *field[5]; int size[5], k, keep; gx_u32 words, chars, pars;
@@ -2908,8 +2909,8 @@ static void Properties(void) {
     k = Pick();
     if (k < 0) break;
     if (k > 4) continue;
-    strncpy(buf, field[k], FIND_MAX); buf[FIND_MAX] = 0;
-    keep = askMax; askMax = size[k] < FIND_MAX ? size[k] : FIND_MAX;
+    strcpy(buf, field[k]);
+    keep = askMax; askMax = size[k];
     if (AskText(label[k], buf)) {
       strcpy(field[k], buf);
       if (!m.created) m.created = (gx_u32)time(NULL);
