@@ -2852,30 +2852,32 @@ static void FindPrevious(void) {
   SetCaret((gx_u32)at, 0); SetCaret((gx_u32)at + n, 1);
   StartDrawing(docWindow); DrawContents();
 }
-static void DoReplace(void) {                  /* one at a time: replace the found text, show the next */
-  gx_u32 n, m, lo;
+static void DoReplace(void) {                  /* one at a time, once around the document from the caret */
+  gx_u32 n, m, from, origin; long at; int r, wrapped = 0, seen = 0;
   if (!Editable() || cellStory) return;
   if (!AskText("Find:", findText) || !findText[0] || !AskText("Replace with:", replText)) return;
   n = (gx_u32)strlen(findText); m = (gx_u32)strlen(replText);
+  from = origin = SelLo();
   for (;;) {
-    int r;
-    lo = SelLo();
-    if (SelHi() - lo != n || gx_story_find(doc->body, lo, findText, n, 0) != (long)lo) {
-      FindNext();
-      lo = SelLo();
-      if (SelHi() - lo != n || gx_story_find(doc->body, lo, findText, n, 0) != (long)lo) { Ask("No match.", "OK", NULL); break; }
-    }
+    at = gx_story_find(doc->body, from, findText, n, 0);
+    if (at < 0 && !wrapped) { wrapped = 1; from = 0; continue; }
+    if (at < 0 || (wrapped && (gx_u32)at >= origin)) break;
+    seen = 1;
+    SetCaret((gx_u32)at, 0); SetCaret((gx_u32)at + n, 1);
+    StartDrawing(docWindow); DrawContents();
     r = Ask("Replace this one?", "Replace", "Skip");
     if (!r) break;
+    from = (gx_u32)at + n;
     if (r == 1) {
       CaretOff();
-      if (gx_story_delete(doc->body, lo, n) != GX_OK) break;
-      if (m && gx_story_insert(doc->body, lo, replText, m) == GX_OK) gx_story_undo_join(doc->body);
-      caret = anchor = lo + m; RefreshAll();
+      if (gx_story_delete(doc->body, (gx_u32)at, n) != GX_OK) break;
+      if (m && gx_story_insert(doc->body, (gx_u32)at, replText, m) == GX_OK) gx_story_undo_join(doc->body);
+      caret = anchor = (gx_u32)at + m; NoteEdit((gx_u32)at, (int)m - (int)n); RefreshAll();
+      from = (gx_u32)at + m;
+      if ((gx_u32)at < origin) origin = origin + m - n;
     }
-    FindNext();
-    if (SelLo() == SelHi()) break;
   }
+  if (!seen) Ask("No match.", "OK", NULL);
   CaretOn();
 }
 static void PasteSpecial(void) {
@@ -3161,7 +3163,7 @@ int main(void) {
       case keyDownEvt:
       case autoKeyEvt:  TypeKey((int)(lastEvent.message & 0xFF), lastEvent.modifiers); break;
       default:
-        if (docWindow && Editable() && anchor == caret) {           /* blink the caret about twice a second */
+        if (docWindow && Editable() && anchor == caret && !blk) {   /* blink the caret about twice a second */
           LongWord now = TickCount();
           if (now - lastBlink >= 30) { lastBlink = now; if (caretShown) CaretOff(); else CaretOn(); }
         }
