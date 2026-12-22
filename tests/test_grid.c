@@ -90,6 +90,34 @@ static void test_sheets_and_unparse(void) {
   CHECK(gx_grid_set_formula(G, S(), 1, 0, "A0", &ep) != 0); CHECK(gx_grid_set_formula(G, S(), 1, 0, "IV1+IW1", &ep) != 0);
   gx_grid_free(G);
 }
+/* evaluate one formula over a small fixed table and compare its displayed text */
+static void FX(const char *f, const char *want) {
+  F("H1", f); gx_grid_recalc(G);
+  if (strcmp(disp("H1"), want)) printf("  %s -> %s, want %s\n", f, disp("H1"), want);
+  CHECK(!strcmp(disp("H1"), want));
+}
+static void test_func_set_a(void) {
+  G = gx_grid_new();
+  IN("A1", "apple"); IN("A2", "pear"); IN("A3", "apple"); IN("A4", "plum");
+  IN("B1", "10"); IN("B2", "20"); IN("B3", "30"); IN("B4", "40");
+  IN("C1", "1"); IN("C2", "2"); IN("C3", "3"); IN("C4", "4");
+  FX("SUMIF(A1:A4,\"apple\",B1:B4)", "40"); FX("SUMIF(B1:B4,\">15\")", "90"); FX("SUMIF(A1:A4,\"p*\",B1:B4)", "60");
+  FX("SUMIFS(B1:B4,A1:A4,\"apple\",C1:C4,\">1\")", "30"); FX("SUMPRODUCT(B1:B4,C1:C4)", "300");
+  FX("COUNTIF(A1:A4,\"APPLE\")", "2"); FX("COUNTIF(B1:B4,20)", "1"); FX("COUNTIF(A1:A4,\"<>apple\")", "2"); FX("COUNTIFS(B1:B4,\">=20\",C1:C4,\"<4\")", "2");
+  FX("COUNTBLANK(B1:B6)", "2"); FX("AVERAGEIF(A1:A4,\"apple\",B1:B4)", "20"); FX("AVERAGEIF(A1:A4,\"kiwi\",B1:B4)", "#DIV/0!");
+  FX("CEILING(2.1,1)", "3"); FX("CEILING(-2.5,-2)", "-4"); FX("FLOOR(2.9,0.5)", "2.5"); FX("ROUNDUP(3.141,2)", "3.15"); FX("ROUNDDOWN(-3.149,2)", "-3.14"); FX("TRUNC(-8.9)", "-8"); FX("TRUNC(8.987,1)", "8.9");
+  FX("EXP(0)", "1"); FX("LN(1)", "0"); FX("LOG(8,2)", "3"); FX("LOG(100)", "2"); FX("LOG10(1000)", "3"); FX("LN(0)", "#NUM!"); FX("EVEN(1.5)", "2"); FX("EVEN(-3)", "-4"); FX("ODD(2)", "3"); FX("ODD(0)", "1");
+  FX("INT(RAND())", "0"); FX("RANDBETWEEN(5,5)", "5"); FX("RANDBETWEEN(2,1)", "#NUM!");
+  FX("TRUE()", "TRUE"); FX("FALSE()", "FALSE"); FX("IFS(B1>100,1,B1>5,2)", "2"); FX("IFS(FALSE,1)", "#N/A"); FX("XOR(TRUE,TRUE,TRUE)", "TRUE");
+  FX("MEDIAN(B1:B4)", "25"); FX("MEDIAN(3,1,2)", "2"); FX("MODE(1,2,2,3)", "2"); FX("MODE(1,2,3)", "#N/A"); FX("LARGE(B1:B4,2)", "30"); FX("SMALL(B1:B4,1)", "10"); FX("LARGE(B1:B4,9)", "#NUM!");
+  FX("RANK(30,B1:B4)", "2"); FX("RANK(30,B1:B4,1)", "3"); FX("ROUND(STDEV(2,4,4,4,5,5,7,9),4)", "2.1381"); FX("ROUND(VAR(B1:B4),4)", "166.6667"); FX("STDEV(1)", "#DIV/0!");
+  FX("FIND(\"p\",\"apple\")", "2"); FX("FIND(\"P\",\"apple\")", "#VALUE!"); FX("SEARCH(\"P?E\",\"apple\")", "3"); FX("SEARCH(\"p\",\"apple\",3)", "3");
+  FX("SUBSTITUTE(\"a-b-c\",\"-\",\"+\")", "a+b+c"); FX("SUBSTITUTE(\"a-b-c\",\"-\",\"+\",2)", "a-b+c"); FX("REPLACE(\"abcdef\",2,3,\"X\")", "aXef");
+  FX("TEXT(3.14159,\"0.00\")", "3.14"); FX("VALUE(\" 42 \")", "42"); FX("VALUE(\"x\")", "#VALUE!"); FX("REPT(\"ab\",3)", "ababab"); FX("EXACT(\"a\",\"A\")", "FALSE");
+  FX("PROPER(\"jOHN o'neil 2nd\")", "John O'Neil 2Nd"); FX("CHAR(65)", "A"); FX("CODE(\"A\")", "65"); FX("CODE(CHAR(200))", "200"); FX("T(B1)", ""); FX("T(A1)", "apple");
+  FX("ROUNDUP(1,1E+300)", "1"); FX("LEFT(\"ab\",1E+120)", "ab");
+  gx_grid_free(G);
+}
 static void test_numfmt(void) {
   CHECK(!strcmp(numf("General", 0.1 + 0.2), "0.3")); CHECK(!strcmp(numf("General", 1234567), "1234567")); CHECK(!strcmp(numf("General", -0.5), "-0.5"));
   CHECK(!strcmp(numf("0", 2.5), "3")); CHECK(!strcmp(numf("0", -2.5), "-3")); CHECK(!strcmp(numf("0.00", 1.005), "1.01")); CHECK(!strcmp(numf("0.00", 0.0), "0.00"));
@@ -161,4 +189,4 @@ static void test_hostile(void) {
   }
   gx_wb_free(&w); CHECK(1);
 }
-int main(void) { RUN(test_arith); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }
+int main(void) { RUN(test_arith); RUN(test_func_set_a); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }

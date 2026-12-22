@@ -11,7 +11,7 @@ Nothing from ORCA is read or copied; this only emits our own sources.
 import argparse, os, re, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CORE = ["gsx_base", "gsx_story", "gsx_common", "gsx_word", "gsx_layout", "gsx_grid", "gsx_formula", "gsx_deck"]
+CORE = ["gsx_base", "gsx_story", "gsx_common", "gsx_word", "gsx_layout", "gsx_grid", "gsx_formula", "gsx_func", "gsx_deck"]
 
 
 def pname(fn):
@@ -23,7 +23,7 @@ def pname(fn):
 
 
 SEGS = {"gsx_base": "GXBASE", "gsx_story": "GXSTORY", "gsx_common": "GXCOMMON", "gsx_word": "GXWORD",
-        "gsx_layout": "GXLAYOUT", "gsx_grid": "GXGRID", "gsx_formula": "GXFORMULA", "gsx_deck": "GXDECK", "gsxsmoke": "GXSMOKE", "gsxview": "GXVIEW", "gsxgrid": "GXGRIDUI", "gsxslides": "GXSLIDES", "gsxoffice": "GXOFFICE", "test_word": "GXTWORD", "test_grid": "GXTGRID", "test_deck": "GXTDECK", "test_layout_update": "GXTLAYUP"}
+        "gsx_layout": "GXLAYOUT", "gsx_grid": "GXGRID", "gsx_formula": "GXFORMULA", "gsx_func": "GXFUNC", "gsx_deck": "GXDECK", "gsxsmoke": "GXSMOKE", "gsxview": "GXVIEW", "gsxgrid": "GXGRIDUI", "gsxslides": "GXSLIDES", "gsxoffice": "GXOFFICE", "test_word": "GXTWORD", "test_grid": "GXTGRID", "test_deck": "GXTDECK", "test_layout_update": "GXTLAYUP"}
 SPLIT = {"gsx_grid": 2, "gsx_formula": 2}      # object code per file is ~50-60 KB; a segment may not pass 64 KB
 
 

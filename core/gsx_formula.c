@@ -4,17 +4,18 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* tokens */
-enum { T_NUM = 1, T_STR = 2, T_REF = 3, T_RANGE = 4, T_FUNC = 5, T_FUNCN = 6, T_SHEET = 7, T_BOOL = 8, T_MISSING = 9, T_ERR = 10,
-       T_ADD = 0x10, T_SUB, T_MUL, T_DIV, T_POW, T_CAT, T_EQ, T_NE, T_LT, T_LE, T_GT, T_GE, T_NEG, T_PCT, T_POS };
-
 typedef struct { const char *name; gx_u16 id; int minargs, maxargs; } FuncDef;
 static const FuncDef FUNCS[] = {
   {"SUM",1,1,-1},{"AVERAGE",2,1,-1},{"MIN",3,1,-1},{"MAX",4,1,-1},{"COUNT",5,1,-1},{"COUNTA",6,1,-1},{"IF",7,2,3},{"AND",8,1,-1},
   {"OR",9,1,-1},{"NOT",10,1,1},{"ROUND",11,2,2},{"ABS",12,1,1},{"INT",13,1,1},{"MOD",14,2,2},{"SQRT",15,1,1},{"POWER",16,2,2},
   {"LEN",17,1,1},{"UPPER",18,1,1},{"LOWER",19,1,1},{"LEFT",20,1,2},{"RIGHT",21,1,2},{"MID",22,3,3},{"CONCAT",23,1,-1},
   {"CONCATENATE",23,1,-1},{"TRIM",24,1,1},{"SIGN",25,1,1},{"PRODUCT",26,1,-1},{"ISNUMBER",27,1,1},{"ISBLANK",28,1,1},
-  {"IFERROR",29,2,2},{"VLOOKUP",30,3,4},{"PI",32,0,0}
+  {"IFERROR",29,2,2},{"VLOOKUP",30,3,4},{"PI",32,0,0},
+  {"SUMIF",40,2,3},{"SUMIFS",41,3,-1},{"SUMPRODUCT",42,1,-1},{"CEILING",43,1,2},{"FLOOR",44,1,2},{"ROUNDUP",45,2,2},{"ROUNDDOWN",46,2,2},{"TRUNC",47,1,2},
+  {"EXP",48,1,1},{"LN",49,1,1},{"LOG",50,1,2},{"LOG10",51,1,1},{"RAND",52,0,0},{"RANDBETWEEN",53,2,2},{"EVEN",54,1,1},{"ODD",55,1,1},{"TRUE",56,0,0},{"FALSE",57,0,0},
+  {"IFS",58,2,-1},{"XOR",59,1,-1},{"COUNTIF",60,2,2},{"COUNTIFS",61,2,-1},{"COUNTBLANK",62,1,1},{"AVERAGEIF",63,2,3},{"MEDIAN",64,1,-1},{"MODE",65,1,-1},
+  {"LARGE",66,2,2},{"SMALL",67,2,2},{"RANK",68,2,3},{"STDEV",69,1,-1},{"VAR",70,1,-1},{"FIND",71,2,3},{"SEARCH",72,2,3},{"SUBSTITUTE",73,3,4},{"REPLACE",74,4,4},
+  {"TEXT",75,2,2},{"VALUE",76,1,1},{"REPT",77,2,2},{"EXACT",78,2,2},{"PROPER",79,1,1},{"CHAR",80,1,1},{"CODE",81,1,1},{"T",82,1,1}
 };
 #define NFUNCS (sizeof FUNCS / sizeof FUNCS[0])
 static const FuncDef *func_by_name(const char *n) { size_t i; for (i = 0; i < NFUNCS; i++) if (!strcmp(FUNCS[i].name, n)) return &FUNCS[i]; return NULL; }
@@ -234,34 +235,30 @@ out:
 }
 
 /* ================= evaluate ================= */
-enum { V_BLANK, V_NUM, V_STR, V_BOOL, V_ERR, V_RANGE };
-typedef struct { gx_u8 t; double n; const char *s; gx_u8 err; gx_u8 sheet; gx_u32 r1, r2; gx_u16 c1, c2; } V;
-typedef struct { gx_grid *g; char **arena; gx_u32 narena, caparena; int depth; } E;
-
-static V v_num(double n) { V v; memset(&v, 0, sizeof v); v.t = V_NUM; v.n = n; return v; }
-static V v_err(gx_u8 e) { V v; memset(&v, 0, sizeof v); v.t = V_ERR; v.err = e; return v; }
-static V v_bool(int b) { V v; memset(&v, 0, sizeof v); v.t = V_BOOL; v.n = b ? 1 : 0; return v; }
-static V v_blank(void) { V v; memset(&v, 0, sizeof v); return v; }
-static V v_str(E *e, const char *s) {
-  V v; char *d; memset(&v, 0, sizeof v); v.t = V_STR;
+gx_val v_num(double n) { gx_val v; memset(&v, 0, sizeof v); v.t = V_NUM; v.n = n; return v; }
+gx_val v_err(gx_u8 e) { gx_val v; memset(&v, 0, sizeof v); v.t = V_ERR; v.err = e; return v; }
+gx_val v_bool(int b) { gx_val v; memset(&v, 0, sizeof v); v.t = V_BOOL; v.n = b ? 1 : 0; return v; }
+gx_val v_blank(void) { gx_val v; memset(&v, 0, sizeof v); return v; }
+gx_val v_str(gx_ectx *e, const char *s) {
+  gx_val v; char *d; memset(&v, 0, sizeof v); v.t = V_STR;
   d = gx_strdup(s); if (!d) return v_err(GE_VALUE);
   if (e->narena == e->caparena) { gx_u32 nc = e->caparena ? e->caparena * 2 : 16; char **np = (char **)gx_realloc(e->arena, nc * (gx_u32)sizeof(char *)); if (!np) { gx_free(d); return v_err(GE_VALUE); } e->arena = np; e->caparena = nc; }
   e->arena[e->narena++] = d; v.s = d; return v;
 }
-static V eval_cell(E *e, gx_u32 sheet, gx_u32 row, gx_u16 col);
-static V cell_value(E *e, gx_u32 sheet, gx_u32 row, gx_u16 col) { return eval_cell(e, sheet, row, col); }
+static gx_val eval_cell(gx_ectx *e, gx_u32 sheet, gx_u32 row, gx_u16 col);
+gx_val cell_value(gx_ectx *e, gx_u32 sheet, gx_u32 row, gx_u16 col) { return eval_cell(e, sheet, row, col); }
 
-static V run_tokens(E *e, gx_u32 sheet, const gx_u8 *tok, gx_u32 n);
+static gx_val run_tokens(gx_ectx *e, gx_u32 sheet, const gx_u8 *tok, gx_u32 n);
 
-static V eval_cell(E *e, gx_u32 sheet, gx_u32 row, gx_u16 col) {
-  gx_gcell *c; V v;
+static gx_val eval_cell(gx_ectx *e, gx_u32 sheet, gx_u32 row, gx_u16 col) {
+  gx_gcell *c; gx_val v;
   if (sheet >= e->g->nsheets) return v_err(GE_REF);
   c = gx_sheet_cell(e->g->sheets[sheet], row, col);
   if (!c) return v_blank();
   switch (c->type) {
     case GC_NUM: return v_num(c->num);
     case GC_BOOL: return v_bool(c->num != 0);
-    case GC_STR: { V s; memset(&s, 0, sizeof s); s.t = V_STR; s.s = gx_grid_str(e->g, c->str); return s; }
+    case GC_STR: { gx_val s; memset(&s, 0, sizeof s); s.t = V_STR; s.s = gx_grid_str(e->g, c->str); return s; }
     case GC_ERR: return v_err(c->err);
     case GC_FORMULA:
       if (c->vis == 1) return v_err(GE_VALUE);          /* circular reference */
@@ -283,7 +280,7 @@ static V eval_cell(E *e, gx_u32 sheet, gx_u32 row, gx_u16 col) {
       switch (c->ctype) {
         case GC_NUM: return v_num(c->cnum);
         case GC_BOOL: return v_bool(c->cnum != 0);
-        case GC_STR: { V s; memset(&s, 0, sizeof s); s.t = V_STR; s.s = gx_grid_str(e->g, c->cstr); return s; }
+        case GC_STR: { gx_val s; memset(&s, 0, sizeof s); s.t = V_STR; s.s = gx_grid_str(e->g, c->cstr); return s; }
         case GC_ERR: return v_err(c->cerr);
         default: return v_blank();
       }
@@ -291,12 +288,12 @@ static V eval_cell(E *e, gx_u32 sheet, gx_u32 row, gx_u16 col) {
   return v_blank();
 }
 
-static V to_scalar(E *e, V v) {      /* single-cell ranges collapse; others -> #VALUE! */
+gx_val to_scalar(gx_ectx *e, gx_val v) {      /* single-cell ranges collapse; others -> #VALUE! */
   if (v.t != V_RANGE) return v;
   if (v.r1 == v.r2 && v.c1 == v.c2) return cell_value(e, v.sheet, v.r1, v.c1);
   return v_err(GE_VALUE);
 }
-static int to_num(E *e, V v, double *out, gx_u8 *err) {
+int to_num(gx_ectx *e, gx_val v, double *out, gx_u8 *err) {
   v = to_scalar(e, v);
   switch (v.t) {
     case V_NUM: case V_BOOL: *out = v.n; return 1;
@@ -307,7 +304,7 @@ static int to_num(E *e, V v, double *out, gx_u8 *err) {
   }
   *err = GE_VALUE; return 0;
 }
-static const char *to_str(E *e, V v, char *buf, size_t cap, gx_u8 *err) {
+const char *to_str(gx_ectx *e, gx_val v, char *buf, size_t cap, gx_u8 *err) {
   v = to_scalar(e, v);
   switch (v.t) {
     case V_STR: return v.s;
@@ -319,13 +316,13 @@ static const char *to_str(E *e, V v, char *buf, size_t cap, gx_u8 *err) {
   *err = GE_VALUE; return NULL;
 }
 static int utf8_len(const char *s) { int n = 0; for (; *s; s++) if (((gx_u8)*s & 0xC0) != 0x80) n++; return n; }
-static const char *utf8_adv(const char *s, int n) { while (n > 0 && *s) { s++; while (((gx_u8)*s & 0xC0) == 0x80) s++; n--; } return s; }
-static int ci_cmp(const char *a, const char *b) {
+const char *utf8_adv(const char *s, int n) { while (n > 0 && *s) { s++; while (((gx_u8)*s & 0xC0) == 0x80) s++; n--; } return s; }
+int ci_cmp(const char *a, const char *b) {
   for (;; a++, b++) { int x = (gx_u8)*a, y = (gx_u8)*b; if (x >= 'A' && x <= 'Z') x += 32; if (y >= 'A' && y <= 'Z') y += 32; if (x != y) return x < y ? -1 : 1; if (!x) return 0; }
 }
 
-static int rank(V v) { return v.t == V_NUM ? 0 : v.t == V_STR ? 1 : v.t == V_BOOL ? 2 : 0; }
-static V compare(E *e, int op, V a, V b) {
+static int rank(gx_val v) { return v.t == V_NUM ? 0 : v.t == V_STR ? 1 : v.t == V_BOOL ? 2 : 0; }
+static gx_val compare(gx_ectx *e, int op, gx_val a, gx_val b) {
   int c;
   a = to_scalar(e, a); b = to_scalar(e, b);
   if (a.t == V_ERR) return a; if (b.t == V_ERR) return b;
@@ -340,7 +337,7 @@ static V compare(E *e, int op, V a, V b) {
 
 typedef struct { double sum, prod, mn, mx; gx_u32 count, counta; gx_u8 err; int haserr; } Agg;
 static void agg_num(Agg *a, double d) { a->sum += d; a->prod *= d; if (!a->count || d < a->mn) a->mn = d; if (!a->count || d > a->mx) a->mx = d; a->count++; }
-static void agg_arg(E *e, Agg *a, V v) {
+static void agg_arg(gx_ectx *e, Agg *a, gx_val v) {
   if (v.t == V_RANGE) {
     gx_sheet *sh; gx_u32 i;
     if (v.sheet >= e->g->nsheets) { a->haserr = 1; a->err = GE_REF; return; }
@@ -348,7 +345,7 @@ static void agg_arg(E *e, Agg *a, V v) {
     for (i = 0; i < sh->ncells; i++) {
       gx_gcell *c = &sh->cells[i];
       if (c->row < v.r1 || c->row > v.r2 || c->col < v.c1 || c->col > v.c2) continue;
-      { V cv = eval_cell(e, v.sheet, c->row, c->col);
+      { gx_val cv = eval_cell(e, v.sheet, c->row, c->col);
         if (cv.t == V_ERR) { if (!a->haserr) { a->haserr = 1; a->err = cv.err; } continue; }
         if (cv.t != V_BLANK) a->counta++;
         if (cv.t == V_NUM) agg_num(a, cv.n); }
@@ -368,7 +365,7 @@ static double round_half_away(double x, int digits) {
   return y / f;
 }
 
-static V call_func(E *e, gx_u16 id, V *a, int n) {
+static gx_val call_func(gx_ectx *e, gx_u16 id, gx_val *a, int n) {
   double d, d2; gx_u8 er = 0; char b1[64], b2[64]; const char *s1, *s2;
   switch (id) {
     case 1: case 2: case 3: case 4: case 5: case 6: case 26: {
@@ -385,71 +382,72 @@ static V call_func(E *e, gx_u16 id, V *a, int n) {
         default: return v_num(ag.count ? ag.prod : 0);
       }
     }
-    case 7: { V c = to_scalar(e, a[0]); if (c.t == V_ERR) return c; if (!to_num(e, c, &d, &er)) return v_err(er);
+    case 7: { gx_val c = to_scalar(e, a[0]); if (c.t == V_ERR) return c; if (!to_num(e, c, &d, &er)) return v_err(er);
       if (d != 0) return a[1]; if (n > 2) return a[2]; return v_bool(0); }
-    case 8: case 9: { int i, res = (id == 8); for (i = 0; i < n; i++) { V c = to_scalar(e, a[i]); if (c.t == V_ERR) return c; if (!to_num(e, c, &d, &er)) return v_err(er); if (id == 8) res = res && d != 0; else res = res || d != 0; } return v_bool(res); }
+    case 8: case 9: { int i, res = (id == 8); for (i = 0; i < n; i++) { gx_val c = to_scalar(e, a[i]); if (c.t == V_ERR) return c; if (!to_num(e, c, &d, &er)) return v_err(er); if (id == 8) res = res && d != 0; else res = res || d != 0; } return v_bool(res); }
     case 10: if (!to_num(e, a[0], &d, &er)) return v_err(er); return v_bool(d == 0);
-    case 11: if (!to_num(e, a[0], &d, &er) || !to_num(e, a[1], &d2, &er)) return v_err(er); return v_num(round_half_away(d, (int)d2));
+    case 11: if (!to_num(e, a[0], &d, &er) || !to_num(e, a[1], &d2, &er)) return v_err(er); if (d2 > 300) return v_num(d); return v_num(round_half_away(d, d2 < -300 ? -300 : (int)d2));
     case 12: if (!to_num(e, a[0], &d, &er)) return v_err(er); return v_num(fabs(d));
     case 13: if (!to_num(e, a[0], &d, &er)) return v_err(er); return v_num(floor(d));
     case 14: if (!to_num(e, a[0], &d, &er) || !to_num(e, a[1], &d2, &er)) return v_err(er); if (d2 == 0) return v_err(GE_DIV0); return v_num(d - d2 * floor(d / d2));
     case 15: if (!to_num(e, a[0], &d, &er)) return v_err(er); if (d < 0) return v_err(GE_NUM); return v_num(sqrt(d));
     case 16: if (!to_num(e, a[0], &d, &er) || !to_num(e, a[1], &d2, &er)) return v_err(er); d = pow(d, d2); return isfinite(d) ? v_num(d) : v_err(GE_NUM);
     case 17: s1 = to_str(e, a[0], b1, sizeof b1, &er); if (!s1) return v_err(er); return v_num(utf8_len(s1));
-    case 18: case 19: { V r; char *p; s1 = to_str(e, a[0], b1, sizeof b1, &er); if (!s1) return v_err(er);
+    case 18: case 19: { gx_val r; char *p; s1 = to_str(e, a[0], b1, sizeof b1, &er); if (!s1) return v_err(er);
       r = v_str(e, s1); if (r.t == V_STR) for (p = (char *)r.s; *p; p++) { if (id == 18 && *p >= 'a' && *p <= 'z') *p -= 32; if (id == 19 && *p >= 'A' && *p <= 'Z') *p += 32; } return r; }
-    case 20: case 21: { int cnt = 1, len; const char *st; V r; char *tmp;
+    case 20: case 21: { int cnt = 1, len; const char *st; gx_val r; char *tmp;
       s1 = to_str(e, a[0], b1, sizeof b1, &er); if (!s1) return v_err(er);
-      if (n > 1) { if (!to_num(e, a[1], &d, &er)) return v_err(er); if (d < 0) return v_err(GE_VALUE); cnt = (int)d; }
+      if (n > 1) { if (!to_num(e, a[1], &d, &er)) return v_err(er); if (d < 0) return v_err(GE_VALUE); cnt = d > 32767 ? 32767 : (int)d; }
       len = utf8_len(s1); if (cnt > len) cnt = len;
       if (id == 20) { st = utf8_adv(s1, cnt); tmp = (char *)gx_alloc((gx_u32)(st - s1) + 1); if (!tmp) return v_err(GE_VALUE); memcpy(tmp, s1, (size_t)(st - s1)); }
       else { st = utf8_adv(s1, len - cnt); tmp = gx_strdup(st); if (!tmp) return v_err(GE_VALUE); }
       r = v_str(e, tmp); gx_free(tmp); return r; }
-    case 22: { int start, cnt, len; const char *st, *en; char *tmp; V r;
+    case 22: { int start, cnt, len; const char *st, *en; char *tmp; gx_val r;
       s1 = to_str(e, a[0], b1, sizeof b1, &er); if (!s1) return v_err(er);
       if (!to_num(e, a[1], &d, &er) || !to_num(e, a[2], &d2, &er)) return v_err(er);
       if (d < 1 || d2 < 0) return v_err(GE_VALUE);
-      start = (int)d - 1; cnt = (int)d2; len = utf8_len(s1); if (start > len) start = len; if (start + cnt > len) cnt = len - start;
+      start = d > 32767 ? 32767 : (int)d - 1; cnt = d2 > 32767 ? 32767 : (int)d2; len = utf8_len(s1); if (start > len) start = len; if (start + cnt > len) cnt = len - start;
       st = utf8_adv(s1, start); en = utf8_adv(st, cnt); tmp = (char *)gx_alloc((gx_u32)(en - st) + 1); if (!tmp) return v_err(GE_VALUE);
       memcpy(tmp, st, (size_t)(en - st)); r = v_str(e, tmp); gx_free(tmp); return r; }
-    case 23: { gx_wbuf w; int i; V r; gx_wb_init(&w);
+    case 23: { gx_wbuf w; int i; gx_val r; gx_wb_init(&w);
       for (i = 0; i < n; i++) { char bb[64]; const char *s = to_str(e, a[i], bb, sizeof bb, &er); if (!s) { gx_wb_free(&w); return v_err(er); } gx_wb_bytes(&w, s, (gx_u32)strlen(s)); }
       gx_wb_u8(&w, 0); r = v_str(e, (const char *)w.p); gx_wb_free(&w); return r; }
-    case 24: { const char *st; size_t len; char *tmp; V r; s1 = to_str(e, a[0], b1, sizeof b1, &er); if (!s1) return v_err(er);
+    case 24: { const char *st; size_t len; char *tmp; gx_val r; s1 = to_str(e, a[0], b1, sizeof b1, &er); if (!s1) return v_err(er);
       st = s1; while (*st == ' ') st++; len = strlen(st); while (len && st[len - 1] == ' ') len--;
       tmp = (char *)gx_alloc((gx_u32)len + 1); if (!tmp) return v_err(GE_VALUE); memcpy(tmp, st, len);
       { size_t i, o = 0; for (i = 0; i < len; i++) { if (tmp[i] == ' ' && o && tmp[o - 1] == ' ') continue; tmp[o++] = tmp[i]; } tmp[o] = 0; }
       r = v_str(e, tmp); gx_free(tmp); return r; }
     case 25: if (!to_num(e, a[0], &d, &er)) return v_err(er); return v_num(d > 0 ? 1 : d < 0 ? -1 : 0);
-    case 27: { V c = to_scalar(e, a[0]); return v_bool(c.t == V_NUM); }
-    case 28: { V c = to_scalar(e, a[0]); return v_bool(c.t == V_BLANK); }
-    case 29: { V c = to_scalar(e, a[0]); return c.t == V_ERR ? a[1] : c; }
+    case 27: { gx_val c = to_scalar(e, a[0]); return v_bool(c.t == V_NUM); }
+    case 28: { gx_val c = to_scalar(e, a[0]); return v_bool(c.t == V_BLANK); }
+    case 29: { gx_val c = to_scalar(e, a[0]); return c.t == V_ERR ? a[1] : c; }
     case 32: return v_num(3.14159265358979323846);
     case 30: {
-      V key = to_scalar(e, a[0]), rng = a[1]; int approx = 1, ci; gx_u32 r, best = 0; int found = 0;
+      gx_val key = to_scalar(e, a[0]), rng = a[1]; int approx = 1, ci; gx_u32 r, best = 0; int found = 0;
       if (key.t == V_ERR) return key;
       if (rng.t != V_RANGE) return v_err(GE_VALUE);
       if (!to_num(e, a[2], &d, &er)) return v_err(er);
-      ci = (int)d; if (ci < 1 || (gx_u32)ci > (gx_u32)(rng.c2 - rng.c1 + 1)) return v_err(GE_REF);
+      if (d < 1 || d > rng.c2 - rng.c1 + 1) return v_err(GE_REF);
+      ci = (int)d;
       if (n > 3) { if (!to_num(e, a[3], &d2, &er)) return v_err(er); approx = d2 != 0; }
       for (r = rng.r1; r <= rng.r2; r++) {
-        V cv = cell_value(e, rng.sheet, r, rng.c1); V cmpv;
+        gx_val cv = cell_value(e, rng.sheet, r, rng.c1); gx_val cmpv;
         if (cv.t == V_BLANK) continue;
         if (cv.t == V_ERR) continue;
         cmpv = compare(e, T_EQ, cv, key);
         if (cmpv.t == V_BOOL && cmpv.n != 0) { best = r; found = 1; break; }
-        if (approx) { V lt = compare(e, T_LE, cv, key); if (lt.t == V_BOOL && lt.n != 0 && rank(cv) == rank(key)) { best = r; found = 1; } else if (lt.t == V_BOOL && lt.n == 0) break; }
+        if (approx) { gx_val lt = compare(e, T_LE, cv, key); if (lt.t == V_BOOL && lt.n != 0 && rank(cv) == rank(key)) { best = r; found = 1; } else if (lt.t == V_BOOL && lt.n == 0) break; }
       }
       if (!found) return v_err(GE_NA);
       return cell_value(e, rng.sheet, best, (gx_u16)(rng.c1 + ci - 1));
     }
   }
   (void)s2; (void)b2;
-  return v_err(GE_NAME);
+  return gx_func_more(e, id, a, n);
 }
 
-static V run_tokens(E *e, gx_u32 sheet, const gx_u8 *tok, gx_u32 n) {
-  V st[96]; int sp = 0; gx_rbuf r; gx_rb_init(&r, tok, n);
+static gx_val run_tokens(gx_ectx *e, gx_u32 sheet, const gx_u8 *tok, gx_u32 n) {
+  gx_val st[96]; int sp = 0; gx_rbuf r; gx_rb_init(&r, tok, n);
   while (!gx_rb_eof(&r)) {
     gx_u8 t = gx_rb_u8(&r); int cur_sheet = -1;
     if (r.err) return v_err(GE_VALUE);
@@ -457,19 +455,19 @@ static V run_tokens(E *e, gx_u32 sheet, const gx_u8 *tok, gx_u32 n) {
     if (sp >= 90) return v_err(GE_VALUE);
     switch (t) {
       case T_NUM: st[sp++] = v_num(gx_rb_f64(&r)); break;
-      case T_STR: { V s; gx_u32 idx = gx_rb_vu(&r); memset(&s, 0, sizeof s); s.t = V_STR; s.s = gx_grid_str(e->g, idx); st[sp++] = s; break; }
+      case T_STR: { gx_val s; gx_u32 idx = gx_rb_vu(&r); memset(&s, 0, sizeof s); s.t = V_STR; s.s = gx_grid_str(e->g, idx); st[sp++] = s; break; }
       case T_BOOL: st[sp++] = v_bool(gx_rb_u8(&r)); break;
       case T_MISSING: st[sp++] = v_blank(); break;
       case T_ERR: st[sp++] = v_err(gx_rb_u8(&r)); break;
       case T_REF: case T_RANGE: {
-        V v; gx_u16 c1 = gx_rb_u16(&r); gx_u32 r1 = gx_rb_u16(&r); gx_u8 f; gx_u16 c2 = c1; gx_u32 r2 = r1;
+        gx_val v; gx_u16 c1 = gx_rb_u16(&r); gx_u32 r1 = gx_rb_u16(&r); gx_u8 f; gx_u16 c2 = c1; gx_u32 r2 = r1;
         f = gx_rb_u8(&r); (void)f;
         if (t == T_RANGE) { c2 = gx_rb_u16(&r); r2 = gx_rb_u16(&r); gx_rb_u8(&r); }
         memset(&v, 0, sizeof v); v.t = V_RANGE; v.sheet = (gx_u8)(cur_sheet >= 0 ? cur_sheet : (int)sheet);
         v.c1 = c1 < c2 ? c1 : c2; v.c2 = c1 < c2 ? c2 : c1; v.r1 = r1 < r2 ? r1 : r2; v.r2 = r1 < r2 ? r2 : r1;
         st[sp++] = v; break; }
       case T_FUNC: case T_FUNCN: {
-        gx_u16 id = 0; int argc; V res; char nm[64];
+        gx_u16 id = 0; int argc; gx_val res; char nm[64];
         if (t == T_FUNC) id = gx_rb_u16(&r); else gx_rb_pstr(&r, nm, sizeof nm);
         argc = gx_rb_u8(&r); if (r.err || argc > sp) return v_err(GE_VALUE);
         if (t == T_FUNCN) res = v_err(GE_NAME); else res = call_func(e, id, &st[sp - argc], argc);
@@ -481,7 +479,7 @@ static V run_tokens(E *e, gx_u32 sheet, const gx_u8 *tok, gx_u32 n) {
         break; }
       default:
         if (t >= T_ADD && t <= T_GE) {
-          V a, b, res; double x, y; gx_u8 er = 0;
+          gx_val a, b, res; double x, y; gx_u8 er = 0;
           if (sp < 2) return v_err(GE_VALUE);
           a = st[sp - 2]; b = st[sp - 1]; sp -= 2;
           if (t >= T_EQ) res = compare(e, t, a, b);
@@ -506,7 +504,7 @@ static V run_tokens(E *e, gx_u32 sheet, const gx_u8 *tok, gx_u32 n) {
 }
 
 int gx_formula_eval_all(gx_grid *g) {
-  E e; gx_u32 s, i; memset(&e, 0, sizeof e); e.g = g;
+  gx_ectx e; gx_u32 s, i; memset(&e, 0, sizeof e); e.g = g;
   for (s = 0; s < g->nsheets; s++) for (i = 0; i < g->sheets[s]->ncells; i++) g->sheets[s]->cells[i].vis = 0;
   for (s = 0; s < g->nsheets; s++) {
     for (i = 0; i < g->sheets[s]->ncells; i++) {

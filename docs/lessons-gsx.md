@@ -88,3 +88,6 @@ Seen in `view_10_ask_on_quit` (Apple-Q at the prompt): the menu bar title area i
 
 **L-044 · `[emu]` · After the Write 0.2 link the ORCA shell hangs on the next build.**
 `execute buildgrid` after `execute buildview` in one session never finished (empty shell window); same family as L-030. Fix: `build_release.py` runs each build step in a fresh emulator session on the disk the previous one left.
+
+**L-045 · `[emu]` · A local named like a typedef breaks ORCA/C.**
+Moving the evaluator types `V` and `E` into a shared header made `static const char *E[]` in `gsx_grid.c` fail with `':' expected`. Host compilers accept the shadowing. Fix: long, prefixed type names (`gx_val`, `gx_ectx`).
