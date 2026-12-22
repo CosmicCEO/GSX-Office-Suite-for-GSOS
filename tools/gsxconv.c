@@ -158,10 +158,27 @@ static void word_unkept(const gx_wdoc *d) {
     if (s->tlen && memchr(s->text, 0x0C, s->tlen)) seen |= 64;
   }
   for (k = 0; k < 7; k++) if (seen & (1u << k)) loss(what[k], "dropped");
+  for (i = 0; i < d->c.nstories; i++) for (k = 0; k < d->c.stories[i]->npars; k++) {
+    const gx_props *p = &d->c.stories[i]->pars[k].props;
+    if (gx_props_get(p, GP_BORDER, NULL) || gx_props_get(p, GP_SHADING, NULL)) { loss("paragraph border/shading", "dropped"); i = d->c.nstories - 1; break; }
+  }
+  for (i = 0; i < d->ntables; i++) {
+    const gx_table *t = d->tables[i];
+    int styled = (t->flags & GX_TABLE_NOBORDER) != 0;
+    for (k = 0; k < t->rows * t->cols; k++) if (gx_props_get(&t->cells[k].props, GP_SHADING, NULL)) styled = 1;
+    if (styled) { loss("table border/shading", "dropped"); break; }
+  }
 }
 static void grid_unkept(const gx_grid *g) {
   gx_u32 i;
-  for (i = 0; i < g->nxfs; i++) if (g->xfs[i].font || g->xfs[i].size8 != 80) { loss("cell font/size", "dropped"); return; }
+  for (i = 0; i < g->nxfs; i++) if (g->xfs[i].font || g->xfs[i].size8 != 80) { loss("cell font/size", "dropped"); break; }
+  for (i = 0; i < g->nxfs; i++) {
+    const gx_xf *x = &g->xfs[i];
+    const gx_xf *x0 = &g->xfs[0];
+    if (x->face != x0->face || x->halign != x0->halign || x->valign != x0->valign || x->fg != x0->fg || x->bg != x0->bg) { loss("cell style/alignment/colour/wrap", "dropped"); break; }
+  }
+  for (i = 0; i < g->nsheets; i++) if (g->sheets[i]->frozen_rows || g->sheets[i]->frozen_cols) { loss("frozen panes", "dropped"); break; }
+  for (i = 0; i < g->nsheets; i++) if (g->sheets[i]->nrowh) { loss("row heights and hidden rows", "dropped"); break; }
 }
 static int export_word(const gx_wdoc *d, gx_wbuf *w) {
   const gx_story *b = d->body; gx_u32 pi, start = 0;
@@ -215,7 +232,7 @@ static int import_grid(Lines *L, gx_wbuf *out) {
       else rc = gx_grid_set_input(g, sh, r, c, f[2]);
     } else if (!strcmp(f[0], "F") && nf >= 3 && !gx_grid_parse_ref(f[1], &r, &c)) {
       gx_gcell *cell = gx_sheet_touch(sh, r, c);
-      if (cell) { gx_xf xf; int fi = gx_grid_fmt_add(g, f[2]); memset(&xf, 0, sizeof xf); xf.numfmt = (gx_u32)fi; { int xi = gx_grid_xf_add(g, &xf); if (xi >= 0) cell->xf = (gx_u32)xi; } }
+      if (cell) { gx_xf xf; int fi = gx_grid_fmt_add(g, f[2]); xf = g->xfs[0]; xf.numfmt = (gx_u32)fi; { int xi = gx_grid_xf_add(g, &xf); if (xi >= 0) cell->xf = (gx_u32)xi; } }
     } else if (!strcmp(f[0], "M") && nf >= 2) {
       char *colon = strchr(f[1], ':'); gx_u32 r2; gx_u16 c2;
       if (colon) { *colon = 0; if (!gx_grid_parse_ref(f[1], &r, &c) && !gx_grid_parse_ref(colon + 1, &r2, &c2)) gx_grid_set_merge(sh, r, c, r2, c2); }
@@ -294,6 +311,8 @@ static void story_line(const gx_deck *d, const gx_box *b, const char *tag, gx_wb
 }
 static int export_deck(gx_deck *d, gx_wbuf *w) {
   gx_u32 i, j; gx_wb_bytes(w, "GSXT\t1\nfamily\tdeck\n", 19);
+  if (d->nmasters && d->masters[0].nboxes) loss("deck-master", "footer and slide numbers not exported");
+  if (d->nmasters && d->masters[0].bg < d->c.npalette && d->c.palette[d->masters[0].bg] == 0) loss("deck-master", "dark background not exported");
   for (i = 0; i < d->nslides; i++) {
     gx_slide *s = &d->slides[i]; char b[80]; int lay = 1; gx_u32 k; gx_story *n;
     for (k = 0; k < d->nlayouts; k++) if (d->layouts[k].oid == s->layout_oid) lay = (int)k;
