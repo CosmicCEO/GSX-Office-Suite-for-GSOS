@@ -186,12 +186,20 @@ DEFERRED = [
 ]
 
 
+# ---- approved order for the rest of 0.6 (docs/feature-plan.md): only these 0.6 rows stay, the rest are 0.7 ----
+def stays_06(app, tab, group, feat):
+    if app == "GSX-Write": return group == "Keyboard" and feat in ("Line Break", "Tab", "Tab Character")
+    return app == "GSX-Slides" and tab not in ("Tables", "Transitions")
+
+
 def defer(row):
     app, tab, group, feat, cid, tier, why = row
     if tier in ("0.2", "0.3", "0.4", "0.5"):
         for a, g, f, new in DEFERRED:
             if a == app and g == (group or tab) and re.fullmatch(f, feat, re.I):
+                if new == "0.6" and not stays_06(app, tab, group, feat): new = "0.7"
                 return app, tab, group, feat, cid, new, "not built in " + tier + (": outside what the machine can do well" if new == "out" else "; moved")
+    if tier == "0.6" and not stays_06(app, tab, group, feat): return app, tab, group, feat, cid, "0.7", why
     return row
 
 

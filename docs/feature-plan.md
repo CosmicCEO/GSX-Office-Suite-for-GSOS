@@ -19,9 +19,9 @@ Target: every catalog feature inside the locked scope is either **editable on th
 
 | App | Catalog features | shipped | 0.2 | 0.3 | 0.4 | 0.5 | 0.6 | 0.7 | 1.0 | 1.5 | stretch | host | preserved | out |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| GSX-Write | 529 | 16 | 21 | 13 | 25 | 10 | 40 | 30 | 1 | 2 | 1 | 2 | 125 | 243 |
-| GSX-Grids | 296 | 4 | 0 | 27 | 14 | 16 | 45 | 8 | 10 | 0 | 0 | 3 | 0 | 169 |
-| GSX-Slides | 191 | 0 | 0 | 0 | 13 | 5 | 48 | 26 | 1 | 2 | 11 | 8 | 0 | 77 |
+| GSX-Write | 529 | 16 | 21 | 13 | 25 | 10 | 3 | 67 | 1 | 2 | 1 | 2 | 125 | 243 |
+| GSX-Grids | 296 | 4 | 0 | 27 | 14 | 16 | 0 | 53 | 10 | 0 | 0 | 3 | 0 | 169 |
+| GSX-Slides | 191 | 0 | 0 | 0 | 13 | 5 | 45 | 29 | 1 | 2 | 11 | 8 | 0 | 77 |
 
 Worksheet functions are tracked apart (below): GridCraft implements about 514 of Excel's 523; GSX-Grids has 29 today.
 
@@ -36,8 +36,8 @@ The point of the large "out" and "preserved" columns: the Craft apps copy a whol
 | 0.3 | Styles and Grids editing | Write: style palette (paragraph and character styles), Find and Replace, justify, indent, line and paragraph spacing, plain-text paste. Grids: New and Close, clipboard, bold/italic/underline, alignment, number formats (currency, percent, comma, decimals), insert and delete rows and columns, row height and column width, AutoSum, fill down and right, clear. Function set A |
 | 0.4 | **Slides arrive** | Slides: slide list pane, new, duplicate, delete, reorder, text editing, transitions with direction, full-screen show, open and save. Write: tables (insert, rows, columns, merge, size), bullet and numbered lists, page break, strikethrough, sub and superscript, colours, word count. Grids: sort, find, function picker, calculation options, show formulas, font and size. Function set B |
 | 0.5 | Masters, notes, footnotes | Slides: one master with layouts, tables, notes page, from outline. Write: footnotes, ruler, zoom, symbol palette, borders and shading, format painter. Grids: multiple sheets, freeze panes, paste special (values), wrap text, hide and AutoFit |
-| 0.6 | Shapes, headers, page setup | Slides: rectangle, ellipse and line, fill and line colours, move, size and order. Write: headers and footers, page numbers, margins, orientation and size, table sort and formulas, repeat header rows. Grids: tables, defined names, cell styles, series fill, zoom, remove duplicates. Function set C |
-| 0.7 | Documents as files | Properties, templates (Write), data validation, text to columns, Grids header and footer |
+| 0.6 | Undo, basics, Slides | Undo and redo in Grids and Slides (built). Then, in order: (1) Grids edit caret and arrow keys in a cell, Write Tab and line break in body text, Slides Cut/Copy/Paste menu items; (2) Slides text boxes on Write's text engine: fonts, styles, alignment, bullets, find and replace; (3) Slides rectangle, ellipse and line, colours, move, size and order, copy and paste of slides and boxes |
+| 0.7 | Pages, Grids, documents as files | In order: (4) Write headers, footers, page numbers, margins, orientation and size; (5) Grids merge, cell styles, clear formats, series fill, custom sort, zoom; (6) Write table sort and formulas, repeat header rows, other editing and selection commands; (7) Grids tables, defined names, remove duplicates, function set C. Then: properties, templates (Write), data validation, text to columns, Grids header and footer |
 | 0.8 | Feature freeze and polish | No new features. Bug fixes, look and About boxes, memory and speed pass (including screen drawing and text optimisation, such as the Grids full-window repaint), bridge coverage for everything marked preserved |
 | 0.9 | Beta | Pictures in Write and Slides from host-made SHR previews (stretch, if they fit), user guide, release candidates for the 1.0 print work |
 | **1.0** | Print and real hardware | **Printing** through the Print Manager for all three apps, page setup and print area (Grids), page layout. The same tests on a real IIgs with a real printer driver (the only gate that needs hardware) |
@@ -54,14 +54,16 @@ Every release ends with the same exit check: all suites pass in the emulator (`[
 | Grids undo (planned "all three apps", 0.2) | done for 0.6, unreleased |
 | Slides undo beyond box text | done for 0.6, unreleased |
 | Slides cut, copy, paste of slides and boxes | 0.6 |
-| Grids merge and unmerge cells, cell indent, clear formats, custom sort, categorized function picker | 0.6 |
-| Slides text formatting, alignment, bullets, find and replace, hide slide, effect duration, advance timing, delete table row or column | 0.6 |
-| Write Tab and line break in body text, delete next word, page up/down, replace one, find previous, Heading 3, select table/row/column/cell, next footnote, page-width zoom, clear all formatting | 0.6 |
+| Grids merge and unmerge cells, cell indent, clear formats, custom sort, categorized function picker | 0.7 |
+| Slides text formatting, alignment, bullets, find and replace, hide slide | 0.6 |
+| Slides effect duration, advance timing, delete table row or column | 0.7 |
+| Write Tab and line break in body text | 0.6 |
+| Write delete next word, page up/down, replace one, find previous, Heading 3, select table/row/column/cell, next footnote, page-width zoom, clear all formatting | 0.7 |
 | Write style editing, table styles, border painter, delete cells, extend selection; Slides master view, themes, layout editing, table merge and fill, slide sorter, document properties; Grids insert and delete cells | 0.7 |
 | Spelling and thesaurus in Slides | 1.5 |
 | Picture bullets, text effects, vertical text, right-to-left, East Asian text, equations, transition sounds, Morph | out |
 
-0.6 is now large. Undo came first: it protects the user's work. Grids and Slides keep up to 16 saved copies of the whole document (64 KB in all); Slides also keeps its per-keystroke undo while a box is being edited.
+The order for the rest of 0.6 and for 0.7 was approved on 2026-12-22; 0.6 is released after item 3. Grids and Slides keep up to 16 saved copies of the whole document (64 KB in all); Slides also keeps its per-keystroke undo while a box is being edited.
 
 ## GSX-Write
 
@@ -73,8 +75,8 @@ Reference: WordCraft, 529 catalog commands.
 | Character formatting | Bold, italic, underline now; font and size 0.2 (bitmap sizes the system offers, nearest match on import); strike, super and subscript, colours 0.4 (16-colour palette) |
 | Paragraph formatting | Left, right, justify, indent, spacing 0.2 to 0.3; bullets and numbers 0.4 (single level) |
 | Styles | Palette of named styles from 0.3 (the core's style table exists); no style gallery thumbnails |
-| Tables | Edit cells now; insert, delete, merge, size 0.4; borders and shading 0.5; sort and formulas 0.6 on the shared grid engine |
-| Page items | Page break 0.4; footnotes 0.5; header, footer, page numbers 0.6; margins, orientation, size 0.6 (on screen); printing 1.0 |
+| Tables | Edit cells now; insert, delete, merge, size 0.4; borders and shading 0.5; sort and formulas 0.7 on the shared grid engine |
+| Page items | Page break 0.4; footnotes 0.5; header, footer, page numbers 0.7; margins, orientation, size 0.7 (on screen); printing 1.0 |
 | Find and Replace | 0.3, case and whole-word options only |
 | View | Print layout view only; ruler and zoom 0.5; full screen 0.5 |
 | Preserved, not edited | Comments, tracked changes, pictures, text boxes, fields, links, equations, charts, diagrams (125 catalog commands) |
@@ -89,9 +91,9 @@ Reference: GridCraft, 296 catalog commands and about 523 worksheet functions.
 | Cells and editing | Edit now; clipboard, fill and clear 0.3; paste special (values) 0.5 |
 | Number formats | Core has them; commands and a Format dialog 0.3 |
 | Rows, columns, sheets | Insert, delete, sizes 0.3; hide and AutoFit 0.5; multiple sheets 0.5; freeze panes 0.5 |
-| Sort and find | Sort 0.4 (limited to a column range); find and replace 0.4; remove duplicates 0.6 |
-| Tables | Header row, total row, banding 0.6 on the shared table structure |
-| Names and calculation | Calculation options and show formulas 0.4; defined names 0.6 |
+| Sort and find | Sort 0.4 (limited to a column range); find and replace 0.4; remove duplicates 0.7 |
+| Tables | Header row, total row, banding 0.7 on the shared table structure |
+| Names and calculation | Calculation options and show formulas 0.4; defined names 0.7 |
 | Print | Page setup, print area and titles, printing 1.0 |
 | Out | Charts, pivots, macros and scripts, queries, data types, forecasting, conditional formatting |
 
@@ -103,7 +105,7 @@ The core evaluates 29 functions today (SUM, AVERAGE, MIN, MAX, COUNT, COUNTA, IF
 |---|---|---|
 | A (about 60) | 0.3 | Math: SUMIF, SUMIFS, SUMPRODUCT, CEILING, FLOOR, ROUNDUP, ROUNDDOWN, TRUNC, EXP, LN, LOG, LOG10, RAND, RANDBETWEEN, EVEN, ODD. Logic: TRUE, FALSE, IFS, XOR. Stats: COUNTIF, COUNTIFS, COUNTBLANK, AVERAGEIF, MEDIAN, MODE, LARGE, SMALL, RANK, STDEV, VAR. Text: FIND, SEARCH, SUBSTITUTE, REPLACE, TEXT, VALUE, REPT, EXACT, PROPER, CHAR, CODE, T |
 | B (about 40) | 0.4 | Lookup: HLOOKUP, INDEX, MATCH, CHOOSE, ROW, COLUMN, ROWS, COLUMNS. Date and time: DATE, TODAY, NOW, YEAR, MONTH, DAY, HOUR, MINUTE, SECOND, WEEKDAY, DATEVALUE, TIME, EDATE, EOMONTH, DAYS, NETWORKDAYS. Financial: PMT, PV, FV, NPV, IRR, RATE, NPER, SLN. Info: ISTEXT, ISERROR, ISNA, ISLOGICAL, NA, TYPE |
-| C (about 40) | 0.6 | Stats: AVERAGEA, MAXIFS, MINIFS, PERCENTILE, QUARTILE, CORREL, SLOPE, INTERCEPT, FORECAST. Math: SUMSQ, FACT, COMBIN, GCD, LCM, SUBTOTAL, AGGREGATE. Text: TEXTJOIN, CLEAN, UNICODE (as MacRoman), VALUETOTEXT. Lookup: XLOOKUP, OFFSET, INDIRECT, TRANSPOSE (fixed range), ADDRESS. Financial: DB, DDB, SYD, XNPV, XIRR |
+| C (about 40) | 0.7 | Stats: AVERAGEA, MAXIFS, MINIFS, PERCENTILE, QUARTILE, CORREL, SLOPE, INTERCEPT, FORECAST. Math: SUMSQ, FACT, COMBIN, GCD, LCM, SUBTOTAL, AGGREGATE. Text: TEXTJOIN, CLEAN, UNICODE (as MacRoman), VALUETOTEXT. Lookup: XLOOKUP, OFFSET, INDIRECT, TRANSPOSE (fixed range), ADDRESS. Financial: DB, DDB, SYD, XNPV, XIRR |
 | Out | none | Dynamic-array and lambda functions (FILTER, LET, LAMBDA, MAP and relatives), CUBE, WEBSERVICE, FILTERXML, COPILOT, PY. Parsed and preserved by the bridge; evaluated to a clear error on the device |
 
 About 170 functions in total on the device; the host bridge keeps all others in the file untouched.

@@ -44,7 +44,7 @@ GSX-Write,Home,Font,Font Size,format.size,0.2,bitmap fonts only; sizes the insta
 GSX-Write,Home,Font,Increase Font Size,format.growFont,0.2,bitmap fonts only; sizes the installed fonts offer
 GSX-Write,Home,Font,Decrease Font Size,format.shrinkFont,0.2,bitmap fonts only; sizes the installed fonts offer
 GSX-Write,Home,Font,Change Case,format.changeCase,0.4,synthetic styles; 16-colour palette
-GSX-Write,Home,Font,Clear All Formatting,format.clear,0.6,not built in 0.2; moved
+GSX-Write,Home,Font,Clear All Formatting,format.clear,0.7,not built in 0.2; moved
 GSX-Write,Home,Font,Set As Default (Font dialog),format.setDefault,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
 GSX-Write,Home,Font,Bold,format.bold,shipped,
 GSX-Write,Home,Font,Italic,format.italic,shipped,
@@ -86,7 +86,7 @@ GSX-Write,Home,Paragraph,Define New Number Format,para.defineNumber,out,"outside
 GSX-Write,Home,Paragraph,Set Numbering Value,para.setNumberingValue,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
 GSX-Write,Home,Paragraph,Decrease Indent,para.outdent,0.3,
 GSX-Write,Home,Paragraph,Increase Indent,para.indent,0.3,
-GSX-Write,Home,Paragraph,Sort,para.sort,0.6,shares the table sort
+GSX-Write,Home,Paragraph,Sort,para.sort,0.7,shares the table sort
 GSX-Write,Home,Paragraph,Show/Hide Marks,view.marks,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
 GSX-Write,Home,Paragraph,Align Left,para.alignLeft,0.2,
 GSX-Write,Home,Paragraph,Center,para.alignCenter,shipped,
@@ -115,7 +115,7 @@ GSX-Write,Home,Styles,Styles Gallery,para.style,0.7,not built in 0.3; moved
 GSX-Write,Home,Styles,Normal,para.normal,0.3,style palette: paragraph and character styles
 GSX-Write,Home,Styles,Heading 1,para.heading1,0.3,style palette: paragraph and character styles
 GSX-Write,Home,Styles,Heading 2,para.heading2,0.3,style palette: paragraph and character styles
-GSX-Write,Home,Styles,Heading 3,para.heading3,0.6,not built in 0.3; moved
+GSX-Write,Home,Styles,Heading 3,para.heading3,0.7,not built in 0.3; moved
 GSX-Write,Home,Styles,Create a Style,styles.create,0.7,not built in 0.3; moved
 GSX-Write,Home,Styles,Modify Style,styles.modify,0.7,not built in 0.3; moved
 GSX-Write,Home,Styles,New Documents Based on This Template,styles.setDefault,0.7,not built in 0.3; moved
@@ -128,9 +128,9 @@ GSX-Write,Home,Styles,Apply Styles,styles.apply,0.7,not built in 0.3; moved
 GSX-Write,Home,Styles,Character Style,format.charStyle,0.7,not built in 0.3; moved
 GSX-Write,Home,Editing,Find,edit.find,0.3,Select All ships earlier
 GSX-Write,Home,Editing,Find Next,edit.findNext,0.3,Select All ships earlier
-GSX-Write,Home,Editing,Find Previous,edit.findPrevious,0.6,not built in 0.3; moved
+GSX-Write,Home,Editing,Find Previous,edit.findPrevious,0.7,not built in 0.3; moved
 GSX-Write,Home,Editing,Advanced Find,edit.advancedFind,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
-GSX-Write,Home,Editing,Replace,edit.replace,0.6,not built in 0.3; moved
+GSX-Write,Home,Editing,Replace,edit.replace,0.7,not built in 0.3; moved
 GSX-Write,Home,Editing,Replace All,edit.replaceAll,0.3,Select All ships earlier
 GSX-Write,Home,Editing,Go To,edit.goto,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
 GSX-Write,Home,Editing,Select All,select.all,0.3,Select All ships earlier
@@ -162,18 +162,18 @@ GSX-Write,Insert,Links,Remove Link,insert.removeLink,preserved,"floating objects
 GSX-Write,Insert,Links,Bookmark,insert.bookmark,preserved,"floating objects, fields, links: kept by the bridge"
 GSX-Write,Insert,Links,Cross-reference,insert.crossReference,preserved,"floating objects, fields, links: kept by the bridge"
 GSX-Write,Insert,Comments,Comment,review.newComment,preserved,"floating objects, fields, links: kept by the bridge"
-GSX-Write,Insert,Header & Footer,Header,insert.header,0.6,"headers, footers, page numbers"
-GSX-Write,Insert,Header & Footer,Footer,insert.footer,0.6,"headers, footers, page numbers"
-GSX-Write,Insert,Header & Footer,Page Number,insert.pageNumber,0.6,"headers, footers, page numbers"
-GSX-Write,Insert,Header & Footer,Edit Header,insert.editHeader,0.6,"headers, footers, page numbers"
-GSX-Write,Insert,Header & Footer,Edit Footer,insert.editFooter,0.6,"headers, footers, page numbers"
-GSX-Write,Insert,Header & Footer,Remove Header,insert.removeHeader,0.6,"headers, footers, page numbers"
-GSX-Write,Insert,Header & Footer,Remove Footer,insert.removeFooter,0.6,"headers, footers, page numbers"
-GSX-Write,Insert,Header & Footer,Format Page Numbers,layout.pageNumberFormat,0.6,"headers, footers, page numbers"
-GSX-Write,Insert,Header & Footer,Close Header and Footer,insert.closeHeader,0.6,"headers, footers, page numbers"
-GSX-Write,Insert,Header & Footer,Different First Page,layout.differentFirstPage,0.6,"headers, footers, page numbers"
-GSX-Write,Insert,Header & Footer,Different Odd & Even,layout.differentOddEven,0.6,"headers, footers, page numbers"
-GSX-Write,Insert,Header & Footer,Link to Previous,layout.linkToPrevious,0.6,"headers, footers, page numbers"
+GSX-Write,Insert,Header & Footer,Header,insert.header,0.7,"headers, footers, page numbers"
+GSX-Write,Insert,Header & Footer,Footer,insert.footer,0.7,"headers, footers, page numbers"
+GSX-Write,Insert,Header & Footer,Page Number,insert.pageNumber,0.7,"headers, footers, page numbers"
+GSX-Write,Insert,Header & Footer,Edit Header,insert.editHeader,0.7,"headers, footers, page numbers"
+GSX-Write,Insert,Header & Footer,Edit Footer,insert.editFooter,0.7,"headers, footers, page numbers"
+GSX-Write,Insert,Header & Footer,Remove Header,insert.removeHeader,0.7,"headers, footers, page numbers"
+GSX-Write,Insert,Header & Footer,Remove Footer,insert.removeFooter,0.7,"headers, footers, page numbers"
+GSX-Write,Insert,Header & Footer,Format Page Numbers,layout.pageNumberFormat,0.7,"headers, footers, page numbers"
+GSX-Write,Insert,Header & Footer,Close Header and Footer,insert.closeHeader,0.7,"headers, footers, page numbers"
+GSX-Write,Insert,Header & Footer,Different First Page,layout.differentFirstPage,0.7,"headers, footers, page numbers"
+GSX-Write,Insert,Header & Footer,Different Odd & Even,layout.differentOddEven,0.7,"headers, footers, page numbers"
+GSX-Write,Insert,Header & Footer,Link to Previous,layout.linkToPrevious,0.7,"headers, footers, page numbers"
 GSX-Write,Insert,Text,Text Box,insert.textBox,preserved,"floating objects, fields, links: kept by the bridge"
 GSX-Write,Insert,Text,Quick Parts,insert.quickParts,preserved,"floating objects, fields, links: kept by the bridge"
 GSX-Write,Insert,Text,AutoText,insert.autoText,preserved,"floating objects, fields, links: kept by the bridge"
@@ -212,9 +212,9 @@ GSX-Write,Design,Document Formatting,Set as Default,design.setDefault,out,"outsi
 GSX-Write,Design,Page Background,Watermark,design.watermark,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
 GSX-Write,Design,Page Background,Page Color,design.pageColor,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
 GSX-Write,Design,Page Background,Page Borders,design.pageBorders,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
-GSX-Write,Layout,Page Setup,Margins,layout.margins,0.6,
-GSX-Write,Layout,Page Setup,Orientation,layout.orientation,0.6,
-GSX-Write,Layout,Page Setup,Size,layout.size,0.6,
+GSX-Write,Layout,Page Setup,Margins,layout.margins,0.7,
+GSX-Write,Layout,Page Setup,Orientation,layout.orientation,0.7,
+GSX-Write,Layout,Page Setup,Size,layout.size,0.7,
 GSX-Write,Layout,Page Setup,Columns,layout.columns,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
 GSX-Write,Layout,Page Setup,Breaks,layout.break,0.4,
 GSX-Write,Layout,Page Setup,Line Numbers,layout.lineNumbers,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
@@ -242,7 +242,7 @@ GSX-Write,References,Table of Contents,Update Table,references.updateToc,out,"ou
 GSX-Write,References,Table of Contents,Remove Table of Contents,references.removeToc,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
 GSX-Write,References,Footnotes,Insert Footnote,references.footnote,0.5,footnotes are stories in the core
 GSX-Write,References,Footnotes,Insert Endnote,references.endnote,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
-GSX-Write,References,Footnotes,Next Footnote,references.nextFootnote,0.6,not built in 0.5; moved
+GSX-Write,References,Footnotes,Next Footnote,references.nextFootnote,0.7,not built in 0.5; moved
 GSX-Write,References,Footnotes,Show Notes,references.notes,0.5,footnotes are stories in the core
 GSX-Write,References,Footnotes,Footnote Options,references.noteOptions,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
 GSX-Write,References,Research,Researcher,references.researcher,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
@@ -333,7 +333,7 @@ GSX-Write,View,Zoom,Zoom,view.zoom,0.5,
 GSX-Write,View,Zoom,100%,view.zoom100,0.5,
 GSX-Write,View,Zoom,One Page,view.onePage,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
 GSX-Write,View,Zoom,Multiple Pages,view.multiplePages,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
-GSX-Write,View,Zoom,Page Width,view.pageWidth,0.6,not built in 0.5; moved
+GSX-Write,View,Zoom,Page Width,view.pageWidth,0.7,not built in 0.5; moved
 GSX-Write,View,Zoom,Zoom In,view.zoomIn,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
 GSX-Write,View,Zoom,Zoom Out,view.zoomOut,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
 GSX-Write,View,Dark Mode,Switch Modes,view.darkMode,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
@@ -368,10 +368,10 @@ GSX-Write,Table Design,Table Styles,Delete Table Style,table.deleteStyle,0.7,not
 GSX-Write,Table Design,Table Styles,Shading,table.shading,0.5,simple borders and shading only
 GSX-Write,Table Design,Borders,Borders,table.borders,0.5,simple borders and shading only
 GSX-Write,Table Design,Borders,Border Painter,table.borderPainter,0.7,not built in 0.5; moved
-GSX-Write,Table Layout,Table,Select Table,table.selectTable,0.6,not built in 0.4; moved
-GSX-Write,Table Layout,Table,Select Row,table.selectRow,0.6,not built in 0.4; moved
-GSX-Write,Table Layout,Table,Select Column,table.selectColumn,0.6,not built in 0.4; moved
-GSX-Write,Table Layout,Table,Select Cell,table.selectCell,0.6,not built in 0.4; moved
+GSX-Write,Table Layout,Table,Select Table,table.selectTable,0.7,not built in 0.4; moved
+GSX-Write,Table Layout,Table,Select Row,table.selectRow,0.7,not built in 0.4; moved
+GSX-Write,Table Layout,Table,Select Column,table.selectColumn,0.7,not built in 0.4; moved
+GSX-Write,Table Layout,Table,Select Cell,table.selectCell,0.7,not built in 0.4; moved
 GSX-Write,Table Layout,Table,View Gridlines,table.viewGridlines,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
 GSX-Write,Table Layout,Table,Properties,table.properties,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
 GSX-Write,Table Layout,Table,Alt Text,table.altText,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
@@ -397,10 +397,10 @@ GSX-Write,Table Layout,Cell Size,Distribute Columns,table.distributeColumns,out,
 GSX-Write,Table Layout,Alignment,Alignment,table.cellAlign,0.4,
 GSX-Write,Table Layout,Alignment,Text Direction,table.textDirection,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
 GSX-Write,Table Layout,Alignment,Cell Margins,table.cellMargins,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
-GSX-Write,Table Layout,Data,Sort,table.sort,0.6,reuses the Grids engine
-GSX-Write,Table Layout,Data,Repeat Header Rows,table.repeatHeader,0.6,
+GSX-Write,Table Layout,Data,Sort,table.sort,0.7,reuses the Grids engine
+GSX-Write,Table Layout,Data,Repeat Header Rows,table.repeatHeader,0.7,
 GSX-Write,Table Layout,Data,Convert to Text,table.toText,out,"outside the locked scope (mail merge, ink, add-ins, cloud, accessibility tools)"
-GSX-Write,Table Layout,Data,Formula,table.formula,0.6,reuses the Grids engine
+GSX-Write,Table Layout,Data,Formula,table.formula,0.7,reuses the Grids engine
 GSX-Write,Equation,Tools,Equation,insert.equation,preserved,"charts, equations, diagrams, pictures: out of scope"
 GSX-Write,Equation,Tools,Ink Equation,insert.inkEquation,preserved,"charts, equations, diagrams, pictures: out of scope"
 GSX-Write,Equation,Conversions,Unicode,equation.inputFormat,preserved,"charts, equations, diagrams, pictures: out of scope"
@@ -475,11 +475,11 @@ GSX-Write,Shape Format,WordArt Styles,Text Effects Transform,wordArt.transform,p
 GSX-Write,Shape Format,Text,Text Direction,shape.textDirection,preserved,"charts, equations, diagrams, pictures: out of scope"
 GSX-Write,Shape Format,Text,Align Text,shape.alignText,preserved,"charts, equations, diagrams, pictures: out of scope"
 GSX-Write,Shape Format,Text,Create Link,shape.link,preserved,"charts, equations, diagrams, pictures: out of scope"
-GSX-Write,Header & Footer,Navigation,Go to Header,insert.editHeader,0.6,
-GSX-Write,Header & Footer,Navigation,Go to Footer,insert.editFooter,0.6,
-GSX-Write,Header & Footer,Navigation,Previous Section,hf.previous,0.6,
-GSX-Write,Header & Footer,Navigation,Next Section,hf.next,0.6,
-GSX-Write,Header & Footer,Position,Header from Top,hf.position,0.6,
+GSX-Write,Header & Footer,Navigation,Go to Header,insert.editHeader,0.7,
+GSX-Write,Header & Footer,Navigation,Go to Footer,insert.editFooter,0.7,
+GSX-Write,Header & Footer,Navigation,Previous Section,hf.previous,0.7,
+GSX-Write,Header & Footer,Navigation,Next Section,hf.next,0.7,
+GSX-Write,Header & Footer,Position,Header from Top,hf.position,0.7,
 GSX-Write,Editing,Keyboard,Type Text,text.insert,0.2,caret movement and typing; most ships in 0.1
 GSX-Write,Editing,Keyboard,New Paragraph,text.newParagraph,0.2,caret movement and typing; most ships in 0.1
 GSX-Write,Editing,Keyboard,Line Break,text.lineBreak,0.6,not built in 0.2; moved
@@ -489,7 +489,7 @@ GSX-Write,Editing,Keyboard,Tab Character,text.insertTab,0.6,not built in 0.2; mo
 GSX-Write,Editing,Keyboard,Backspace,text.backspace,0.2,caret movement and typing; most ships in 0.1
 GSX-Write,Editing,Keyboard,Delete,text.delete,0.2,caret movement and typing; most ships in 0.1
 GSX-Write,Editing,Keyboard,Delete Previous Word,text.deleteWordBack,0.2,caret movement and typing; most ships in 0.1
-GSX-Write,Editing,Keyboard,Delete Next Word,text.deleteWordForward,0.6,not built in 0.2; moved
+GSX-Write,Editing,Keyboard,Delete Next Word,text.deleteWordForward,0.7,not built in 0.2; moved
 GSX-Write,Editing,Keyboard,Move Paragraph Up,para.moveUp,0.7,not built in 0.2; moved
 GSX-Write,Editing,Keyboard,Move Paragraph Down,para.moveDown,0.7,not built in 0.2; moved
 GSX-Write,Editing,Keyboard,Promote,para.promote,0.7,not built in 0.2; moved
@@ -505,8 +505,8 @@ GSX-Write,Editing,Navigation,Paragraph Up,caret.paraUp,0.2,caret movement and ty
 GSX-Write,Editing,Navigation,Paragraph Down,caret.paraDown,0.2,caret movement and typing; most ships in 0.1
 GSX-Write,Editing,Navigation,Document Start,caret.docStart,0.2,caret movement and typing; most ships in 0.1
 GSX-Write,Editing,Navigation,Document End,caret.docEnd,0.2,caret movement and typing; most ships in 0.1
-GSX-Write,Editing,Navigation,Page Up,caret.pageUp,0.6,not built in 0.2; moved
-GSX-Write,Editing,Navigation,Page Down,caret.pageDown,0.6,not built in 0.2; moved
+GSX-Write,Editing,Navigation,Page Up,caret.pageUp,0.7,not built in 0.2; moved
+GSX-Write,Editing,Navigation,Page Down,caret.pageDown,0.7,not built in 0.2; moved
 GSX-Write,Editing,Navigation,Go Back,edit.goBack,0.7,not built in 0.2; moved
 GSX-Write,Editing,Selection,Select Word,select.word,shipped,
 GSX-Write,Editing,Selection,Select Sentence,select.sentence,shipped,
@@ -566,13 +566,13 @@ GSX-Grids,Home,Alignment,Orientation,home.orientation,out,outside the locked sco
 GSX-Grids,Home,Alignment,Align Left,home.alignLeft,0.3,merges already load
 GSX-Grids,Home,Alignment,Center,home.alignCenter,0.3,merges already load
 GSX-Grids,Home,Alignment,Align Right,home.alignRight,0.3,merges already load
-GSX-Grids,Home,Alignment,Decrease Indent,home.decreaseIndent,0.6,not built in 0.5; moved
-GSX-Grids,Home,Alignment,Increase Indent,home.increaseIndent,0.6,not built in 0.5; moved
+GSX-Grids,Home,Alignment,Decrease Indent,home.decreaseIndent,0.7,not built in 0.5; moved
+GSX-Grids,Home,Alignment,Increase Indent,home.increaseIndent,0.7,not built in 0.5; moved
 GSX-Grids,Home,Alignment,Wrap Text,home.wrapText,0.5,
-GSX-Grids,Home,Alignment,Merge & Center,home.mergeCenter,0.6,not built in 0.3; moved
+GSX-Grids,Home,Alignment,Merge & Center,home.mergeCenter,0.7,not built in 0.3; moved
 GSX-Grids,Home,Alignment,Merge Across,home.mergeAcross,out,outside the locked scope
-GSX-Grids,Home,Alignment,Merge Cells,home.mergeCells,0.6,not built in 0.3; moved
-GSX-Grids,Home,Alignment,Unmerge Cells,home.unmergeCells,0.6,not built in 0.3; moved
+GSX-Grids,Home,Alignment,Merge Cells,home.mergeCells,0.7,not built in 0.3; moved
+GSX-Grids,Home,Alignment,Unmerge Cells,home.unmergeCells,0.7,not built in 0.3; moved
 GSX-Grids,Home,Number,Number Format,home.numberFormat,0.3,number format core exists; commands and a format dialog
 GSX-Grids,Home,Number,Accounting Number Format,home.accounting,0.3,number format core exists; commands and a format dialog
 GSX-Grids,Home,Number,Percent Style,home.percent,0.3,number format core exists; commands and a format dialog
@@ -582,8 +582,8 @@ GSX-Grids,Home,Number,Decrease Decimal,home.decreaseDecimal,0.3,number format co
 GSX-Grids,Home,Styles,Conditional Formatting,home.conditionalFormat,out,outside the locked scope
 GSX-Grids,Home,Styles,Clear Rules,home.clearRules,out,outside the locked scope
 GSX-Grids,Home,Styles,Manage Rules,home.manageRules,out,outside the locked scope
-GSX-Grids,Home,Styles,Format as Table,home.formatAsTable,0.6,
-GSX-Grids,Home,Styles,Cell Styles,home.cellStyle,0.6,
+GSX-Grids,Home,Styles,Format as Table,home.formatAsTable,0.7,
+GSX-Grids,Home,Styles,Cell Styles,home.cellStyle,0.7,
 GSX-Grids,Home,Styles,New Cell Style,home.newCellStyle,out,outside the locked scope
 GSX-Grids,Home,Cells,Insert Cells,home.insertCells,0.7,not built in 0.3; moved
 GSX-Grids,Home,Cells,Insert Sheet Rows,home.insertRows,0.3,
@@ -613,18 +613,18 @@ GSX-Grids,Home,Cells,Format Cells,home.formatCells,out,outside the locked scope
 GSX-Grids,Home,Editing,AutoSum,formulas.autoSum,0.3,
 GSX-Grids,Home,Editing,Fill Down,edit.fillDown,0.3,
 GSX-Grids,Home,Editing,Fill Right,edit.fillRight,0.3,
-GSX-Grids,Home,Editing,Fill Up,edit.fillUp,0.6,
-GSX-Grids,Home,Editing,Fill Left,edit.fillLeft,0.6,
-GSX-Grids,Home,Editing,Series,edit.fillSeries,0.6,
+GSX-Grids,Home,Editing,Fill Up,edit.fillUp,0.7,
+GSX-Grids,Home,Editing,Fill Left,edit.fillLeft,0.7,
+GSX-Grids,Home,Editing,Series,edit.fillSeries,0.7,
 GSX-Grids,Home,Editing,Flash Fill,edit.flashFill,out,outside the locked scope
-GSX-Grids,Home,Editing,Clear All,edit.clearAll,0.6,not built in 0.3; moved
-GSX-Grids,Home,Editing,Clear Formats,edit.clearFormats,0.6,not built in 0.3; moved
+GSX-Grids,Home,Editing,Clear All,edit.clearAll,0.7,not built in 0.3; moved
+GSX-Grids,Home,Editing,Clear Formats,edit.clearFormats,0.7,not built in 0.3; moved
 GSX-Grids,Home,Editing,Clear Contents,edit.clearContents,0.3,
 GSX-Grids,Home,Editing,Clear Comments,edit.clearComments,out,outside the locked scope
 GSX-Grids,Home,Editing,Clear Hyperlinks,edit.clearHyperlinks,out,outside the locked scope
 GSX-Grids,Home,Editing,Sort A to Z,data.sortAscending,0.4,
 GSX-Grids,Home,Editing,Sort Z to A,data.sortDescending,0.4,
-GSX-Grids,Home,Editing,Custom Sort,data.sort,0.6,not built in 0.4; moved
+GSX-Grids,Home,Editing,Custom Sort,data.sort,0.7,not built in 0.4; moved
 GSX-Grids,Home,Editing,Filter,data.filter,out,outside the locked scope
 GSX-Grids,Home,Editing,Clear Filter,data.clearFilter,out,outside the locked scope
 GSX-Grids,Home,Editing,Reapply,data.reapply,out,outside the locked scope
@@ -635,7 +635,7 @@ GSX-Grids,Home,Editing,Go To Special,edit.goToSpecial,out,outside the locked sco
 GSX-Grids,Home,Add-ins,Add-ins,home.addIns,out,outside the locked scope
 GSX-Grids,Insert,Tables,PivotTable,insert.pivotTable,out,outside the locked scope
 GSX-Grids,Insert,Tables,Recommended PivotTables,insert.recommendedPivotTables,out,outside the locked scope
-GSX-Grids,Insert,Tables,Table,insert.table,0.6,shared table structure
+GSX-Grids,Insert,Tables,Table,insert.table,0.7,shared table structure
 GSX-Grids,Insert,Illustrations,Pictures,insert.picture,out,charts and pivots are out of scope
 GSX-Grids,Insert,Illustrations,Shapes,insert.shape,out,charts and pivots are out of scope
 GSX-Grids,Insert,Illustrations,Icons,insert.icons,out,charts and pivots are out of scope
@@ -686,18 +686,18 @@ GSX-Grids,Page Layout,Arrange,Align,arrange.align,out,themes and floating object
 GSX-Grids,Page Layout,Arrange,Group,arrange.group,out,themes and floating objects
 GSX-Grids,Page Layout,Arrange,Rotate,arrange.rotate,out,themes and floating objects
 GSX-Grids,Formulas,Function Library,Insert Function,formulas.insertFunction,0.4,function picker
-GSX-Grids,Formulas,Function Library,Recently Used,formulas.recentlyUsed,0.6,not built in 0.3; moved
-GSX-Grids,Formulas,Function Library,Financial,formulas.financial,0.6,not built in 0.3; moved
-GSX-Grids,Formulas,Function Library,Logical,formulas.logical,0.6,not built in 0.3; moved
-GSX-Grids,Formulas,Function Library,Text,formulas.text,0.6,not built in 0.3; moved
-GSX-Grids,Formulas,Function Library,Date & Time,formulas.dateTime,0.6,not built in 0.3; moved
-GSX-Grids,Formulas,Function Library,Lookup & Reference,formulas.lookupReference,0.6,not built in 0.3; moved
-GSX-Grids,Formulas,Function Library,Math & Trig,formulas.mathTrig,0.6,not built in 0.3; moved
-GSX-Grids,Formulas,Function Library,More Functions,formulas.moreFunctions,0.6,not built in 0.3; moved
-GSX-Grids,Formulas,Defined Names,Name Manager,formulas.nameManager,0.6,
-GSX-Grids,Formulas,Defined Names,Define Name,formulas.defineName,0.6,
-GSX-Grids,Formulas,Defined Names,Use in Formula,formulas.useInFormula,0.6,
-GSX-Grids,Formulas,Defined Names,Create from Selection,formulas.createFromSelection,0.6,
+GSX-Grids,Formulas,Function Library,Recently Used,formulas.recentlyUsed,0.7,not built in 0.3; moved
+GSX-Grids,Formulas,Function Library,Financial,formulas.financial,0.7,not built in 0.3; moved
+GSX-Grids,Formulas,Function Library,Logical,formulas.logical,0.7,not built in 0.3; moved
+GSX-Grids,Formulas,Function Library,Text,formulas.text,0.7,not built in 0.3; moved
+GSX-Grids,Formulas,Function Library,Date & Time,formulas.dateTime,0.7,not built in 0.3; moved
+GSX-Grids,Formulas,Function Library,Lookup & Reference,formulas.lookupReference,0.7,not built in 0.3; moved
+GSX-Grids,Formulas,Function Library,Math & Trig,formulas.mathTrig,0.7,not built in 0.3; moved
+GSX-Grids,Formulas,Function Library,More Functions,formulas.moreFunctions,0.7,not built in 0.3; moved
+GSX-Grids,Formulas,Defined Names,Name Manager,formulas.nameManager,0.7,
+GSX-Grids,Formulas,Defined Names,Define Name,formulas.defineName,0.7,
+GSX-Grids,Formulas,Defined Names,Use in Formula,formulas.useInFormula,0.7,
+GSX-Grids,Formulas,Defined Names,Create from Selection,formulas.createFromSelection,0.7,
 GSX-Grids,Formulas,Formula Auditing,Trace Precedents,formulas.tracePrecedents,out,outside the locked scope
 GSX-Grids,Formulas,Formula Auditing,Trace Dependents,formulas.traceDependents,out,outside the locked scope
 GSX-Grids,Formulas,Formula Auditing,Remove Arrows,formulas.removeArrows,out,outside the locked scope
@@ -716,7 +716,7 @@ GSX-Grids,Data,Queries & Connections,Queries & Connections,data.queriesConnectio
 GSX-Grids,Data,Sort & Filter,Advanced,data.advancedFilter,0.7,not built in 0.4; moved
 GSX-Grids,Data,Data Tools,Text to Columns,data.textToColumns,0.7,
 GSX-Grids,Data,Data Tools,Flash Fill,data.flashFill,out,outside the locked scope
-GSX-Grids,Data,Data Tools,Remove Duplicates,data.removeDuplicates,0.6,
+GSX-Grids,Data,Data Tools,Remove Duplicates,data.removeDuplicates,0.7,
 GSX-Grids,Data,Data Tools,Data Validation,data.validation,0.7,
 GSX-Grids,Data,Data Tools,Circle Invalid Data,data.circleInvalid,out,outside the locked scope
 GSX-Grids,Data,Data Tools,Consolidate,data.consolidate,out,outside the locked scope
@@ -758,11 +758,11 @@ GSX-Grids,View,Workbook Views,Normal,view.normal,shipped,
 GSX-Grids,View,Workbook Views,Page Break Preview,view.pageBreakPreview,out,outside the locked scope
 GSX-Grids,View,Workbook Views,Page Layout,view.pageLayout,out,outside the locked scope
 GSX-Grids,View,Workbook Views,Custom Views,view.customViews,out,outside the locked scope
-GSX-Grids,View,Show,Ruler,view.ruler,0.6,
-GSX-Grids,View,Show,Formula Bar,view.formulaBar,0.6,
-GSX-Grids,View,Zoom,Zoom,view.zoom,0.6,
-GSX-Grids,View,Zoom,100%,view.zoom100,0.6,
-GSX-Grids,View,Zoom,Zoom to Selection,view.zoomToSelection,0.6,
+GSX-Grids,View,Show,Ruler,view.ruler,0.7,
+GSX-Grids,View,Show,Formula Bar,view.formulaBar,0.7,
+GSX-Grids,View,Zoom,Zoom,view.zoom,0.7,
+GSX-Grids,View,Zoom,100%,view.zoom100,0.7,
+GSX-Grids,View,Zoom,Zoom to Selection,view.zoomToSelection,0.7,
 GSX-Grids,View,Window,New Window,view.newWindow,out,outside the locked scope
 GSX-Grids,View,Window,Arrange All,view.arrangeAll,out,outside the locked scope
 GSX-Grids,View,Window,Freeze Panes,view.freezePanes,0.5,
@@ -783,19 +783,19 @@ GSX-Grids,Developer,Controls,Button (Form Control),insert.button,out,"outside th
 GSX-Grids,Developer,Controls,Spin Button (Form Control),insert.spinButton,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
 GSX-Grids,Developer,Controls,Scroll Bar (Form Control),insert.slider,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
 GSX-Grids,Developer,Controls,Properties,control.format,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
-GSX-Grids,Table Design,Properties,Table Name,table.rename,0.6,"banded rows, header row, total row"
-GSX-Grids,Table Design,Properties,Resize Table,table.resize,0.6,"banded rows, header row, total row"
-GSX-Grids,Table Design,Tools,Summarize with PivotTable,table.summarizePivot,0.6,"banded rows, header row, total row"
-GSX-Grids,Table Design,Tools,Remove Duplicates,table.removeDuplicates,0.6,"banded rows, header row, total row"
-GSX-Grids,Table Design,Tools,Convert to Range,table.convertToRange,0.6,"banded rows, header row, total row"
-GSX-Grids,Table Design,Tools,Insert Slicer,table.insertSlicer,0.6,"banded rows, header row, total row"
-GSX-Grids,Table Design,Table Style Options,Header Row,table.headerRow,0.6,"banded rows, header row, total row"
-GSX-Grids,Table Design,Table Style Options,Total Row,table.totalRow,0.6,"banded rows, header row, total row"
-GSX-Grids,Table Design,Table Style Options,Banded Rows,table.bandedRows,0.6,"banded rows, header row, total row"
-GSX-Grids,Table Design,Table Style Options,First Column,table.firstColumn,0.6,"banded rows, header row, total row"
-GSX-Grids,Table Design,Table Style Options,Last Column,table.lastColumn,0.6,"banded rows, header row, total row"
-GSX-Grids,Table Design,Table Style Options,Banded Columns,table.bandedColumns,0.6,"banded rows, header row, total row"
-GSX-Grids,Table Design,Table Styles,Table Styles,table.style,0.6,"banded rows, header row, total row"
+GSX-Grids,Table Design,Properties,Table Name,table.rename,0.7,"banded rows, header row, total row"
+GSX-Grids,Table Design,Properties,Resize Table,table.resize,0.7,"banded rows, header row, total row"
+GSX-Grids,Table Design,Tools,Summarize with PivotTable,table.summarizePivot,0.7,"banded rows, header row, total row"
+GSX-Grids,Table Design,Tools,Remove Duplicates,table.removeDuplicates,0.7,"banded rows, header row, total row"
+GSX-Grids,Table Design,Tools,Convert to Range,table.convertToRange,0.7,"banded rows, header row, total row"
+GSX-Grids,Table Design,Tools,Insert Slicer,table.insertSlicer,0.7,"banded rows, header row, total row"
+GSX-Grids,Table Design,Table Style Options,Header Row,table.headerRow,0.7,"banded rows, header row, total row"
+GSX-Grids,Table Design,Table Style Options,Total Row,table.totalRow,0.7,"banded rows, header row, total row"
+GSX-Grids,Table Design,Table Style Options,Banded Rows,table.bandedRows,0.7,"banded rows, header row, total row"
+GSX-Grids,Table Design,Table Style Options,First Column,table.firstColumn,0.7,"banded rows, header row, total row"
+GSX-Grids,Table Design,Table Style Options,Last Column,table.lastColumn,0.7,"banded rows, header row, total row"
+GSX-Grids,Table Design,Table Style Options,Banded Columns,table.bandedColumns,0.7,"banded rows, header row, total row"
+GSX-Grids,Table Design,Table Styles,Table Styles,table.style,0.7,"banded rows, header row, total row"
 GSX-Grids,Chart Design,Chart Layouts,Add Chart Element,chart.addElement,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
 GSX-Grids,Chart Design,Chart Layouts,Quick Layout,chart.quickLayout,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
 GSX-Grids,Chart Design,Chart Styles,Change Colors,chart.changeColors,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
@@ -948,7 +948,7 @@ GSX-Slides,Text,,East Asian text,,out,not built in 0.4: outside what the machine
 GSX-Slides,Tables,,Insert table,,0.5,same grid structure as Write
 GSX-Slides,Tables,,Draw table,,0.7,not built in 0.5; moved
 GSX-Slides,Tables,,Table styles and style options,,0.7,not built in 0.5; moved
-GSX-Slides,Tables,,Insert/delete rows and columns,,0.6,not built in 0.5; moved
+GSX-Slides,Tables,,Insert/delete rows and columns,,0.7,not built in 0.5; moved
 GSX-Slides,Tables,,Merge and split cells,,0.7,not built in 0.5; moved
 GSX-Slides,Tables,,"Distribute rows/columns, sizes",,0.7,not built in 0.5; moved
 GSX-Slides,Tables,,"Cell fill, borders, margins, alignment",,0.7,not built in 0.5; moved
@@ -979,8 +979,8 @@ GSX-Slides,Media,,Record audio / screen recording,,out,outside the locked scope 
 GSX-Slides,Media,,"Icons, 3-D models, stock content",,out,outside the locked scope or not stock GS/OS
 GSX-Slides,Media,,Embedded objects,,out,outside the locked scope or not stock GS/OS
 GSX-Slides,Transitions,,Transition gallery,,0.4,kinds and direction already in the core and the bridge
-GSX-Slides,Transitions,,Effect options and duration,,0.6,not built in 0.4; moved
-GSX-Slides,Transitions,,"Advance on click / after time, apply to all",,0.6,not built in 0.4; moved
+GSX-Slides,Transitions,,Effect options and duration,,0.7,not built in 0.4; moved
+GSX-Slides,Transitions,,"Advance on click / after time, apply to all",,0.7,not built in 0.4; moved
 GSX-Slides,Transitions,,Transition sounds,,out,not built in 0.4: outside what the machine can do well
 GSX-Slides,Transitions,,Morph,,out,not built in 0.4: outside what the machine can do well
 GSX-Slides,Animations,,"Entrance, emphasis, exit effects",,out,outside the locked scope or not stock GS/OS

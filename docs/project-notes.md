@@ -34,7 +34,7 @@ Core files: `gsx_base`, `gsx_story`, `gsx_common`, `gsx_word`, `gsx_layout`, `gs
 
 ## Open items (carry forward)
 
-- 0.5 is released (GitHub pre-release). 0.2 to 0.4 are tags only. Next: 0.6 (`docs/feature-plan.md`, which lists what moved there).
+- 0.5 is released (GitHub pre-release). 0.2 to 0.4 are tags only. Next: 0.6, in the order approved 2026-12-22 (`docs/feature-plan.md`).
 - Device suites `[emu]` at 0.5: smoke 37, Word 477, Grid 1055, Deck 92, Layout 2385, 0 failed. The grid test file needs two code segments.
 - 0.6 started (unreleased): undo and redo in Grids and Slides. Device suites `[emu]`: smoke 37, Word 477, Grid 1119, Deck 103, Layout 2385, 0 failed. Version strings still say 0.5.
 - Open: a Grids selection move repaints the whole window, 5.5 s at 2.8 MHz `[emu]` (11 s after Return); same in 0.5. Planned: the 0.8 speed pass (screen drawing and text optimisation).

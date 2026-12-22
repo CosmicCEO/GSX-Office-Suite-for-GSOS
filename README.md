@@ -122,7 +122,7 @@ The design reference for the look (640 mode, menus and Apple-key shortcuts). The
 
 ## Plan
 
-[`docs/feature-plan.md`](docs/feature-plan.md) has the releases and what moved out of 0.5; [`docs/feature-matrix.csv`](docs/feature-matrix.csv) lists every feature. Next is 0.6: shapes, headers and footers, page setup, and the items deferred from earlier releases.
+[`docs/feature-plan.md`](docs/feature-plan.md) has the releases and what moved out of 0.5; [`docs/feature-matrix.csv`](docs/feature-matrix.csv) lists every feature. Next is 0.6: undo in Grids and Slides (on `main`), basic editing fixes, Write's text engine in slide text boxes, then slide shapes. Headers and footers, page setup and the Grids additions follow in 0.7.
 
 ## License
 
