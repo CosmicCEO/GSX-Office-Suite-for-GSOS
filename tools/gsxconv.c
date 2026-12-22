@@ -301,7 +301,7 @@ static int export_deck(gx_deck *d, gx_wbuf *w) {
     story_line(d, role_box(s, GR_TITLE), "TITLE", w); story_line(d, role_box(s, GR_SUBTITLE), "SUB", w); story_line(d, role_box(s, GR_BODY), "BODY", w);
     n = gx_deck_notes(d, s, 0);
     if (n) { gx_wbuf t; gx_wb_init(&t); gx_story_to_utf8(n, &t); if (t.len && t.p[t.len - 1] == '\n') t.len--; gx_wb_bytes(w, "NOTES\t", 6); esc(w, (const char *)t.p, t.len); gx_wb_u8(w, '\n'); gx_wb_free(&t); }
-    for (j = 0; j < s->nboxes; j++) if (s->boxes[j].role == 0) loss("deck-box", "free-form box not exported");
+    for (j = 0; j < s->nboxes; j++) if (s->boxes[j].kind == GB_TABLE) loss("deck-table", "slide table not exported"); else if (s->boxes[j].role == 0) loss("deck-box", "free-form box not exported");
   }
   return w->err;
 }

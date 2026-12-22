@@ -7,7 +7,7 @@ static char *txt(const gx_deck *d, const gx_box *b) {
 }
 static void test_build(void) {
   gx_deck *d = gx_deck_new(); gx_u32 a, b, c; gx_slide *s; gx_trans t;
-  CHECK(d != NULL); CHECK_EQ(d->nlayouts, 2); CHECK_EQ(d->nslides, 0);
+  CHECK(d != NULL); CHECK_EQ(d->nlayouts, 4); CHECK_EQ(d->nslides, 0);
   CHECK_EQ(gx_deck_add_slide(d, d->layouts[1].oid, 0, &a), 0); CHECK_EQ(gx_deck_add_slide(d, d->layouts[0].oid, 1, &b), 0); CHECK_EQ(gx_deck_add_slide(d, d->layouts[1].oid, 0, &c), 0);
   CHECK_EQ(d->nslides, 3); CHECK_EQ(d->slides[0].oid, c); CHECK_EQ(d->slides[1].oid, a); CHECK_EQ(d->slides[2].oid, b);
   CHECK(gx_deck_add_slide(d, 0xFFFF, 0, NULL) != 0);
@@ -86,4 +86,22 @@ static void test_duplicate(void) {
   if (e) { CHECK_EQ(e->nslides, 2); gx_deck_free(e); }
   gx_wb_free(&w); gx_deck_free(d);
 }
-int main(void) { RUN(test_duplicate); RUN(test_build); RUN(test_roundtrip); RUN(test_outline); RUN(test_hostile); DONE(); }
+static void test_tables_master_layouts(void) {
+  gx_deck *d = gx_deck_new(), *e = NULL; gx_wbuf w; gx_box *b = NULL; gx_story *st;
+  CHECK_EQ(d->nlayouts, 4u);
+  CHECK_EQ(gx_deck_add_slide(d, d->layouts[3].oid, 0, NULL), 0); CHECK_EQ(d->slides[0].nboxes, 0u);
+  CHECK_EQ(gx_deck_add_box(d, &d->slides[0], GB_TABLE, 480, 1500, 4800, 900, &b), 0);
+  st = gx_deck_box_story(d, b); CHECK(st); CHECK_EQ(gx_story_set_utf8(st, "a\tb\nc\td", 7), 0);
+  CHECK_EQ(gx_deck_master_box(d, GR_FOOTER, "Confidential"), 0); CHECK_EQ(gx_deck_master_box(d, GR_NUMBER, "#"), 0);
+  d->masters[0].bg = 0;
+  CHECK_EQ(gx_deck_duplicate_slide(d, 0, NULL), 0); CHECK(d->slides[1].boxes[0].ref != d->slides[0].boxes[0].ref);
+  gx_wb_init(&w); CHECK_EQ(gx_deck_save(d, &w), 0); CHECK_EQ(gx_deck_load(w.p, w.len, &e), 0); gx_wb_free(&w);
+  CHECK(e && e->masters[0].nboxes == 2 && e->masters[0].bg == 0 && e->slides[0].boxes[0].kind == GB_TABLE);
+  CHECK(e && gx_deck_box_story(e, &e->slides[0].boxes[0])->tlen == 8);
+  CHECK(e && gx_deck_master_find(e, GR_FOOTER) && gx_deck_box_story(e, gx_deck_master_find(e, GR_FOOTER))->tlen == 13);
+  CHECK_EQ(gx_deck_master_box(d, GR_FOOTER, NULL), 0); CHECK_EQ(d->masters[0].nboxes, 1u); CHECK(!gx_deck_master_find(d, GR_FOOTER));
+  CHECK_EQ(gx_deck_std_layouts(d), 0); CHECK_EQ(d->nlayouts, 4u);
+  gx_deck_free(e); gx_deck_free(d);
+}
+
+int main(void) { RUN(test_tables_master_layouts); RUN(test_duplicate); RUN(test_build); RUN(test_roundtrip); RUN(test_outline); RUN(test_hostile); DONE(); }

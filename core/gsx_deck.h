@@ -3,7 +3,9 @@
 #define GSX_DECK_H
 #include "gsx_doc.h"
 
-enum { GB_TEXT = 1, GB_IMAGE = 2, GB_RECT = 3, GB_ROUND = 4, GB_ELLIPSE = 5, GB_LINE = 6 };
+enum { GB_TEXT = 1, GB_IMAGE = 2, GB_RECT = 3, GB_ROUND = 4, GB_ELLIPSE = 5, GB_LINE = 6, GB_TABLE = 7 };
+/* A table box is a story: each paragraph is a row, tabs separate its cells. */
+#define GX_BOX_HAS_STORY(k) ((k) == GB_TEXT || (k) == GB_TABLE)
 enum { GR_NONE = 0, GR_TITLE = 1, GR_BODY = 2, GR_SUBTITLE = 3, GR_FOOTER = 4, GR_NUMBER = 5, GR_IMAGE = 6 };
 enum { GT_NONE = 0, GT_CUT, GT_FADE, GT_WIPE, GT_PUSH, GT_COVER, GT_UNCOVER, GT_SPLIT, GT_BLINDS, GT_MAXKIND = GT_BLINDS };
 #define GX_NOCOLOR 255
@@ -42,6 +44,9 @@ int  gx_deck_delete_box(gx_deck *d, gx_slide *s, gx_u32 index);
 gx_story *gx_deck_box_story(const gx_deck *d, const gx_box *b);
 gx_story *gx_deck_notes(gx_deck *d, gx_slide *s, int create);
 int  gx_deck_set_transition(gx_deck *d, gx_slide *s, const gx_trans *t);   /* validates kind/dir */
+int  gx_deck_std_layouts(gx_deck *d);             /* adds "Title only" and "Blank" to a deck that has only two layouts */
+int  gx_deck_master_box(gx_deck *d, gx_u8 role, const char *utf8);  /* sets the master's footer or number box; NULL removes it */
+gx_box *gx_deck_master_find(const gx_deck *d, gx_u8 role);
 int  gx_deck_from_outline(gx_deck *d, const char *utf8, gx_u32 n);          /* "Title" lines; tab-indented lines become body */
 int  gx_deck_to_text(const gx_deck *d, gx_wbuf *w);                         /* slide titles/bodies/notes as UTF-8 */
 int  gx_deck_save(const gx_deck *d, gx_wbuf *out);

@@ -48,21 +48,36 @@ gx_deck *gx_deck_new(void) {
   if (add_layout(d, m->oid, a, 2)) { gx_deck_free(d); return NULL; }
   a[0].role = GR_TITLE; a[0].x = 480; a[0].y = 300; a[0].w = 4800; a[0].h = 600;
   a[1].role = GR_BODY; a[1].x = 480; a[1].y = 1100; a[1].w = 4800; a[1].h = 2900;
-  if (add_layout(d, m->oid, a, 2)) { gx_deck_free(d); return NULL; }
+  if (add_layout(d, m->oid, a, 2) || gx_deck_std_layouts(d)) { gx_deck_free(d); return NULL; }
   return d;
+}
+
+int gx_deck_std_layouts(gx_deck *d) {
+  gx_ph a[1]; int rc;
+  memset(a, 0, sizeof a);
+  a[0].role = GR_TITLE; a[0].x = 480; a[0].y = 300; a[0].w = 4800; a[0].h = 600;
+  if (d->nlayouts < 3 && (rc = add_layout(d, d->masters[0].oid, a, 1))) return rc;
+  if (d->nlayouts < 4 && (rc = add_layout(d, d->masters[0].oid, a, 0))) return rc;
+  return GX_OK;
+}
+
+gx_box *gx_deck_master_find(const gx_deck *d, gx_u8 role) {
+  gx_u32 i; gx_master *m = &d->masters[0];
+  for (i = 0; i < m->nboxes; i++) if (m->boxes[i].role == role) return &m->boxes[i];
+  return NULL;
 }
 
 /* ---------- editing ---------- */
 static int slide_add_box(gx_deck *d, gx_slide *s, gx_u8 kind, gx_s16 x, gx_s16 y, gx_u16 w, gx_u16 h, gx_u8 role, gx_box **out) {
   gx_box *b; gx_story *st = NULL;
-  if (kind < GB_TEXT || kind > GB_LINE) return GX_E_FORMAT;
+  if (kind < GB_TEXT || kind > GB_TABLE) return GX_E_FORMAT;
   if (s->nboxes >= GX_MAX_BOXES) return GX_E_LIMIT;
   b = (gx_box *)grow(s->boxes, s->nboxes, sizeof *b); if (!b) return GX_E_NOMEM;
-  if (kind == GB_TEXT) { st = gx_common_new_story(&d->c, 0); if (!st) return GX_E_NOMEM; }
+  if (GX_BOX_HAS_STORY(kind)) { st = gx_common_new_story(&d->c, 0); if (!st) return GX_E_NOMEM; }
   s->boxes = b; b += s->nboxes; memset(b, 0, sizeof *b);
   b->oid = gx_common_new_oid(&d->c); b->kind = kind; b->role = role; b->x = x; b->y = y; b->w = w; b->h = h;
   b->fill = GX_NOCOLOR; b->line = GX_NOCOLOR; b->linew = 0; b->ref = st ? st->oid : 0;
-  if (kind != GB_TEXT && kind != GB_IMAGE) { b->line = 0; b->linew = 1; }
+  if (!GX_BOX_HAS_STORY(kind) && kind != GB_IMAGE) { b->line = 0; b->linew = 1; }
   s->nboxes++; if (out) *out = b; return GX_OK;
 }
 int gx_deck_add_box(gx_deck *d, gx_slide *s, gx_u8 kind, gx_s16 x, gx_s16 y, gx_u16 w, gx_u16 h, gx_box **out) { return slide_add_box(d, s, kind, x, y, w, h, 0, out); }
@@ -86,7 +101,7 @@ int gx_deck_add_slide(gx_deck *d, gx_u32 layout_oid, gx_u32 at, gx_u32 *oid_out)
 }
 static void drop_stories_of(gx_deck *d, gx_slide *s) {
   gx_u32 i, j, k;
-  for (i = 0; i < s->nboxes; i++) if (s->boxes[i].kind == GB_TEXT && s->boxes[i].ref) { gx_u32 oid = s->boxes[i].ref; for (j = 0; j < d->c.nstories; j++) if (d->c.stories[j]->oid == oid) { gx_story_free(d->c.stories[j]); for (k = j + 1; k < d->c.nstories; k++) d->c.stories[k - 1] = d->c.stories[k]; d->c.nstories--; break; } }
+  for (i = 0; i < s->nboxes; i++) if (GX_BOX_HAS_STORY(s->boxes[i].kind) && s->boxes[i].ref) { gx_u32 oid = s->boxes[i].ref; for (j = 0; j < d->c.nstories; j++) if (d->c.stories[j]->oid == oid) { gx_story_free(d->c.stories[j]); for (k = j + 1; k < d->c.nstories; k++) d->c.stories[k - 1] = d->c.stories[k]; d->c.nstories--; break; } }
   if (s->notes_oid) { for (j = 0; j < d->c.nstories; j++) if (d->c.stories[j]->oid == s->notes_oid) { gx_story_free(d->c.stories[j]); for (k = j + 1; k < d->c.nstories; k++) d->c.stories[k - 1] = d->c.stories[k]; d->c.nstories--; break; } }
 }
 int gx_deck_delete_slide(gx_deck *d, gx_u32 i) {
@@ -114,7 +129,7 @@ int gx_deck_duplicate_slide(gx_deck *d, gx_u32 index, gx_u32 *oid_out) {
   for (i = 0; i < o->nboxes; i++) {
     gx_box b = o->boxes[i];
     b.oid = gx_common_new_oid(&d->c);
-    if (b.kind == GB_TEXT && b.ref && !(b.ref = copy_story(d, b.ref))) goto fail;
+    if (GX_BOX_HAS_STORY(b.kind) && b.ref && !(b.ref = copy_story(d, b.ref))) goto fail;
     ns.boxes[ns.nboxes++] = b;
   }
   if (o->notes_oid && !(ns.notes_oid = copy_story(d, o->notes_oid))) goto fail;
@@ -139,7 +154,24 @@ int gx_deck_delete_box(gx_deck *d, gx_slide *s, gx_u32 i) {
   tmp = *s; tmp.nboxes = 1; tmp.boxes = &s->boxes[i]; tmp.notes_oid = 0; drop_stories_of(d, &tmp);
   memmove(&s->boxes[i], &s->boxes[i + 1], (s->nboxes - i - 1) * sizeof(gx_box)); s->nboxes--; return GX_OK;
 }
-gx_story *gx_deck_box_story(const gx_deck *d, const gx_box *b) { return b->kind == GB_TEXT && b->ref ? gx_common_find_story(&d->c, b->ref) : NULL; }
+gx_story *gx_deck_box_story(const gx_deck *d, const gx_box *b) { return GX_BOX_HAS_STORY(b->kind) && b->ref ? gx_common_find_story(&d->c, b->ref) : NULL; }
+int gx_deck_master_box(gx_deck *d, gx_u8 role, const char *u) {
+  gx_master *m = &d->masters[0]; gx_box *b = gx_deck_master_find(d, role); gx_slide tmp; int rc;
+  memset(&tmp, 0, sizeof tmp); tmp.boxes = m->boxes; tmp.nboxes = m->nboxes;
+  if (!u) {
+    if (!b) return GX_OK;
+    rc = gx_deck_delete_box(d, &tmp, (gx_u32)(b - m->boxes));
+  } else {
+    if (!b) {
+      rc = slide_add_box(d, &tmp, GB_TEXT, (gx_s16)(role == GR_NUMBER ? 4800 : 480), 3900, (gx_u16)(role == GR_NUMBER ? 700 : 3900), 300, role, &b);
+      m->boxes = tmp.boxes; m->nboxes = tmp.nboxes;
+      if (rc) return rc;
+    }
+    return gx_story_set_utf8(gx_deck_box_story(d, b), u, (gx_u32)strlen(u));
+  }
+  m->boxes = tmp.boxes; m->nboxes = tmp.nboxes;
+  return rc;
+}
 gx_story *gx_deck_notes(gx_deck *d, gx_slide *s, int create) {
   if (s->notes_oid) return gx_common_find_story(&d->c, s->notes_oid);
   if (!create) return NULL;
@@ -212,7 +244,7 @@ static gx_u32 deck_features(const gx_deck *d) {
   for (i = 0; i < d->nslides; i++) {
     if (d->slides[i].tran.kind) f |= GFT_TRANSITIONS;
     if (d->slides[i].notes_oid) f |= GFT_NOTES;
-    for (j = 0; j < d->slides[i].nboxes; j++) if (d->slides[i].boxes[j].kind == GB_IMAGE) f |= GFT_IMAGES;
+    for (j = 0; j < d->slides[i].nboxes; j++) { if (d->slides[i].boxes[j].kind == GB_IMAGE) f |= GFT_IMAGES; if (d->slides[i].boxes[j].kind == GB_TABLE) f |= GFT_TABLES; }
   }
   return f;
 }
@@ -255,12 +287,12 @@ static int rboxes(gx_rbuf *r, gx_box **out, gx_u32 *n) {
   for (i = 0; i < cnt; i++) {
     b[i].oid = gx_rb_u32(r); b[i].kind = gx_rb_u8(r); b[i].x = gx_rb_s16(r); b[i].y = gx_rb_s16(r); b[i].w = gx_rb_u16(r); b[i].h = gx_rb_u16(r);
     b[i].fill = gx_rb_u8(r); b[i].line = gx_rb_u8(r); b[i].linew = gx_rb_u8(r); b[i].role = gx_rb_u8(r); b[i].ref = gx_rb_u32(r);
-    if (r->err || b[i].kind < GB_TEXT || b[i].kind > GB_LINE) { gx_free(b); return GX_E_FORMAT; }
+    if (r->err || b[i].kind < GB_TEXT || b[i].kind > GB_TABLE) { gx_free(b); return GX_E_FORMAT; }
   }
   *out = b; *n = cnt; return GX_OK;
 }
 static int check_boxes(const gx_deck *d, const gx_box *b, gx_u32 n) {
-  gx_u32 i; for (i = 0; i < n; i++) if (b[i].kind == GB_TEXT && b[i].ref && !gx_common_find_story(&d->c, b[i].ref)) return GX_E_FORMAT; return GX_OK;
+  gx_u32 i; for (i = 0; i < n; i++) if (GX_BOX_HAS_STORY(b[i].kind) && b[i].ref && !gx_common_find_story(&d->c, b[i].ref)) return GX_E_FORMAT; return GX_OK;
 }
 static int load_deck(gx_deck *d, const gx_node *g) {
   const gx_node *k, *s; int rc, seen = 0; gx_rbuf r;
