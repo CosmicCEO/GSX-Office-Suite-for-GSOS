@@ -2776,7 +2776,9 @@ static void ClearAllFormatting(void) {
 
 static void PageMove(int dir, int extend) {
   Rect vis, c; int high, y;
-  if (!Editable() || cellStory || !CaretRect(&c, caret)) return;
+  if (!Editable()) return;
+  if (cellStory) ExitCell();
+  if (!CaretRect(&c, caret)) return;
   StartDrawing(docWindow); GetPortRect(&vis);
   high = vis.v2 - vis.v1 - topPad - LINE_H;
   y = c.v1 + dir * high + 2;
