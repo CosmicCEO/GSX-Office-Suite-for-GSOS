@@ -11,3 +11,4 @@ tests/test_layout_update
 bridge-rs/target/
 .DS_Store
 *.dSYM/
+tests/test_sect
