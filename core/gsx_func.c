@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct { double *v; gx_u32 n, cap; } Nums;
+typedef gx_nums Nums;
 
 /* A range or a single value seen as a rows x cols block. Whole-column ranges are clipped to the used rows. */
 typedef struct { gx_u32 rows, cols; } Dim;
@@ -30,7 +30,7 @@ static int push(Nums *a, double d) {
   a->v[a->n++] = d; return 1;
 }
 /* Numbers of the arguments: ranges contribute numeric cells only, direct values are converted. Returns an error code. */
-static gx_u8 gather(gx_ectx *e, gx_val *a, int n, Nums *out) {
+gx_u8 gx_gather(gx_ectx *e, gx_val *a, int n, Nums *out) {
   int i; gx_u32 r, c; gx_u8 er = 0; double d;
   for (i = 0; i < n; i++) {
     if (a[i].t == V_RANGE) {
@@ -59,6 +59,7 @@ static int wild(const char *p, const char *s, int prefix, int depth) {
   }
   return prefix || !*s;
 }
+int gx_wild(const char *p, const char *s) { return wild(p, s, 0, 0); }
 static int number(const char *s, double *d) {
   char *end;
   while (*s == ' ') s++;
@@ -197,9 +198,9 @@ gx_val gx_func_more(gx_ectx *e, gx_u16 id, gx_val *a, int n) {
     case 64: case 65: case 66: case 67: case 68: case 69: case 70: {                      /* MEDIAN MODE LARGE SMALL RANK STDEV VAR */
       Nums s; gx_u32 k, j, best = 0, run = 0; gx_val out;
       memset(&s, 0, sizeof s);
-      if (id == 66 || id == 67) { NUM(1, d); er = gather(e, a, 1, &s); }
-      else if (id == 68) { NUM(0, d); d2 = 0; if (n > 2) { NUM(2, d2); } er = gather(e, a + 1, 1, &s); }
-      else er = gather(e, a, n, &s);
+      if (id == 66 || id == 67) { NUM(1, d); er = gx_gather(e, a, 1, &s); }
+      else if (id == 68) { NUM(0, d); d2 = 0; if (n > 2) { NUM(2, d2); } er = gx_gather(e, a + 1, 1, &s); }
+      else er = gx_gather(e, a, n, &s);
       if (er) { gx_free(s.v); return v_err(er); }
       out = v_err(GE_NUM);
       if (id == 68) {
@@ -304,5 +305,5 @@ gx_val gx_func_more(gx_ectx *e, gx_u16 id, gx_val *a, int n) {
     }
     case 82: { gx_val v = to_scalar(e, a[0]); if (v.t == V_ERR || v.t == V_STR) return v; return v_str(e, ""); }   /* T */
   }
-  return v_err(GE_NAME);
+  return gx_func_b(e, id, a, n);
 }

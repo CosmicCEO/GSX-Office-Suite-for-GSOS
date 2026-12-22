@@ -181,6 +181,27 @@ static void test_decimals(void) {
   DEC("General", 1, "0.0"); DEC("General", -1, "0"); DEC("0.00", 1, "0.000"); DEC("#,##0.00", -1, "#,##0.0"); DEC("0.0%", -1, "0%");
   DEC("$#,##0", 1, "$#,##0.0"); DEC("0", -1, "0");
 }
+static void test_func_set_b(void) {
+  G = gx_grid_new();
+  IN("A1", "apple"); IN("A2", "pear"); IN("A3", "apple"); IN("A4", "plum");
+  IN("B1", "10"); IN("B2", "20"); IN("B3", "30"); IN("B4", "40");
+  IN("C1", "1"); IN("C2", "2"); IN("C3", "3"); IN("C4", "4");
+  IN("E1", "-100"); IN("E2", "60"); IN("E3", "60");
+  FX("HLOOKUP(10,B1:C2,2,FALSE)", "20"); FX("HLOOKUP(\"x\",B1:C2,2,FALSE)", "#N/A"); FX("INDEX(A1:C4,2,2)", "20"); FX("INDEX(B1:B4,3)", "30"); FX("INDEX(A1:C1,3)", "1");
+  FX("SUM(INDEX(B1:C4,0,1))", "100"); FX("INDEX(A1:C4,5,1)", "#REF!"); FX("MATCH(30,B1:B4,0)", "3"); FX("MATCH(25,B1:B4)", "2"); FX("MATCH(\"pl*\",A1:A4,0)", "4"); FX("MATCH(5,B1:B4)", "#N/A");
+  FX("CHOOSE(2,\"a\",\"b\")", "b"); FX("CHOOSE(3,1,2)", "#VALUE!"); FX("ROW()", "1"); FX("COLUMN()", "8"); FX("ROW(B3)", "3"); FX("COLUMN(C1)", "3"); FX("ROWS(A1:C4)", "4"); FX("COLUMNS(A1:C4)", "3");
+  FX("DATE(2025,1,1)", "45658"); FX("DATE(2025,13,1)", "46023"); FX("DATE(2024,3,0)", "45351"); FX("DATE(1900,1,1)", "1"); FX("DATE(1900,2,29)", "60"); FX("DATE(1900,3,1)", "61"); FX("DATE(125,1,1)", "45658");
+  FX("YEAR(45658)", "2025"); FX("MONTH(45689)", "2"); FX("DAY(60)", "29"); FX("DAY(45658.75)", "1"); FX("HOUR(45658.75)", "18"); FX("MINUTE(TIME(1,2,3))", "2"); FX("SECOND(TIME(1,2,3))", "3"); FX("TIME(12,0,0)", "0.5"); FX("YEAR(-1)", "#NUM!");
+  FX("WEEKDAY(45658)", "4"); FX("WEEKDAY(45658,2)", "3"); FX("WEEKDAY(45658,3)", "2"); FX("WEEKDAY(45658,13)", "1"); FX("WEEKDAY(45658,9)", "#NUM!");
+  FX("DATEVALUE(\"2025-01-01\")", "45658"); FX("DATEVALUE(\"1/1/2025\")", "45658"); FX("DATEVALUE(\"1/1/25\")", "45658"); FX("DATEVALUE(\"2025-02-30\")", "#VALUE!"); FX("DATEVALUE(\"soon\")", "#VALUE!");
+  FX("EDATE(DATE(2024,1,31),1)", "45351"); FX("EOMONTH(DATE(2025,1,15),0)", "45688"); FX("EOMONTH(DATE(2025,1,15),-1)", "45657"); FX("DAYS(45700,45658)", "42");
+  FX("NETWORKDAYS(DATE(2025,1,1),DATE(2025,1,10))", "8"); FX("NETWORKDAYS(DATE(2025,1,10),DATE(2025,1,1))", "-8"); FX("NETWORKDAYS(DATE(2025,1,1),DATE(2025,1,10),DATE(2025,1,1))", "7");
+  FX("TODAY()>45658", "TRUE"); FX("NOW()>=TODAY()", "TRUE");
+  FX("ROUND(PMT(0.01,12,-1000),2)", "88.85"); FX("PMT(0,10,-100)", "10"); FX("ROUND(PV(0.01,12,-88.85),0)", "1000"); FX("ROUND(FV(0.01,12,-100),2)", "1268.25");
+  FX("ROUND(NPER(0.01,-88.85,1000),1)", "12"); FX("ROUND(RATE(12,-88.85,1000),4)", "0.01"); FX("ROUND(NPV(0.1,60,60),2)", "104.13"); FX("ROUND(IRR(E1:E3),4)", "0.1307"); FX("IRR(B1:B4)", "#NUM!"); FX("SLN(1000,100,9)", "100"); FX("SLN(1,0,0)", "#DIV/0!");
+  FX("ISTEXT(A1)", "TRUE"); FX("ISTEXT(B1)", "FALSE"); FX("ISERROR(1/0)", "TRUE"); FX("ISNA(NA())", "TRUE"); FX("ISNA(1/0)", "FALSE"); FX("ISLOGICAL(TRUE)", "TRUE"); FX("NA()", "#N/A"); FX("TYPE(B1)", "1"); FX("TYPE(A1)", "2"); FX("TYPE(1=1)", "4"); FX("TYPE(1/0)", "16");
+  gx_grid_free(G);
+}
 static void test_numfmt(void) {
   CHECK(!strcmp(numf("General", 0.1 + 0.2), "0.3")); CHECK(!strcmp(numf("General", 1234567), "1234567")); CHECK(!strcmp(numf("General", -0.5), "-0.5"));
   CHECK(!strcmp(numf("0", 2.5), "3")); CHECK(!strcmp(numf("0", -2.5), "-3")); CHECK(!strcmp(numf("0.00", 1.005), "1.01")); CHECK(!strcmp(numf("0.00", 0.0), "0.00"));
@@ -252,4 +273,4 @@ static void test_hostile(void) {
   }
   gx_wb_free(&w); CHECK(1);
 }
-int main(void) { RUN(test_arith); RUN(test_func_set_a); RUN(test_edit_ops); RUN(test_decimals); RUN(test_chain); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }
+int main(void) { RUN(test_arith); RUN(test_func_set_a); RUN(test_func_set_b); RUN(test_edit_ops); RUN(test_decimals); RUN(test_chain); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }

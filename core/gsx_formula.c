@@ -15,7 +15,12 @@ static const FuncDef FUNCS[] = {
   {"EXP",48,1,1},{"LN",49,1,1},{"LOG",50,1,2},{"LOG10",51,1,1},{"RAND",52,0,0},{"RANDBETWEEN",53,2,2},{"EVEN",54,1,1},{"ODD",55,1,1},{"TRUE",56,0,0},{"FALSE",57,0,0},
   {"IFS",58,2,-1},{"XOR",59,1,-1},{"COUNTIF",60,2,2},{"COUNTIFS",61,2,-1},{"COUNTBLANK",62,1,1},{"AVERAGEIF",63,2,3},{"MEDIAN",64,1,-1},{"MODE",65,1,-1},
   {"LARGE",66,2,2},{"SMALL",67,2,2},{"RANK",68,2,3},{"STDEV",69,1,-1},{"VAR",70,1,-1},{"FIND",71,2,3},{"SEARCH",72,2,3},{"SUBSTITUTE",73,3,4},{"REPLACE",74,4,4},
-  {"TEXT",75,2,2},{"VALUE",76,1,1},{"REPT",77,2,2},{"EXACT",78,2,2},{"PROPER",79,1,1},{"CHAR",80,1,1},{"CODE",81,1,1},{"T",82,1,1}
+  {"TEXT",75,2,2},{"VALUE",76,1,1},{"REPT",77,2,2},{"EXACT",78,2,2},{"PROPER",79,1,1},{"CHAR",80,1,1},{"CODE",81,1,1},{"T",82,1,1},
+  {"HLOOKUP",83,3,4},{"INDEX",84,2,3},{"MATCH",85,2,3},{"CHOOSE",86,2,-1},{"ROW",87,0,1},{"COLUMN",88,0,1},{"ROWS",89,1,1},{"COLUMNS",90,1,1},
+  {"DATE",91,3,3},{"TODAY",92,0,0},{"NOW",93,0,0},{"YEAR",94,1,1},{"MONTH",95,1,1},{"DAY",96,1,1},{"HOUR",97,1,1},{"MINUTE",98,1,1},{"SECOND",99,1,1},{"WEEKDAY",100,1,2},
+  {"DATEVALUE",101,1,1},{"TIME",102,3,3},{"EDATE",103,2,2},{"EOMONTH",104,2,2},{"DAYS",105,2,2},{"NETWORKDAYS",106,2,3},
+  {"PMT",107,3,5},{"PV",108,3,5},{"FV",109,3,5},{"NPV",110,2,-1},{"IRR",111,1,2},{"RATE",112,3,6},{"NPER",113,3,5},{"SLN",114,3,3},
+  {"ISTEXT",115,1,1},{"ISERROR",116,1,1},{"ISNA",117,1,1},{"ISLOGICAL",118,1,1},{"NA",119,0,0},{"TYPE",120,1,1}
 };
 #define NFUNCS (sizeof FUNCS / sizeof FUNCS[0])
 static const FuncDef *func_by_name(const char *n) { size_t i; for (i = 0; i < NFUNCS; i++) if (!strcmp(FUNCS[i].name, n)) return &FUNCS[i]; return NULL; }
@@ -265,9 +270,9 @@ static gx_val eval_cell(gx_ectx *e, gx_u32 sheet, gx_u32 row, gx_u16 col) {
       if (c->vis == 0) {
         c->vis = 1;
         if (e->depth > 200) v = v_err(GE_VALUE);
-        else { e->depth++; v = run_tokens(e, sheet, c->tok, c->ntok); e->depth--; }
+        else { gx_u32 pr = e->row; gx_u16 pc = e->col; e->row = row; e->col = col; e->depth++; v = run_tokens(e, sheet, c->tok, c->ntok); e->depth--; e->row = pr; e->col = pc; }
         c = gx_sheet_cell(e->g->sheets[sheet], row, col);   /* the cell array may have grown? it does not during eval, but be safe */
-        if (v.t == V_RANGE) v = v_err(GE_VALUE);
+        v = to_scalar(e, v);                                /* a reference returned by INDEX or CHOOSE */
         switch (v.t) {
           case V_NUM: c->ctype = GC_NUM; c->cnum = v.n; break;
           case V_BOOL: c->ctype = GC_BOOL; c->cnum = v.n; break;
@@ -321,8 +326,8 @@ int ci_cmp(const char *a, const char *b) {
   for (;; a++, b++) { int x = (gx_u8)*a, y = (gx_u8)*b; if (x >= 'A' && x <= 'Z') x += 32; if (y >= 'A' && y <= 'Z') y += 32; if (x != y) return x < y ? -1 : 1; if (!x) return 0; }
 }
 
-static int rank(gx_val v) { return v.t == V_NUM ? 0 : v.t == V_STR ? 1 : v.t == V_BOOL ? 2 : 0; }
-static gx_val compare(gx_ectx *e, int op, gx_val a, gx_val b) {
+int rank(gx_val v) { return v.t == V_NUM ? 0 : v.t == V_STR ? 1 : v.t == V_BOOL ? 2 : 0; }
+gx_val compare(gx_ectx *e, int op, gx_val a, gx_val b) {
   int c;
   a = to_scalar(e, a); b = to_scalar(e, b);
   if (a.t == V_ERR) return a; if (b.t == V_ERR) return b;

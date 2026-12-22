@@ -14,7 +14,7 @@ enum { T_NUM = 1, T_STR = 2, T_REF = 3, T_RANGE = 4, T_FUNC = 5, T_FUNCN = 6, T_
 
 enum { V_BLANK, V_NUM, V_STR, V_BOOL, V_ERR, V_RANGE };
 typedef struct { gx_u8 t; double n; const char *s; gx_u8 err; gx_u8 sheet; gx_u32 r1, r2; gx_u16 c1, c2; } gx_val;
-typedef struct { gx_grid *g; char **arena; gx_u32 narena, caparena; int depth; } gx_ectx;
+typedef struct { gx_grid *g; char **arena; gx_u32 narena, caparena; int depth; gx_u32 row; gx_u16 col; } gx_ectx;   /* row/col: the cell being calculated */
 
 gx_val v_num(double n); gx_val v_err(gx_u8 e); gx_val v_bool(int b); gx_val v_blank(void); gx_val v_str(gx_ectx *e, const char *s);
 gx_val cell_value(gx_ectx *e, gx_u32 sheet, gx_u32 row, gx_u16 col);
@@ -24,4 +24,11 @@ const char *to_str(gx_ectx *e, gx_val v, char *buf, size_t cap, gx_u8 *err);
 const char *utf8_adv(const char *s, int n);
 int ci_cmp(const char *a, const char *b);
 gx_val gx_func_more(gx_ectx *e, gx_u16 id, gx_val *a, int n);
+gx_val gx_func_b(gx_ectx *e, gx_u16 id, gx_val *a, int n);              /* function set B */
+gx_val compare(gx_ectx *e, int op, gx_val a, gx_val b);
+int rank(gx_val v);
+typedef struct { double *v; gx_u32 n, cap; } gx_nums;
+gx_u8 gx_gather(gx_ectx *e, gx_val *a, int n, gx_nums *out);            /* numbers of the arguments; error code */
+int gx_wild(const char *pattern, const char *s);                        /* whole-string wildcard match, no case */
+void gx_serial_ymd(long days, long *y, int *m, int *d);                 /* 1900 date system */
 #endif

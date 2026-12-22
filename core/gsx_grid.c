@@ -207,7 +207,7 @@ static void general_text(double v, gx_wbuf *w) {
 
 
 /* ---- date/time formats: serial numbers in the Excel 1900 system (serial 1 = 1900-01-01, serial 60 = the
- * fictional 1900-02-29, serial 61 = 1900-03-01). Display only: there are no date functions. ---- */
+ * fictional 1900-02-29, serial 61 = 1900-03-01). ---- */
 static int fmt_is_date(const char *s) {
   for (; *s; s++) {
     if (*s == '"') { s++; while (*s && *s != '"') s++; if (!*s) break; continue; }
@@ -224,6 +224,12 @@ static void civil_from_days(long z, long *y, int *m, int *d) {   /* z = days sin
   doy = doe - (365 * yoe + yoe / 4 - yoe / 100); mp = (5 * doy + 2) / 153;
   *d = (int)(doy - (153 * mp + 2) / 5 + 1); *m = (int)(mp < 10 ? mp + 3 : mp - 9); if (*m <= 2) (*y)++;
 }
+void gx_serial_ymd(long days, long *y, int *m, int *d) {
+  *y = 1900; *m = 1;
+  if (days < 61) {
+    if (days == 0) *d = 0; else if (days <= 31) *d = (int)days; else if (days <= 59) { *m = 2; *d = (int)(days - 31); } else { *m = 2; *d = 29; }
+  } else civil_from_days(days - 25569L, y, m, d);
+}
 static int ci_prefix(const char *s, const char *pre) {
   while (*pre) { char a = *s, b = *pre; if (a >= 'A' && a <= 'Z') a = (char)(a + 32); if (b >= 'A' && b <= 'Z') b = (char)(b + 32); if (a != b) return 0; s++; pre++; }
   return 1;
@@ -235,9 +241,7 @@ static int date_text(const char *fmt, double v, gx_wbuf *w) {
   if (!(v >= 0.0) || v >= 2958466.0) { gx_wb_bytes(w, "#NUM!", 5); return w->err; }
   days = (long)floor(v); secs = (long)floor((v - (double)days) * 86400.0 + 0.5);
   if (secs >= 86400L) { days++; secs -= 86400L; }
-  if (days < 61) {
-    if (days == 0) { mo = 1; dd = 0; } else if (days <= 31) { mo = 1; dd = (int)days; } else if (days <= 59) { mo = 2; dd = (int)(days - 31); } else { mo = 2; dd = 29; }
-  } else civil_from_days(days - 25569L, &y, &mo, &dd);
+  gx_serial_ymd(days, &y, &mo, &dd);
   wd = (int)(((days - 1) % 7 + 7) % 7);
   hh = (int)(secs / 3600); mi = (int)((secs / 60) % 60); ss = (int)(secs % 60);
   for (p = fmt; *p; p++) if (ci_prefix(p, "am/pm") || ci_prefix(p, "a/p")) { ampm = 1; break; }
