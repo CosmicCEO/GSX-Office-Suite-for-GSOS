@@ -389,7 +389,7 @@ static void test_071(void) {
   CHECK(val("SWITCH(\"b\",\"a\",1,\"b\",2,9)") == 2 && val("SWITCH(3,1,10,9)") == 9 && err_of("SWITCH(3,1,10)") == GE_NA);
   CHECK(!strcmp(txt("ISEVEN(4)"), "TRUE") && !strcmp(txt("ISODD(-3)"), "TRUE"));
   CHECK(val("MROUND(11,3)") == 12 && val("QUOTIENT(-7,2)") == -3 && err_of("QUOTIENT(1,0)") == GE_DIV0 && err_of("MROUND(5,-2)") == GE_NUM);
-  CHECK(val("VARP(A1:A5)") == 2 && val("ROUND(STDEVP(A1:A5),4)") == 1.4142);
+  CHECK(fabs(val("VARP(A1:A5)") - 2) < 1e-9 && fabs(val("STDEVP(A1:A5)") - 1.41421356237) < 1e-9);
   CHECK(val("WORKDAY(DATE(2026,12,25),1)") == val("DATE(2026,12,28)"));      /* Friday to Monday */
   CHECK(val("WORKDAY(DATE(2026,12,28),-1,DATE(2026,12,25))") == val("DATE(2026,12,24)"));
   /* INDIRECT: names, ranges, other sheets */
