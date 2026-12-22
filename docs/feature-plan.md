@@ -41,10 +41,22 @@ The point of the large "out" and "preserved" columns: the Craft apps copy a whol
 | 0.8 | Feature freeze and polish | No new features. Bug fixes, look and About boxes, memory and speed pass (including screen drawing and text optimisation, such as the Grids full-window repaint), bridge coverage for everything marked preserved |
 | 0.9 | Beta | Pictures in Write and Slides from host-made SHR previews (stretch, if they fit), user guide, release candidates for the 1.0 print work |
 | **1.0** | Print and real hardware | **Printing** through the Print Manager for all three apps, page setup and print area (Grids), page layout. The same tests on a real IIgs with a real printer driver (the only gate that needs hardware) |
+| 1.x (option) | Ribbon | One-row strip of clickable controls for common commands, showing current state. Not part of the 1.0 MVP. See [Ribbon option](#ribbon-option-1x) |
 | 1.5 or later | Spelling | Spelling check with a dictionary that fits; thesaurus |
 | 2.0 | Multiple documents | Two documents open at once in separate windows (for example two Slides files). Needs per-document state and a memory budget check on 1.25 MB |
 
 Every release ends with the same exit check: all suites pass in the emulator (`[emu]`), the sample round trip through the bridge is clean, the release volume boots and starts each app (`tools/build_release.py`).
+
+## Ribbon option (1.x)
+
+Recorded 2026-12-22 as an option for a 1.x release. 1.0 stays a robust MVP without it. No design yet.
+
+- **Idea:** clickable controls for everyday commands in all three apps, showing current state (bold pressed, current font and alignment). References: AppleWorks GS and the Craft apps.
+- **Standing decision:** [`ui-decisions.md`](ui-decisions.md) says "Toolbar: None"; adopting the ribbon changes that.
+- **Height:** of 200 screen lines a document window has about 165. A one-row strip of 16 lines takes about 10% of it. A tabbed two-row ribbon is ruled out.
+- **Speed:** a Grids full repaint already takes about 5.5 s at 2.8 MHz `[emu]`. The strip must redraw only the control that changed.
+- **To check:** AppleWorks GS uses ruler icons and tool palettes rather than a ribbon, as far as known; not checked against a copy.
+- **Open:** what it should improve first (finding commands, showing formatting, mouse speed or look); this decides the controls.
 
 ## Status at 0.6
 
