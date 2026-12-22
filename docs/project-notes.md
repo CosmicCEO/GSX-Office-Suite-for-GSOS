@@ -4,7 +4,7 @@ Project-specific notes for people and agents working on GSX. General IIgs / GS/O
 
 A concept for a native office suite for the Apple IIgs: Word, Grid (spreadsheet) and Deck (slides) sharing one document core and one compact chunked file format, plus a host-side bridge to docx/xlsx/pptx/csv.
 
-## Status (at 0.5)
+## Status (at 0.6)
 
 - GSX-Write, GSX-Grids, GSX-Slides and the GSX Office start screen run in CiderGS from the release volume. What each does: README. Real hardware untested.
 - The portable core builds with ORCA/C 2.3.0 B1; device and host suites pass (counts below).
@@ -34,12 +34,13 @@ Core files: `gsx_base`, `gsx_story`, `gsx_common`, `gsx_word`, `gsx_layout`, `gs
 
 ## Open items (carry forward)
 
-- 0.5 is released (GitHub pre-release). 0.2 to 0.4 are tags only. Next: 0.6, in the order approved 2026-12-22 (`docs/feature-plan.md`).
-- Device suites `[emu]` at 0.5: smoke 37, Word 477, Grid 1055, Deck 92, Layout 2385, 0 failed. The grid test file needs two code segments.
-- 0.6 started (unreleased): undo and redo in Grids and Slides. Device suites `[emu]`: smoke 37, Word 477, Grid 1119, Deck 103, Layout 2385, 0 failed. Version strings still say 0.5.
+- 0.6 is released (GitHub pre-release). Next: 0.7 (`docs/feature-plan.md`).
+- Device suites `[emu]` at 0.6: smoke 37, Word 477, Grid 1119, Deck 132, Layout 2385, 0 failed. The grid test file needs two code segments.
+- Write and Slides share text drawing in `platform/gsxtext.h` (fonts, widths, colours, runs); the including program supplies `Common()` and `FacePt()`. Slides now links the word, table and layout modules.
 - Open: a Grids selection move repaints the whole window, 5.5 s at 2.8 MHz `[emu]` (11 s after Return); same in 0.5. Planned: the 0.8 speed pass (screen drawing and text optimisation).
 - Memory `[emu]`: all apps start at 1.25 MB; at 1 MB Grids does not load. The loaders now allocate the file's size, not 60,000 bytes.
 - Speed `[emu]`, 2.8 MHz: no characters lost over 400. First key on an empty page not re-measured (0.65 s in 0.4).
+- Not driven on screen in 0.6 `[verify]`: Slides Replace Fonts paths, pasting an object or slide into another deck (host test only), Outline and Shadow text, line-to-line arrow keys in a wrapped Slides box.
 - Lesson L-054: one 32-bit multiply and divide added per measured character (zoom) was enough to drop typed characters. Keep the per-character path free of `long` math and rerun the typing test each release.
 - Not driven on screen `[verify]`: Write Full Screen and ruler clicks, Grids delete and move sheet, Slides Delete Box while editing it, push transition direction.
 - Cosmetic: scrollbar-like pixels remain at the screen edge right of the Slides window.

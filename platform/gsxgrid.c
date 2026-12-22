@@ -77,6 +77,7 @@ static int selShown = 0;              /* the selected cell is inverted on screen
 static int editing = 0;
 static char entry[ENTRY_MAX + 2];
 static int entryLen = 0;
+static int entryAt = 0;                /* the caret in entry */
 static const char *message = NULL;    /* shown instead of a grid when set */
 static int dirty = 0;
 static gx_u32 ancR = 0;               /* the other corner of the selection (selR/selC is the active cell) */
@@ -359,6 +360,24 @@ static void InvertSelection(void) {
   selShown = !selShown;
 }
 
+/* The text being typed with its caret, from x to the edge at `right`; scrolls so the caret stays in sight. */
+static void DrawEntry(int x, int right, int base) {
+  int from = 0, i, w = 0, n;
+  for (i = 0; i < entryAt; i++) w += CharWidth((int)(unsigned char)entry[i]);
+  while (from < entryAt && x + w > right - 2) w -= CharWidth((int)(unsigned char)entry[from++]);
+  for (n = entryAt, i = x + w; n < entryLen && i + CharWidth((int)(unsigned char)entry[n]) <= right; n++) i += CharWidth((int)(unsigned char)entry[n]);
+  MoveTo(x, base); DrawText((Pointer)(entry + from), n - from);
+  MoveTo(x + w, base - 8); LineTo(x + w, base + 1);
+}
+
+/* while typing, the cell itself shows the entry and the caret too */
+static void DrawEditCell(void) {
+  Rect b;
+  CellRect(selR, selC, &b);
+  EraseRect(&b); FrameRect(&b);
+  DrawEntry(b.h1 + 3, b.h2 - 2, b.v2 - 3);
+}
+
 static void DrawBar(const Rect *vis) {
   Rect bar; char ref[16]; gx_wbuf w; int n;
   bar.v1 = vis->v1; bar.v2 = vis->v1 + BAR_H; bar.h1 = vis->h1; bar.h2 = vis->h2;
@@ -375,8 +394,7 @@ static void DrawBar(const Rect *vis) {
   }
   MoveTo(bar.h1 + 40, bar.v2 - 4);
   if (editing) {
-    DrawText((Pointer)entry, entryLen);
-    DrawChar('_');
+    DrawEntry(bar.h1 + 40, bar.h2 - 4, bar.v2 - 4);
   } else {
     char buf[ENTRY_MAX + 2]; int k = EditText(selR, selC, buf, ENTRY_MAX);
     DrawText((Pointer)buf, k);
@@ -408,7 +426,7 @@ static void DrawContents(void) {
     } }
   DrawHeaders();
   DrawBar(&r);
-  if (!editing) InvertSelection();
+  if (editing) DrawEditCell(); else InvertSelection();
 }
 
 static void RedrawAll(void) {
@@ -425,6 +443,7 @@ static void RefreshBar(void) {
   curFont = -1; UseFont(0, 0);
   GetPortRect(&vis);
   DrawBar(&vis);
+  if (editing) DrawEditCell();
 }
 
 static void EnsureSelVisible(void) {
@@ -511,6 +530,7 @@ static void BeginEdit(int fromCell) {
   ancR = selR; ancC = selC;
   editing = 1; entryLen = 0; entry[0] = 0;
   if (fromCell) entryLen = EditText(selR, selC, entry, ENTRY_MAX);
+  entryAt = entryLen;
   SelHide();
   RedrawAll();
 }
@@ -708,9 +728,12 @@ static const char *funcName[12] = { "SUM", "AVERAGE", "MIN", "MAX", "COUNT", "IF
 static void InsertFunction(int which) {
   const char *n = funcName[which];
   if (!grid || message) return;
-  if (!editing) { BeginEdit(0); entry[entryLen++] = '='; }
+  if (!editing) { BeginEdit(0); entry[entryLen++] = '='; entry[entryLen] = 0; entryAt = entryLen; }
   if (entryLen + (int)strlen(n) + 2 >= ENTRY_MAX) { SysBeep(); return; }
-  entryLen += sprintf(entry + entryLen, "%s(", n);
+  { int k = (int)strlen(n);                        /* at the caret */
+    memmove(entry + entryAt + k + 1, entry + entryAt, (size_t)(entryLen - entryAt + 1));
+    memcpy(entry + entryAt, n, (size_t)k); entry[entryAt + k] = '(';
+    entryAt += k + 1; entryLen += k + 1; }
   RefreshBar();
 }
 
@@ -955,9 +978,21 @@ static void TypeKey(int c, unsigned mods) {
   if (editing) {
     if (c == 0x0D) { Commit(); SelectCell(selR + 1, selC); return; }
     if (c == 0x1B) { editing = 0; entryLen = 0; entry[0] = 0; RedrawAll(); return; }
-    if (c == 0x7F || c == 0x08) { if (entryLen > 0) { entryLen--; entry[entryLen] = 0; RefreshBar(); } return; }
+    if (c == 0x08) { if (mods & 0x0100) entryAt = 0; else if (entryAt > 0) entryAt--; RefreshBar(); return; }       /* left arrow */
+    if (c == 0x15) { if (mods & 0x0100) entryAt = entryLen; else if (entryAt < entryLen) entryAt++; RefreshBar(); return; }
+    if (c == 0x7F || c == 0x06) {                                  /* delete before the caret; control-F: after it */
+      int at = c == 0x7F ? entryAt - 1 : entryAt;
+      if (at < 0 || at >= entryLen) return;
+      memmove(entry + at, entry + at + 1, (size_t)(entryLen - at));
+      entryLen--; entryAt = at; RefreshBar(); return;
+    }
+    if (c == 0x0B) { Commit(); Step(-1, 0, 0); return; }
+    if (c == 0x0A) { Commit(); Step(1, 0, 0); return; }
     if (c == 0x09) { Commit(); SelectCell(selR, selC + 1); return; }
-    if (c >= 32 && c < 127 && entryLen < ENTRY_MAX) { entry[entryLen++] = (char)c; entry[entryLen] = 0; RefreshBar(); }
+    if (c >= 32 && c < 127 && entryLen < ENTRY_MAX) {
+      memmove(entry + entryAt + 1, entry + entryAt, (size_t)(entryLen - entryAt + 1));
+      entry[entryAt++] = (char)c; entryLen++; RefreshBar();
+    }
     return;
   }
   switch (c) {
@@ -973,18 +1008,30 @@ static void TypeKey(int c, unsigned mods) {
   if (c >= 32 && c < 127) { BeginEdit(0); TypeKey(c, 0); }     /* typing starts a fresh entry */
 }
 
+/* a second click soon after, in the same place (TaskMaster is not asked to count clicks here) */
+static int DoubleClick(void) {
+  static long lastWhen = -1; static int lh, lv;
+  long now = (long)lastEvent.when; int h = lastEvent.where.h, v = lastEvent.where.v;
+  int twice = lastWhen >= 0 && now - lastWhen <= (long)GetDblTime() && abs(h - lh) <= 4 && abs(v - lv) <= 4;
+  lastWhen = twice ? -1L : now; lh = h; lv = v;
+  return twice;
+}
+
 static void ClickInContent(void) {
-  Point p; int r, c;
+  Point p; int r, c, twice;
   if (!grid || message) return;
+  twice = DoubleClick();
   p = lastEvent.where;
   StartDrawing(docWindow);
   GlobalToLocal(&p);
+  if (p.v >= orgY && p.v < orgY + BAR_H) { BeginEdit(1); return; }
   if (p.h < orgX + HDR_W || p.v < orgY + TOP_Y + HDR_H) return;
   if (p.h < orgX + colX[FrozenC()]) p.h -= orgX;
   if (p.v < orgY + rowY[FrozenR()]) p.v -= orgY;
   for (c = 0; c < NCOLS && p.h >= colX[c + 1]; c++) ;
   for (r = 0; r < NROWS && p.v >= rowY[r + 1]; r++) ;
   if (c >= NCOLS || r >= NROWS) return;
+  if (twice && (gx_u32)r == selR && (gx_u16)c == selC) { BeginEdit(1); return; }
   if (editing) Commit();
   Select((gx_u32)r, (gx_u16)c, (lastEvent.modifiers & 0x0200) != 0);
 }
@@ -1317,7 +1364,7 @@ static void HandleMenu(int item) {
     case apple_About:
       if (!MayDiscard()) break;
       FreeGrid();
-      message = "GSX-Grids 0.5 - part of the GSX Office Suite (MIT).";
+      message = "GSX-Grids 0.6 - part of the GSX Office Suite (MIT).";
       CloseDocWindow();
       OpenDocWindow();
       if (docWindow) RedrawAll();

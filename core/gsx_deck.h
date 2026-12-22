@@ -44,6 +44,14 @@ int  gx_deck_delete_box(gx_deck *d, gx_slide *s, gx_u32 index);
 gx_story *gx_deck_box_story(const gx_deck *d, const gx_box *b);
 gx_story *gx_deck_notes(gx_deck *d, gx_slide *s, int create);
 int  gx_deck_set_transition(gx_deck *d, gx_slide *s, const gx_trans *t);   /* validates kind/dir */
+/* Bullets on body boxes and centred subtitles, for paragraphs that say nothing about it (GL_NONE turns them off). */
+void gx_deck_defaults(gx_deck *d);
+enum { GO_FRONT = 1, GO_FORWARD, GO_BACKWARD, GO_BACK };
+int  gx_deck_order_box(gx_slide *s, gx_u32 i, int how);                  /* the box's new index, or -1 */
+/* Copy and paste. A clip is a deck of one slide holding the slide (box < 0) or one box; free it with gx_deck_free. */
+gx_deck *gx_deck_clip(gx_deck *d, gx_u32 slide, int box);
+int  gx_deck_paste_slide(gx_deck *d, gx_deck *clip, gx_u32 at);
+int  gx_deck_paste_box(gx_deck *d, gx_slide *s, gx_deck *clip, gx_u32 *idx);   /* the clip's first box, on top */
 int  gx_deck_std_layouts(gx_deck *d);             /* adds "Title only" and "Blank" to a deck that has only two layouts */
 int  gx_deck_master_box(gx_deck *d, gx_u8 role, const char *utf8);  /* sets the master's footer or number box; NULL removes it */
 gx_box *gx_deck_master_find(const gx_deck *d, gx_u8 role);

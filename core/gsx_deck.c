@@ -97,6 +97,7 @@ int gx_deck_add_slide(gx_deck *d, gx_u32 layout_oid, gx_u32 at, gx_u32 *oid_out)
     if (rc) { gx_deck_delete_slide(d, at); return rc; }
     if (l->ph[i].role == GR_TITLE) { gx_story *st = gx_common_find_story(&d->c, b->ref); gx_u32 k; for (k = 0; k < d->c.nstyles; k++) if (!strcmp(d->c.styles[k].name, "Title")) gx_story_par_style(st, 0, d->c.styles[k].id); }
   }
+  gx_deck_defaults(d);
   if (oid_out) *oid_out = ns.oid; return GX_OK;
 }
 static void drop_stories_of(gx_deck *d, gx_slide *s) {
@@ -183,6 +184,83 @@ int gx_deck_set_transition(gx_deck *d, gx_slide *s, const gx_trans *t) {
   s->tran = *t; if (t->kind == GT_NONE) memset(&s->tran, 0, sizeof s->tran); return GX_OK;
 }
 
+/* ---------- defaults, order, clipboard ---------- */
+void gx_deck_defaults(gx_deck *d) {
+  gx_u32 i, j, k, off, n;
+  for (i = 0; i < d->nslides; i++) for (j = 0; j < d->slides[i].nboxes; j++) {
+    const gx_box *b = &d->slides[i].boxes[j]; gx_story *st;
+    gx_u8 id = b->role == GR_BODY ? GP_LIST : GP_ALIGN, val[2];
+    if ((b->role != GR_BODY && b->role != GR_SUBTITLE) || !(st = gx_deck_box_story(d, b))) continue;
+    val[0] = (gx_u8)(b->role == GR_BODY ? GL_BULLET : GA_CENTER); val[1] = 0;
+    for (k = 0, off = 0; k < st->npars; off += st->pars[k].len, k++)
+      if (!gx_props_get(&st->pars[k].props, id, &n)) gx_props_set(&st->pars[k].props, id, val, b->role == GR_BODY ? 2 : 1);
+  }
+}
+int gx_deck_order_box(gx_slide *s, gx_u32 i, int how) {
+  gx_box t; gx_u32 to;
+  if (i >= s->nboxes) return -1;
+  to = how == GO_FRONT ? s->nboxes - 1 : how == GO_BACK ? 0 : how == GO_FORWARD ? (i + 1 < s->nboxes ? i + 1 : i) : (i ? i - 1 : 0);
+  t = s->boxes[i];
+  if (to > i) memmove(&s->boxes[i], &s->boxes[i + 1], (to - i) * sizeof t); else if (to < i) memmove(&s->boxes[to + 1], &s->boxes[to], (i - to) * sizeof t);
+  s->boxes[to] = t; return (int)to;
+}
+/* story `oid` of `from` as a new story of `to`; 0 on failure */
+static gx_u32 bring_story(gx_deck *to, gx_deck *from, gx_u32 oid) {
+  gx_story *src = gx_common_find_story(&from->c, oid), *slot, *cp; gx_u32 id;
+  if (!src) return 0;
+  slot = gx_common_new_story(&to->c, src->role); if (!slot) return 0;
+  cp = gx_story_clone(src); if (!cp) return 0;
+  id = slot->oid; cp->oid = id; to->c.stories[to->c.nstories - 1] = cp; gx_story_free(slot);
+  return id;
+}
+/* a palette index of `from` as one of `to` */
+static gx_u8 bring_color(gx_deck *to, const gx_deck *from, gx_u8 c) {
+  int i;
+  if (c == GX_NOCOLOR || c >= from->c.npalette) return GX_NOCOLOR;
+  i = gx_common_add_color(&to->c, from->c.palette[c]);
+  return i < 0 ? GX_NOCOLOR : (gx_u8)i;
+}
+/* shortcut: text colours and fonts keep their index numbers; remap them if pasting between decks changes them. */
+static int bring_box(gx_deck *to, gx_slide *s, gx_deck *from, const gx_box *src) {
+  gx_box *b, x = *src;
+  if (s->nboxes >= GX_MAX_BOXES) return GX_E_LIMIT;
+  b = (gx_box *)grow(s->boxes, s->nboxes, sizeof *b); if (!b) return GX_E_NOMEM;
+  s->boxes = b;
+  if (GX_BOX_HAS_STORY(x.kind) && x.ref && !(x.ref = bring_story(to, from, x.ref))) return GX_E_NOMEM;
+  x.oid = gx_common_new_oid(&to->c); x.fill = bring_color(to, from, x.fill); x.line = bring_color(to, from, x.line);
+  s->boxes[s->nboxes++] = x; return GX_OK;
+}
+static int bring_slide(gx_deck *to, gx_deck *from, const gx_slide *src, int box, gx_u32 at) {
+  gx_slide *s, ns; gx_u32 i; int rc = GX_OK; const gx_layout_def *l = gx_deck_find_layout(from, src->layout_oid);
+  if (to->nslides >= GX_MAX_SLIDES) return GX_E_LIMIT;
+  if (at > to->nslides) at = to->nslides;
+  memset(&ns, 0, sizeof ns);
+  ns.oid = gx_common_new_oid(&to->c); ns.tran = src->tran;
+  ns.layout_oid = gx_deck_find_layout(to, src->layout_oid) ? src->layout_oid : to->layouts[l && l->nph < to->nlayouts && l->nph == 1 ? 2 : 0].oid;
+  s = (gx_slide *)grow(to->slides, to->nslides, sizeof *s); if (!s) return GX_E_NOMEM;
+  to->slides = s; memmove(&s[at + 1], &s[at], (to->nslides - at) * sizeof *s); s[at] = ns; to->nslides++;
+  if (from == to && src >= s + at) src++;                              /* it moved */
+  for (i = 0; i < src->nboxes && !rc; i++) if (box < 0 || (gx_u32)box == i) rc = bring_box(to, &to->slides[at], from, &src->boxes[i]);
+  if (!rc && box < 0 && src->notes_oid && !(to->slides[at].notes_oid = bring_story(to, from, src->notes_oid))) rc = GX_E_NOMEM;
+  if (rc) gx_deck_delete_slide(to, at);
+  return rc;
+}
+gx_deck *gx_deck_clip(gx_deck *d, gx_u32 slide, int box) {
+  gx_deck *c;
+  if (slide >= d->nslides || (box >= 0 && (gx_u32)box >= d->slides[slide].nboxes)) return NULL;
+  c = gx_deck_new(); if (!c) return NULL;
+  if (bring_slide(c, d, &d->slides[slide], box, 0)) { gx_deck_free(c); return NULL; }
+  return c;
+}
+int gx_deck_paste_slide(gx_deck *d, gx_deck *clip, gx_u32 at) { return clip && clip->nslides ? bring_slide(d, clip, &clip->slides[0], -1, at) : GX_E_FORMAT; }
+int gx_deck_paste_box(gx_deck *d, gx_slide *s, gx_deck *clip, gx_u32 *idx) {
+  int rc;
+  if (!clip || !clip->nslides || !clip->slides[0].nboxes) return GX_E_FORMAT;
+  rc = bring_box(d, s, clip, &clip->slides[0].boxes[0]);
+  if (!rc && idx) *idx = s->nboxes - 1;
+  return rc;
+}
+
 /* ---------- outline / text ---------- */
 static gx_box *role_box(gx_slide *s, gx_u8 role) { gx_u32 i; for (i = 0; i < s->nboxes; i++) if (s->boxes[i].role == role) return &s->boxes[i]; return NULL; }
 static int set_box_text(gx_deck *d, gx_box *b, const char *u, gx_u32 n) { gx_story *st = gx_deck_box_story(d, b); return st ? gx_story_set_utf8(st, u, n) : GX_E_FORMAT; }
@@ -211,6 +289,7 @@ int gx_deck_from_outline(gx_deck *d, const char *u, gx_u32 n) {
       gx_wb_free(&w); if (rc) return rc;
     }
   }
+  gx_deck_defaults(d);
   return GX_OK;
 }
 int gx_deck_to_text(const gx_deck *d, gx_wbuf *w) {

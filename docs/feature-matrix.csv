@@ -854,11 +854,11 @@ GSX-Slides,Files,,Reuse slides from another file,,out,outside the locked scope
 GSX-Slides,Files,,Drag and drop files onto the window,,out,outside the locked scope
 GSX-Slides,Files,,OpenDocument .odp open/save,,out,outside the locked scope
 GSX-Slides,Slides,,New slide by layout,,0.4,"slide list pane, not thumbnails"
-GSX-Slides,Slides,,"Duplicate, delete, hide slides",,0.6,not built in 0.4; moved
+GSX-Slides,Slides,,"Duplicate, delete, hide slides",,0.7,duplicate and delete work; hide not built
 GSX-Slides,Slides,,Reorder slides,,0.4,"slide list pane, not thumbnails"
 GSX-Slides,Slides,,Sections,,out,outside the locked scope
 GSX-Slides,Slides,,Slide layouts,,0.4,"slide list pane, not thumbnails"
-GSX-Slides,Slides,,Reset slide,,0.6,not built in 0.4; moved
+GSX-Slides,Slides,,Reset slide,,0.7,not built
 GSX-Slides,Slides,,Slides from outline,,0.5,core has gx_deck_from_outline
 GSX-Slides,Slides,,Copy/paste slides between decks,,out,outside the locked scope
 GSX-Slides,Slides,,Zoom,,out,outside the locked scope
@@ -886,48 +886,48 @@ GSX-Slides,Masters & themes,,Slide size,,0.7,not built in 0.5; moved
 GSX-Slides,Masters & themes,,Header & footer,,0.5,"one master, a few layouts"
 GSX-Slides,Masters & themes,,Browse themes from .pptx/.thmx,,out,not built in 0.5: outside what the machine can do well
 GSX-Slides,Masters & themes,,Designer layout suggestions,,out,not built in 0.5: outside what the machine can do well
-GSX-Slides,Shapes,,Preset shapes,,0.6,"rectangle, ellipse, line only"
-GSX-Slides,Shapes,,Action buttons,,0.6,"rectangle, ellipse, line only"
-GSX-Slides,Shapes,,Adjustment handles,,0.6,"rectangle, ellipse, line only"
-GSX-Slides,Shapes,,Connectors,,0.6,"rectangle, ellipse, line only"
-GSX-Slides,Shapes,,Connector glue to connection sites,,0.6,"rectangle, ellipse, line only"
-GSX-Slides,Shapes,,"Freeform, curve and scribble tools",,0.6,"rectangle, ellipse, line only"
-GSX-Slides,Shapes,,Edit points,,0.6,"rectangle, ellipse, line only"
-GSX-Slides,Shapes,,Merge shapes,,0.6,"rectangle, ellipse, line only"
-GSX-Slides,Shapes,,Change shape,,0.6,"rectangle, ellipse, line only"
-GSX-Slides,Shapes,,Text boxes,,0.6,"rectangle, ellipse, line only"
-GSX-Slides,Shapes,,WordArt,,0.6,"rectangle, ellipse, line only"
-GSX-Slides,Shapes,,Text warp transforms,,0.6,"rectangle, ellipse, line only"
-GSX-Slides,Shapes,,Shape quick styles,,0.6,"rectangle, ellipse, line only"
-GSX-Slides,Shapes,,Set as default shape,,0.6,"rectangle, ellipse, line only"
-GSX-Slides,Format,,Solid fill and transparency,,0.6,"fill and line, 16 colours"
-GSX-Slides,Format,,Gradient fill,,0.6,"fill and line, 16 colours"
-GSX-Slides,Format,,Picture and texture fill,,0.6,"fill and line, 16 colours"
-GSX-Slides,Format,,Pattern fill,,0.6,"fill and line, 16 colours"
-GSX-Slides,Format,,"Line colour, width, dash, compound, cap, join",,0.6,"fill and line, 16 colours"
-GSX-Slides,Format,,Arrowheads,,0.6,"fill and line, 16 colours"
-GSX-Slides,Format,,Shadow,,0.6,"fill and line, 16 colours"
-GSX-Slides,Format,,"Reflection, glow, soft edges",,0.6,"fill and line, 16 colours"
-GSX-Slides,Format,,Bevel and 3-D rotation,,0.6,"fill and line, 16 colours"
-GSX-Slides,Format,,Format Painter,,0.6,"fill and line, 16 colours"
-GSX-Slides,Format,,Format Shape pane,,0.6,"fill and line, 16 colours"
-GSX-Slides,Arrange,,Size and position,,0.6,"move, size, order"
-GSX-Slides,Arrange,,Rotate and flip,,0.6,"move, size, order"
-GSX-Slides,Arrange,,Bring forward / send backward / to front / to back,,0.6,"move, size, order"
-GSX-Slides,Arrange,,Align and distribute,,0.6,"move, size, order"
-GSX-Slides,Arrange,,"Group, ungroup, regroup",,0.6,"move, size, order"
-GSX-Slides,Arrange,,Selection pane,,0.6,"move, size, order"
-GSX-Slides,Arrange,,"Nudge, duplicate with repeat offset",,0.6,"move, size, order"
-GSX-Slides,Arrange,,Lock shapes,,0.6,"move, size, order"
-GSX-Slides,Arrange,,Alt text,,0.6,"move, size, order"
+GSX-Slides,Shapes,,Preset shapes,,0.6,"rectangle, ellipse, line"
+GSX-Slides,Shapes,,Action buttons,,out,not built: outside what the machine can do well
+GSX-Slides,Shapes,,Adjustment handles,,out,not built: outside what the machine can do well
+GSX-Slides,Shapes,,Connectors,,out,not built: outside what the machine can do well
+GSX-Slides,Shapes,,Connector glue to connection sites,,out,not built: outside what the machine can do well
+GSX-Slides,Shapes,,"Freeform, curve and scribble tools",,out,not built: outside what the machine can do well
+GSX-Slides,Shapes,,Edit points,,out,not built: outside what the machine can do well
+GSX-Slides,Shapes,,Merge shapes,,out,not built: outside what the machine can do well
+GSX-Slides,Shapes,,Change shape,,out,not built: outside what the machine can do well
+GSX-Slides,Shapes,,Text boxes,,0.6,"insert, move, size, edit"
+GSX-Slides,Shapes,,WordArt,,out,not built: outside what the machine can do well
+GSX-Slides,Shapes,,Text warp transforms,,out,not built: outside what the machine can do well
+GSX-Slides,Shapes,,Shape quick styles,,out,not built: outside what the machine can do well
+GSX-Slides,Shapes,,Set as default shape,,out,not built: outside what the machine can do well
+GSX-Slides,Format,,Solid fill and transparency,,0.6,"solid fill, 16 colours; no transparency"
+GSX-Slides,Format,,Gradient fill,,out,not built: outside what the machine can do well
+GSX-Slides,Format,,Picture and texture fill,,out,not built: outside what the machine can do well
+GSX-Slides,Format,,Pattern fill,,out,not built: outside what the machine can do well
+GSX-Slides,Format,,"Line colour, width, dash, compound, cap, join",,0.6,line colour only
+GSX-Slides,Format,,Arrowheads,,out,not built: outside what the machine can do well
+GSX-Slides,Format,,Shadow,,out,not built: outside what the machine can do well
+GSX-Slides,Format,,"Reflection, glow, soft edges",,out,not built: outside what the machine can do well
+GSX-Slides,Format,,Bevel and 3-D rotation,,out,not built: outside what the machine can do well
+GSX-Slides,Format,,Format Painter,,out,not built: outside what the machine can do well
+GSX-Slides,Format,,Format Shape pane,,out,not built: outside what the machine can do well
+GSX-Slides,Arrange,,Size and position,,0.6,by mouse and arrows; no numeric entry
+GSX-Slides,Arrange,,Rotate and flip,,out,not built: outside what the machine can do well
+GSX-Slides,Arrange,,Bring forward / send backward / to front / to back,,0.6,
+GSX-Slides,Arrange,,Align and distribute,,0.7,not built
+GSX-Slides,Arrange,,"Group, ungroup, regroup",,out,not built: outside what the machine can do well
+GSX-Slides,Arrange,,Selection pane,,out,not built: outside what the machine can do well
+GSX-Slides,Arrange,,"Nudge, duplicate with repeat offset",,0.6,arrow nudge; no repeat offset
+GSX-Slides,Arrange,,Lock shapes,,out,not built: outside what the machine can do well
+GSX-Slides,Arrange,,Alt text,,out,not built: outside what the machine can do well
 GSX-Slides,Text,,In-place text editing,,0.4,same story engine as Write
-GSX-Slides,Text,,"Font, size, bold, italic, underline, strikethrough",,0.6,not built in 0.4; moved
-GSX-Slides,Text,,"Font colour, highlight",,0.6,not built in 0.4; moved
+GSX-Slides,Text,,"Font, size, bold, italic, underline, strikethrough",,0.6,"five fonts, size in steps"
+GSX-Slides,Text,,"Font colour, highlight",,0.6,16 colours
 GSX-Slides,Text,,"Superscript, subscript, caps, character spacing",,0.7,not built in 0.4; moved
-GSX-Slides,Text,,"Change case, grow/shrink font, clear formatting",,0.6,not built in 0.4; moved
+GSX-Slides,Text,,"Change case, grow/shrink font, clear formatting",,0.7,grow and shrink work; case and clear formatting not built
 GSX-Slides,Text,,Text outline and text effects,,out,not built in 0.4: outside what the machine can do well
-GSX-Slides,Text,,"Paragraph alignment, indents, spacing, line spacing",,0.6,not built in 0.4; moved
-GSX-Slides,Text,,Bullets and numbering,,0.6,not built in 0.4; moved
+GSX-Slides,Text,,"Paragraph alignment, indents, spacing, line spacing",,0.7,alignment works; indents and spacing not built
+GSX-Slides,Text,,Bullets and numbering,,0.6,
 GSX-Slides,Text,,"Picture bullets, custom bullet symbols",,out,not built in 0.4: outside what the machine can do well
 GSX-Slides,Text,,List levels,,0.7,not built in 0.4; moved
 GSX-Slides,Text,,Tab stops,,0.7,not built in 0.4; moved
@@ -935,7 +935,7 @@ GSX-Slides,Text,,Columns,,0.7,not built in 0.4; moved
 GSX-Slides,Text,,"Vertical anchor, margins, wrap",,0.7,not built in 0.4; moved
 GSX-Slides,Text,,Autofit,,0.7,not built in 0.4; moved
 GSX-Slides,Text,,Text direction,,out,not built in 0.4: outside what the machine can do well
-GSX-Slides,Text,,"Find and replace, replace fonts",,0.6,not built in 0.4; moved
+GSX-Slides,Text,,"Find and replace, replace fonts",,0.6,find and replace all; no replace fonts
 GSX-Slides,Text,,Spelling check,,1.5,not built in 0.4; moved
 GSX-Slides,Text,,AutoCorrect and smart quotes,,out,not built in 0.4: outside what the machine can do well
 GSX-Slides,Text,,Thesaurus,,1.5,not built in 0.4; moved
@@ -1007,9 +1007,9 @@ GSX-Slides,Review,,Compare presentations,,out,outside the locked scope or not st
 GSX-Slides,Review,,Track changes / version history,,out,outside the locked scope or not stock GS/OS
 GSX-Slides,Draw,,"Ink pens, highlighter, eraser",,out,outside the locked scope or not stock GS/OS
 GSX-Slides,Draw,,Ink to shape / text,,out,outside the locked scope or not stock GS/OS
-GSX-Slides,Undo & clipboard,,Unlimited undo/redo,,0.6,not built in 0.4; moved
-GSX-Slides,Undo & clipboard,,"Cut, copy, paste shapes and slides",,0.6,not built in 0.4; moved
-GSX-Slides,Undo & clipboard,,Paste special,,0.6,not built in 0.4; moved
+GSX-Slides,Undo & clipboard,,Unlimited undo/redo,,0.6,"16 saved copies of the deck, 64 KB in all"
+GSX-Slides,Undo & clipboard,,"Cut, copy, paste shapes and slides",,0.6,
+GSX-Slides,Undo & clipboard,,Paste special,,0.7,not built
 GSX-Slides,Automation (✱),,Every command scriptable,,out,outside the locked scope or not stock GS/OS
 GSX-Slides,Automation (✱),,Headless rendering and conversion,,out,outside the locked scope or not stock GS/OS
 GSX-Slides,Platforms (✱),,"macOS, Windows, Linux builds",,out,outside the locked scope or not stock GS/OS

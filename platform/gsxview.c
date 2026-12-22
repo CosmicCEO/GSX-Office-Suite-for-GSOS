@@ -70,6 +70,8 @@ static int pendFace = -1;               /* style chosen with nothing selected: a
 static int pendFont = -1, pendSize = -1; /* same for font (table index) and size (points) */
 static int caretShown = 0;             /* the caret is currently inverted on screen */
 
+#include "gsxtext.h"
+
 static void InvalFace(void);
 
 static void SetDocText(const char *s, unsigned isMessage) {
@@ -85,6 +87,8 @@ static void FreeDocument(void) {
   if (doc) { gx_wdoc_free(doc); doc = NULL; }
   docH = 0;
 }
+
+static const gx_common *Common(void) { return doc ? &doc->c : NULL; }
 
 static char curPath[132] = "";           /* file the document came from, "" when it has none yet */
 static int curIsSample = 0;
@@ -112,51 +116,10 @@ static void LoadDocument(const char *path) {
   SetDocText("", 0);
 }
 
-/* Fonts are stored by name in the document; map the names this system ships to Font Manager family numbers.
- * 0 means the system font (Shaston), which is also used for names we do not know. */
-static const char *famName[6] = { "Shaston", "Geneva", "Helvetica", "Times", "Courier", "Venice" };
-static const Word famNum[6] = { 0, geneva, helvetica, times, courier, venice };
-
-static Word FamOf(gx_u8 font) {
-  int i;
-  if (!doc || font >= doc->c.nfonts) return 0;
-  for (i = 1; i < 6; i++) if (strcmp(doc->c.fonts[font].name, famName[i]) == 0) return famNum[i];
-  return 0;
-}
-
-/* The QuickDraw font is per window, so forget what is selected whenever drawing starts in a window. */
-static long curFont = -1;
-static void UseFont(Word fam, int pt) {
-  long key = fam ? ((long)fam << 8) | pt : 0;
-  if (key == curFont) return;
-  curFont = key;
-  if (!fam) SetFont(GetSysFont());
-  else { FontID id; id.fidRec.famNum = fam; id.fidRec.fontStyle = 0; id.fidRec.fontSize = (Byte)pt; InstallFont(id, 0); }
-}
-
-/* Character widths in pixels, cached per font, size and face: a Toolbox call per character is far too slow on a IIgs. */
-#define WSLOTS 8
-static unsigned char wcache[WSLOTS][256];  /* 255 = not measured yet */
-static long wkey[WSLOTS];
-static int wlast = 0, wnext = 0;
-
 /* superscript and subscript use a smaller size */
 /* shortcut: zoom scales type, lines and table columns but not indents; scale them in the core if that is missed. */
 static int FacePt(gx_u16 size8, gx_u8 face) { int pt = zoom == 100 ? (int)(size8 >> 3) : (int)((long)size8 * zoom / 800);   /* runs per character: no long math at 100% */
   return (face & (GF_SUPER | GF_SUB)) ? (pt * 2 + 2) / 3 : pt; }
-
-static int PxWidth(gx_u8 font, gx_u16 size8, gx_u8 face, unsigned char ch) {
-  Word fam = FamOf(font); int pt = FacePt(size8, face), i; long key; unsigned char *w;
-  key = 1L + (fam ? (((long)fam << 16) | ((long)pt << 8)) : 0L) + (face & 31);
-  if (wkey[wlast] != key) {
-    for (i = 0; i < WSLOTS && wkey[i] != key; i++) ;
-    if (i == WSLOTS) { i = wnext; wnext = (wnext + 1) % WSLOTS; wkey[i] = key; memset(wcache[i], 255, 256); }
-    wlast = i;
-  }
-  w = &wcache[wlast][ch];
-  if (*w == 255) { int v; UseFont(fam, pt); SetTextFace(face); v = CharWidth(ch); SetTextFace(0); *w = (unsigned char)(v > 254 ? 254 : v); }
-  return *w;
-}
 
 /* Width of one character in eighth-points, for the core layout engine. */
 static gx_u16 Measure(void *ctx, gx_u8 font, gx_u16 size8, gx_u8 face, gx_u8 ch) {
@@ -237,51 +200,6 @@ static void DrawMessage(const Rect *r) {
   }
 }
 
-/* Draw bytes of a story from start for len, switching text face where the character attributes change.
- * The pen must already be at the baseline start. Control bytes (markers, line ends) are skipped. */
-/* Draw one run; the underline is drawn by hand because the face bit did not show on the device. */
-/* The sixteen dithered colours of the standard 640 palette, as $0RGB. */
-static const gx_u16 qdRgb[16] = { 0x000, 0x007, 0x770, 0x777, 0x700, 0x707, 0xF70, 0xF77, 0x070, 0x077, 0x7F0, 0x7F7, 0x777, 0x77F, 0xFF7, 0xFFF };
-static int QDColor(gx_u8 idx, int none) {
-  int i, best = none; unsigned dist = 0xFFFF; gx_u16 c;
-  if (idx >= doc->c.npalette) return none;
-  c = doc->c.palette[idx];
-  for (i = 0; i < 16; i++) {
-    int r = (int)((c >> 8) & 15) - (int)((qdRgb[i] >> 8) & 15), g = (int)((c >> 4) & 15) - (int)((qdRgb[i] >> 4) & 15), b = (int)(c & 15) - (int)(qdRgb[i] & 15);
-    unsigned d = (unsigned)(r * r + g * g + b * b);
-    if (d < dist) { dist = d; best = i; }
-  }
-  return best;
-}
-
-/* SetSolidPenPat keeps two bits in 640 mode; the sixteen dithers need the whole pattern byte */
-static void Dither(int n) { static unsigned char pat[32]; memset(pat, n * 17, sizeof pat); SetPenPat((Pointer)pat); }
-
-/* one run of the same look; the pen stays on the baseline. QuickDraw text colours keep only two bits in 640 mode,
- * so text is drawn black on white and then painted: OR turns the black pixels into the text colour, and BIC with the
- * opposite pattern turns the white ones into the highlight. */
-static void DrawRun(const char *buf, int n, gx_u8 face, int fg, int bg) {
-  Point a, b; int dy = (face & GF_SUPER) ? -4 : (face & GF_SUB) ? 2 : 0;
-  SetTextFace(face & 27);                              /* the QuickDraw bits except underline */
-  Move(0, dy);
-  GetPen(&a);
-  DrawText((Pointer)buf, n);
-  GetPen(&b);
-  if (face & (GF_UNDERLINE | GF_STRIKE)) {
-    if (face & GF_UNDERLINE) { MoveTo(a.h, a.v + 1); LineTo(b.h - 1, a.v + 1); }
-    if (face & GF_STRIKE) { MoveTo(a.h, a.v - 3); LineTo(b.h - 1, a.v - 3); }
-  }
-  if (fg != 0 || bg != 15) {
-    static FontInfoRecord fi; Rect r;
-    GetFontInfo(&fi);
-    SetRect(&r, a.h, a.v - fi.ascent, b.h, a.v + fi.descent);
-    if (fg != 0) { SetPenMode(modeOR); Dither(fg); PaintRect(&r); }
-    if (bg != 15) { SetPenMode(modeBIC); Dither(15 - bg); PaintRect(&r); }
-    SetPenMode(modeCopy); SetSolidPenPat(0);
-  }
-  MoveTo(b.h, b.v - dy);
-}
-
 /* Extra pixels after the character at off in a justified line: the slack is shared among the spaces. */
 static int GapExtra(const gx_line *ln, gx_u32 off) {
   const gx_u8 *t = doc->body->text; gx_u32 i, end; int gaps = 0, before = 0, slack;
@@ -294,10 +212,21 @@ static int GapExtra(const gx_line *ln, gx_u32 off) {
   return slack / gaps + (before < slack % gaps);
 }
 
+/* tab stops every half inch from the start of the line's text, as in the core layout (36 pixels) */
+#define TAB_PX 36
+static int TabW(int fromLineStart) { return TAB_PX - fromLineStart % TAB_PX; }
+
 static void DrawStoryBytes(const gx_story *s, gx_u32 start, gx_u32 len, const gx_line *just) {
   char buf[96]; int n = 0; gx_u32 i; gx_u8 face = 0; Word fam = 0; int pt = 0, fg = 0, bg = 15;
+  Point p0, p1;
+  GetPen(&p0);
   for (i = start; i < start + len && i < s->tlen; i++) {
     unsigned char c = s->text[i]; const gx_eff *e; Word f; int ef, eb, ept;
+    if (c == 9) {
+      if (n > 0) { UseFont(fam, pt); DrawRun(buf, n, face, fg, bg); n = 0; }
+      GetPen(&p1); Move(TabW(p1.h - p0.h), 0);
+      continue;
+    }
     if (c == GM_FOOTREF) {                               /* the note's number, raised */
       char num[8]; int k, no = 1; gx_u32 j;
       if (n > 0) { UseFont(fam, pt); DrawRun(buf, n, face, fg, bg); n = 0; }
@@ -522,7 +451,8 @@ static int FindLine(gx_u32 off) { int ox, oy; const gx_layout *l = Active(&ox, &
 
 static int XAt(const gx_line *ln, gx_u32 off, int ox) {
   int x = ln->x / 8 + ox; gx_u32 i;
-  for (i = ln->start; i < off && i < ln->start + ln->len; i++) x += CharW(i) + (cellStory ? 0 : GapExtra(ln, i));
+  for (i = ln->start; i < off && i < ln->start + ln->len; i++)
+    x += ES()->text[i] == 9 ? TabW(x - ox - ln->x / 8) : CharW(i) + (cellStory ? 0 : GapExtra(ln, i));
   return x;
 }
 
@@ -576,8 +506,8 @@ static gx_u32 PointOffset(int x, int y) {   /* document coordinates -> offset in
   acc = ln->x / 8 + ox;
   for (i = ln->start; i < ln->start + ln->len; i++) {
     int w;
-    if (ES()->text[i] == GM_CR) break;
-    w = CharW(i) + (cellStory ? 0 : GapExtra(ln, i));
+    if (ES()->text[i] == GM_CR || ES()->text[i] == 0x0B) break;
+    w = ES()->text[i] == 9 ? TabW(acc - ox - ln->x / 8) : CharW(i) + (cellStory ? 0 : GapExtra(ln, i));
     if (x < acc + w / 2) return i;
     acc += w;
   }
@@ -744,7 +674,7 @@ static void DoCopy(void) {
   for (i = lo; i < hi; i++) {
     gx_u8 c = ES()->text[i];
     if (c >= 32 && c != 127) buf[n++] = c;
-    else if (c == GM_CR) buf[n++] = 0x0D;
+    else if (c == GM_CR || c == 0x0B) buf[n++] = 0x0D;
     else if (c == 9) buf[n++] = 9;
   }
   ZeroScrap();
@@ -801,7 +731,7 @@ static gx_u32 LineEnd(gx_u32 o) {
   int li = FindLine(o); gx_u32 e;
   if (li < 0 || cellStory) return o;
   e = lay.lines[li].start + lay.lines[li].len;
-  if (e > lay.lines[li].start && ES()->text[e - 1] == GM_CR) e--;
+  if (e > lay.lines[li].start && (ES()->text[e - 1] == GM_CR || ES()->text[e - 1] == 0x0B)) e--;
   return e;
 }
 
@@ -840,7 +770,7 @@ static void TypeKey(int c, unsigned mods) {
       while (back ? k > 0 : k + 1 < ncell) { k = back ? k - 1 : k + 1; if (!(cellTab->cells[k].flags & 1)) { EnterCell(cellTab, k, 0); break; } }
       return;
     }
-    if (c == 0x0D) return;                         /* one paragraph per cell; long text wraps */
+    if (c == 0x0D && !ext) return;                 /* one paragraph per cell; Shift-Return breaks a line */
     if (c == 0x0B || c == 0x0A) {                  /* up / down: the next line, else the same column of the next row */
       gx_u32 cols = cellTab->cols; int ox, oy; const gx_layout *l = Active(&ox, &oy);
       int cl = l ? LineIn(l, caret) : -1;
@@ -896,7 +826,8 @@ static void TypeKey(int c, unsigned mods) {
       return;
     default: break;
   }
-  if (c == 0x0D) b = GM_CR;
+  if (c == 0x0D) b = ext ? 0x0B : GM_CR;              /* Shift-Return: a new line in the same paragraph */
+  else if (c == 9) b = 9;
   else if ((c >= 32 && c < 127) || c >= 128) b = (gx_u8)c;
   else return;
   if (anchor != caret) { InsertBytes(&b, 1); return; }
@@ -1909,7 +1840,7 @@ static void HandleMenu(int item) {
     case file_Quit:  if (ConfirmClose()) done = 1; break;
     case 264:        DoRedo(); break;
     case apple_About:
-      SetDocText("GSX-Write 0.5 - part of the GSX Office Suite (MIT).", 1);
+      SetDocText("GSX-Write 0.6 - part of the GSX Office Suite (MIT).", 1);
       OpenDocWindow();
       if (docWindow) { StartDrawing(docWindow); DrawContents(); }
       break;

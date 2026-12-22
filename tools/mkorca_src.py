@@ -63,6 +63,7 @@ def main():
     files = []   # (staged name, type, aux)
     srcs = [os.path.join(ROOT, "core", f) for f in sorted(os.listdir(os.path.join(ROOT, "core"))) if f.endswith((".c", ".h", ".inc"))]
     srcs.append(os.path.join(ROOT, "ondevice", "gsxsmoke.c"))
+    srcs.append(os.path.join(ROOT, "platform", "gsxtext.h"))
     for p in srcs:
         fn = os.path.basename(p)
         if fn == "gsxsmoke.c": name = "GSXSMOKE.CC"
@@ -100,7 +101,7 @@ def main():
     stxt = add_segments("gsxslides", open(os.path.join(ROOT, "platform", "gsxslides.c")).read())
     open(os.path.join(a.out, "SLIDEAPP.CC"), "w", newline="").write(stage(stxt)); files.append(("SLIDEAPP.CC", "B0", "0008"))
     sl = ["echo compiling slideapp", "compile slideapp.cc keep=slideapp",
-          "link slideapp " + linked("base", "story", "common", "deck") + " keep=gsxslides", "filetype gsxslides S16", "echo done"]
+          "link slideapp " + linked("base", "story", "common", "deck", "word", "table", "layout") + " keep=gsxslides", "filetype gsxslides S16", "echo done"]
     open(os.path.join(a.out, "BUILDSLIDES"), "w", newline="").write("\r".join(sl) + "\r"); files.append(("BUILDSLIDES", "B0", "0006"))
     otxt = add_segments("gsxoffice", open(os.path.join(ROOT, "platform", "gsxoffice.c")).read())
     open(os.path.join(a.out, "OFFICEAPP.CC"), "w", newline="").write(stage(otxt)); files.append(("OFFICEAPP.CC", "B0", "0008"))

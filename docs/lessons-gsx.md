@@ -127,3 +127,9 @@ Fix: allocate the file's size.
 
 **L-057 · `[emu]` · A Grids selection move takes 5.5 s to repaint at 2.8 MHz.**
 The whole window is redrawn; Return commits and moves, so two repaints (11 s). Screenshots taken sooner show the previous value and look like a bug. Wait for the screen to stop changing before judging. Not fixed; 0.5 is the same.
+
+**L-058 · `[emu]` · XOR with a black pen draws nothing.**
+Edit frames and the caret were invisible on a dark slide. Draw them with a white pen (`SetSolidPenPat(15)`) instead.
+
+**L-059 · `[emu]` · TaskMaster gave no click count with `wmTaskMask = 0x1FFF`.**
+`wmClickCount` stayed below 2, so double-click did nothing. Each program counts clicks itself from `when`, `where` and `GetDblTime()`.

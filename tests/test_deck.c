@@ -121,4 +121,35 @@ static void test_history(void) {
   gx_hist_clear(&h); gx_deck_free(e); gx_deck_free(d);
 }
 
-int main(void) { RUN(test_history); RUN(test_tables_master_layouts); RUN(test_duplicate); RUN(test_build); RUN(test_roundtrip); RUN(test_outline); RUN(test_hostile); DONE(); }
+static void test_objects(void) {
+  gx_deck *d = gx_deck_new(), *c, *e = NULL; gx_box *b = NULL; gx_story *st; gx_eff ef; gx_wbuf w; gx_u32 idx = 9; int red;
+  CHECK_EQ(gx_deck_add_slide(d, d->layouts[1].oid, 0, NULL), 0);
+  st = gx_deck_box_story(d, &d->slides[0].boxes[1]);                     /* the body box gets bullets */
+  gx_eff_par(&d->c, st, 0, &ef); CHECK_EQ(ef.list, GL_BULLET);
+  CHECK_EQ(gx_story_insert(st, 0, "a\rb", 3), 0); gx_eff_par(&d->c, st, 2, &ef); CHECK_EQ(ef.list, GL_BULLET);
+  { gx_u8 off[2] = { GL_NONE, 0 }; CHECK_EQ(gx_story_par_prop(st, 0, GP_LIST, off, 2), 0); }
+  gx_deck_defaults(d); gx_eff_par(&d->c, st, 0, &ef); CHECK_EQ(ef.list, GL_NONE);     /* turned off stays off */
+  red = gx_common_add_color(&d->c, 0x0F00);
+  CHECK_EQ(gx_deck_add_box(d, &d->slides[0], GB_RECT, 100, 100, 800, 600, &b), 0); b->fill = (gx_u8)red;
+  CHECK_EQ(gx_deck_order_box(&d->slides[0], 2, GO_BACK), 0); CHECK_EQ(d->slides[0].boxes[0].kind, GB_RECT);
+  CHECK_EQ(gx_deck_order_box(&d->slides[0], 0, GO_FORWARD), 1); CHECK_EQ(d->slides[0].boxes[1].kind, GB_RECT);
+  CHECK_EQ(gx_deck_order_box(&d->slides[0], 1, GO_FRONT), 2);
+  CHECK_EQ(gx_deck_order_box(&d->slides[0], 2, GO_BACKWARD), 1);
+  c = gx_deck_clip(d, 0, -1); CHECK(c && c->nslides == 1 && c->slides[0].nboxes == 3);
+  CHECK_EQ(gx_deck_paste_slide(d, c, 1), 0); CHECK_EQ(d->nslides, 2); CHECK(d->slides[0].oid != d->slides[1].oid);
+  CHECK(d->slides[0].boxes[2].ref != d->slides[1].boxes[2].ref);          /* its own copy of the text */
+  gx_deck_free(c);
+  c = gx_deck_clip(d, 0, 2); CHECK(c && c->slides[0].nboxes == 1);
+  CHECK_EQ(gx_deck_delete_slide(d, 0), 0);                               /* the clip outlives its source */
+  CHECK_EQ(gx_deck_paste_box(d, &d->slides[0], c, &idx), 0); CHECK_EQ(idx, 3);
+  st = gx_deck_box_story(d, &d->slides[0].boxes[3]); CHECK(st && st->tlen >= 3 && !memcmp(st->text, "a\rb", 3));
+  gx_deck_free(c);
+  c = gx_deck_clip(d, 0, 1); e = gx_deck_new(); CHECK_EQ(gx_deck_add_slide(e, e->layouts[0].oid, 0, NULL), 0);   /* into another deck */
+  CHECK_EQ(gx_deck_paste_box(e, &e->slides[0], c, &idx), 0);
+  { const gx_box *x = &e->slides[0].boxes[idx]; CHECK(x->kind == GB_RECT && x->fill < e->c.npalette && e->c.palette[x->fill] == 0x0F00); }
+  CHECK_EQ(gx_deck_paste_slide(e, c, 0), 0);
+  gx_wb_init(&w); CHECK_EQ(gx_deck_save(e, &w), 0); gx_deck_free(e); e = NULL; CHECK_EQ(gx_deck_load(w.p, w.len, &e), 0); gx_wb_free(&w);
+  gx_deck_free(c); gx_deck_free(e); gx_deck_free(d);
+}
+
+int main(void) { RUN(test_objects); RUN(test_history); RUN(test_tables_master_layouts); RUN(test_duplicate); RUN(test_build); RUN(test_roundtrip); RUN(test_outline); RUN(test_hostile); DONE(); }
