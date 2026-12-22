@@ -5,7 +5,8 @@
  * Cut/Copy/Paste/Clear and Fill Down/Right through the Scrap Manager (formulas copied inside this program move
  * their relative references); bold, italic, underline, alignment, number formats; insert and delete rows and
  * columns, column widths and row heights; AutoSum; New, Open, Save, Save As, with a prompt before changes are lost.
- * Not yet: merges, sort, multiple sheets, undo.
+ * Sort, find, go to, function menu, manual calculation, show formulas, fonts and sizes.
+ * Not yet: merges, multiple sheets, undo.
  *
  * Written against the ORCA/C 2.3 Toolbox headers; same program shape as gsxview.c. Untested on a device until
  * run in an emulator (see docs/on-device-notes.md for the results so far). */
@@ -17,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
 
 #include <types.h>
 #include <quickdraw.h>
@@ -31,6 +33,8 @@
 #include <stdfile.h>
 #include <scrap.h>
 #include <memory.h>
+#include <font.h>
+#include <locator.h>
 
 #include "gsx_grid.h"
 
@@ -86,6 +90,10 @@ static int clipCols = 0, clipCells = 0;
 static const char *askMsg = "Save changes to this sheet?";
 static const char *askLabel[3] = { "Save", "Don't Save", "Cancel" };
 static GrafPortPtr askWin = NULL;
+static int manualCalc = 0, showFormulas = 0;
+#define FIND_MAX 40
+static char findText[FIND_MAX + 1], gotoText[FIND_MAX + 1];
+static const char *textPrompt; static char *textBuf;
 
 /* ---- document ----------------------------------------------------------------------------- */
 
@@ -189,6 +197,30 @@ static int EditText(gx_u32 r, gx_u16 c, char *out, int max) {
   return n;
 }
 
+/* ---- fonts ---------------------------------------------------------------------------------- */
+
+/* Font 0 at 10 points is what an untouched cell has: it uses the system font. Font 0 at another size is Helvetica. */
+static const char *famName[5] = { "Helvetica", "Geneva", "Times", "Courier", "Venice" };
+static const Word famNum[5] = { helvetica, geneva, times, courier, venice };
+
+/* The QuickDraw font is per window, so forget what is selected whenever drawing starts in a window. */
+static long curFont = -1;
+static void UseFont(Word fam, int pt) {
+  long key = fam ? ((long)fam << 8) | pt : 0;
+  if (key == curFont) return;
+  curFont = key;
+  if (!fam) SetFont(GetSysFont());
+  else { FontID id; id.fidRec.famNum = fam; id.fidRec.fontStyle = 0; id.fidRec.fontSize = (Byte)pt; InstallFont(id, 0); }
+}
+
+static void CellFont(const gx_xf *x) {
+  int i; Word fam = 0;
+  if (x && x->font && x->font < grid->c.nfonts) {
+    for (i = 0; i < 5; i++) if (strcmp(grid->c.fonts[x->font].name, famName[i]) == 0) fam = famNum[i];
+  } else if (x && x->size8 != 80) fam = helvetica;
+  UseFont(fam, x ? x->size8 / 8 : 10);
+}
+
 /* ---- drawing -------------------------------------------------------------------------------- */
 
 static void DrawClipped(const char *s, int n, int x0, int x1, int y, int right) {
@@ -206,11 +238,13 @@ static void DrawCell(gx_u32 r, gx_u16 c) {
   Rect b; char buf[ENTRY_MAX + 2]; int n, w, i, x, face = 0, align = 0; const gx_gcell *cell;
   CellRect(r, c, &b);
   FrameRect(&b);
-  n = CellText(r, c, buf, ENTRY_MAX);
-  if (n <= 0) return;
   cell = gx_sheet_cell(sheet, r, c);
-  if (cell && cell->xf < grid->nxfs) { face = grid->xfs[cell->xf].face; align = grid->xfs[cell->xf].halign; }
+  if (showFormulas && cell && cell->type == GC_FORMULA) { n = EditText(r, c, buf, ENTRY_MAX); align = 1; }
+  else n = CellText(r, c, buf, ENTRY_MAX);
+  if (n <= 0) return;
+  if (cell && cell->xf < grid->nxfs) { face = grid->xfs[cell->xf].face; if (!align) align = grid->xfs[cell->xf].halign; }
   if (!align) align = IsNumeric(cell) ? 3 : 1;
+  CellFont(cell && cell->xf < grid->nxfs ? &grid->xfs[cell->xf] : NULL);
   SetTextFace(face & ~GF_UNDERLINE);
   w = 0;
   for (i = 0; i < n; i++) {                                   /* clip to the cell */
@@ -219,7 +253,7 @@ static void DrawCell(gx_u32 r, gx_u16 c) {
     w += cw;
   }
   if (i < n) {
-    if (IsNumeric(cell)) {                                    /* a cut-off number reads as a different number */
+    if (IsNumeric(cell) && !(showFormulas && cell->type == GC_FORMULA)) {                                    /* a cut-off number reads as a different number */
       int cw = CharWidth('#');
       for (i = 0, w = 0; i < ENTRY_MAX && w + cw <= b.h2 - b.h1 - 4; i++, w += cw) buf[i] = '#';
     }
@@ -230,6 +264,7 @@ static void DrawCell(gx_u32 r, gx_u16 c) {
   DrawText((Pointer)buf, i);
   SetTextFace(0);
   if (face & GF_UNDERLINE) { MoveTo(x, b.v2 - 2); LineTo(x + w, b.v2 - 2); }
+  UseFont(0, 0);
 }
 
 static void DrawHeaders(void) {
@@ -279,6 +314,7 @@ static void DrawBar(const Rect *vis) {
 
 static void DrawContents(void) {
   Rect r; int i, j;
+  curFont = -1; UseFont(0, 0);
   GetPortRect(&r);
   EraseRect(&r);
   selShown = 0;
@@ -308,6 +344,7 @@ static void SelHide(void) { if (docWindow && selShown) { StartDrawing(docWindow)
 static void RefreshBar(void) {
   Rect vis;
   StartDrawing(docWindow);
+  curFont = -1; UseFont(0, 0);
   GetPortRect(&vis);
   DrawBar(&vis);
 }
@@ -341,8 +378,11 @@ static void SelectCell(gx_u32 r, gx_u16 c) { Select(r, c, 0); }
 
 /* ---- editing -------------------------------------------------------------------------------- */
 
+/* shortcut: in manual mode a newly typed formula shows nothing until Calculate Now. */
+static void Recalc(void) { if (!manualCalc) gx_grid_recalc(grid); }
+
 static void Changed(void) {
-  gx_grid_recalc(grid);
+  Recalc();
   dirty = 1; editing = 0; entryLen = 0; entry[0] = 0;
   Layout();
   if (docWindow) SetDataSize(DataW(), DataH(), docWindow);
@@ -353,7 +393,7 @@ static void Commit(void) {
   entry[entryLen] = 0;
   if (gx_grid_set_input(grid, sheet, selR, selC, entry) == 0) dirty = 1;
   else SysBeep();
-  gx_grid_recalc(grid);
+  Recalc();
   editing = 0; entryLen = 0; entry[0] = 0;
   RedrawAll();
 }
@@ -509,6 +549,130 @@ static void AutoSum(void) {
   ancR = selR; ancC = selC;
   gx_grid_set_input(grid, sheet, selR, selC, text);
   Changed();
+}
+
+/* Sorts the selected rows; the active cell's column is the key. */
+static void Sort(int descending) {
+  if (!grid) return;
+  if (R1() == R2() || gx_grid_sort(grid, sheet, R1(), C1(), R2(), C2(), selC, descending) != 0) { SysBeep(); return; }
+  dirty = 1; Changed();
+}
+
+static void DoFont(int which) {               /* -1: back to the default font and size */
+  int idx = 0;
+  if (!grid) return;
+  if (which < 0) Restyle(GX_XF_SIZE, 80);
+  else idx = gx_common_add_font(&grid->c, famName[which]);
+  if (idx >= 0) Restyle(GX_XF_FONT, (gx_u32)idx);
+}
+
+static const int sizes[6] = { 9, 10, 12, 14, 18, 24 };
+static void DoSize(int pt) {
+  int i;
+  if (!grid) return;
+  Layout();
+  for (i = (int)R1(); i <= (int)R2(); i++) if (RowH(i) < pt + 3) Resize(0, pt + 3 - RowH(i));   /* make room */
+  Restyle(GX_XF_SIZE, (gx_u32)(pt * 8));
+}
+
+static void DoGrow(int dir) {
+  const gx_gcell *cell; int pt, i;
+  if (!grid) return;
+  cell = gx_sheet_cell(sheet, selR, selC);
+  pt = cell ? grid->xfs[cell->xf].size8 / 8 : 10;
+  if (dir > 0) { for (i = 0; i < 6 && sizes[i] <= pt; i++) ; if (i < 6) DoSize(sizes[i]); }
+  else { for (i = 5; i >= 0 && sizes[i] >= pt; i--) ; if (i >= 0) DoSize(sizes[i]); }
+}
+
+/* Starts (or extends) a formula with "NAME(". */
+static const char *funcName[12] = { "SUM", "AVERAGE", "MIN", "MAX", "COUNT", "IF", "ROUND", "ABS", "VLOOKUP", "LEFT", "LEN", "TODAY" };
+static void InsertFunction(int which) {
+  const char *n = funcName[which];
+  if (!grid || message) return;
+  if (!editing) { BeginEdit(0); entry[entryLen++] = '='; }
+  if (entryLen + (int)strlen(n) + 2 >= ENTRY_MAX) { SysBeep(); return; }
+  entryLen += sprintf(entry + entryLen, "%s(", n);
+  RefreshBar();
+}
+
+/* ---- find and go to -------------------------------------------------------------------------- */
+
+static void TextContents(void) {
+  MoveTo(14, 16); DrawText((Pointer)textPrompt, (int)strlen(textPrompt));
+  { Rect r; SetRect(&r, 12, 24, 308, 40); EraseRect(&r); FrameRect(&r); }
+  MoveTo(16, 36); DrawText((Pointer)textBuf, (int)strlen(textBuf)); DrawChar('_');
+  MoveTo(14, 58); DrawText((Pointer)"Return: OK    Esc: Cancel", 25);
+}
+
+/* One line of typed text. The old value stays until you type: Delete edits it. Returns 1 for OK. */
+static int AskText(const char *prompt, char *buf) {
+  static ParamList wp; static char title[] = "\pGSX-Grids";
+  int result = -1, fresh = 1; GrafPortPtr win;
+  textPrompt = prompt; textBuf = buf;
+  memset(&wp, 0, sizeof wp);
+  wp.paramLength = 78;
+  wp.wFrameBits  = 0xC0E4;
+  wp.wTitle      = (Pointer)title;
+  wp.wDataH = 70; wp.wDataW = 320; wp.wMaxH = 70; wp.wMaxW = 320;
+  wp.wPosition.v1 = 60; wp.wPosition.h1 = 150; wp.wPosition.v2 = 138; wp.wPosition.h2 = 480;
+  wp.wPlane = (GrafPortPtr)topMost;
+  win = NewWindow(&wp);
+  if (!win) return 0;
+  SetContentDraw((VoidProcPtr)TextContents, win);
+  StartDrawing(win); TextContents();
+  while (result < 0) {
+    int ev = TaskMaster(0x076E, &lastEvent);
+    if (FrontWindow() != win) SelectWindow(win);
+    if (ev == wInGoAway) result = 0;
+    else if (ev == wInSpecial || ev == wInMenuBar) HiliteMenu(0, (int)(lastEvent.wmTaskData >> 16));
+    else if (ev == keyDownEvt || ev == autoKeyEvt) {
+      int c = (int)(lastEvent.message & 0xFF), n = (int)strlen(buf);
+      if (c == 0x0D) result = 1;
+      else if (c == 0x1B) result = 0;
+      else {
+        if (c == 0x7F || c == 0x08) { if (n) buf[n - 1] = 0; }
+        else if (c >= 32 && c < 127) { if (fresh) n = 0; if (n < FIND_MAX) { buf[n] = (char)c; buf[n + 1] = 0; } }
+        fresh = 0;
+        StartDrawing(win); TextContents();
+      }
+    }
+  }
+  CloseWindow(win);
+  if (docWindow) StartDrawing(docWindow);
+  return result;
+}
+
+/* case-blind "is needle inside hay" */
+static int Holds(const char *hay, const char *needle) {
+  int i, j;
+  for (i = 0; hay[i]; i++) {
+    for (j = 0; needle[j] && toupper((unsigned char)hay[i + j]) == toupper((unsigned char)needle[j]); j++) ;
+    if (!needle[j]) return 1;
+  }
+  return 0;
+}
+
+/* Next cell, by rows, whose shown text holds the wanted text; wraps once. */
+static void FindNext(void) {
+  long i, at; char buf[ENTRY_MAX + 2];
+  if (!grid || !findText[0]) return;
+  if (editing) Commit();
+  at = (long)selR * NCOLS + selC;
+  for (i = 1; i <= (long)NCOLS * NROWS; i++) {
+    long k = (at + i) % ((long)NCOLS * NROWS);
+    gx_u32 r = (gx_u32)(k / NCOLS); gx_u16 c = (gx_u16)(k % NCOLS);
+    if (CellText(r, c, buf, ENTRY_MAX) && Holds(buf, findText)) { SelectCell(r, c); return; }
+  }
+  SysBeep();
+}
+
+static void DoFind(void) { if (grid && AskText("Find:", findText)) FindNext(); }
+
+static void DoGoTo(void) {
+  gx_u32 r; gx_u16 c;
+  if (!grid || !AskText("Go to cell (such as C12):", gotoText)) return;
+  if (gx_grid_parse_ref(gotoText, &r, &c) != 0 || r >= NROWS || c >= NCOLS) { SysBeep(); return; }
+  SelectCell(r, c);
 }
 
 static void TypeKey(int c, unsigned mods) {
@@ -697,6 +861,22 @@ static void ShowGrid(void) {
 }
 
 static void InitMenus(void) {
+  InsertMenu(NewMenu(">> Function \\N8\r"
+                     "--SUM\\N420\r" "--AVERAGE\\N421\r" "--MIN\\N422\r" "--MAX\\N423\r" "--COUNT\\N424\r" "--IF\\N425\r"
+                     "--ROUND\\N426\r" "--ABS\\N427\r" "--VLOOKUP\\N428\r" "--LEFT\\N429\r" "--LEN\\N430\r" "--TODAY\\N431\r"
+                     ".\r"), 0);
+  InsertMenu(NewMenu(">> Font \\N7\r"
+                     "--Default\\N440\r" "--Geneva\\N442\r" "--Times\\N443\r" "--Courier\\N444\r" "--Venice\\N445V\r"
+                     "--9 Point\\N450\r" "--10 Point\\N451\r" "--12 Point\\N452\r" "--14 Point\\N453\r" "--18 Point\\N454\r" "--24 Point\\N455V\r"
+                     "--Larger\\N456\r" "--Smaller\\N457\r"
+                     ".\r"), 0);
+  InsertMenu(NewMenu(">> Data \\N6\r"
+                     "--Sort A to Z\\N400\r"
+                     "--Sort Z to A\\N401V\r"
+                     "--Calculate Now\\N402*Kk\r"
+                     "--Manual Calculation\\N403\r"
+                     "--Show Formulas\\N404\r"
+                     ".\r"), 0);
   InsertMenu(NewMenu(">> Sheet \\N5\r"
                      "--Insert Rows\\N300\r"
                      "--Insert Columns\\N301\r"
@@ -731,6 +911,9 @@ static void InitMenus(void) {
                      "--Clear\\N254V\r"
                      "--Fill Down\\N260*Dd\r"
                      "--Fill Right\\N264*Rr\r"
+                     "--Find...\\N410*Ff\r"
+                     "--Find Next\\N411*Gg\r"
+                     "--Go To...\\N412\r"
                      ".\r"), 0);
   InsertMenu(NewMenu(">>  File \\N2\r"
                      "--New\\N263*Nn\r"
@@ -795,6 +978,21 @@ static void HandleMenu(int item) {
     case 306: Resize(0, 2); break;
     case 307: Resize(0, -2); break;
     case 308: AutoSum(); break;
+    case 400: Sort(0); break;
+    case 401: Sort(1); break;
+    case 402: if (grid) { if (editing) Commit(); gx_grid_recalc(grid); RedrawAll(); } break;
+    case 403: manualCalc = !manualCalc; CheckMItem(manualCalc, 403); if (grid && !manualCalc) Changed(); break;
+    case 404: showFormulas = !showFormulas; CheckMItem(showFormulas, 404); RedrawAll(); break;
+    case 410: DoFind(); break;
+    case 411: FindNext(); break;
+    case 412: DoGoTo(); break;
+    case 420: case 421: case 422: case 423: case 424: case 425: case 426: case 427: case 428: case 429: case 430: case 431:
+      InsertFunction(item - 420); break;
+    case 440: DoFont(-1); break;
+    case 442: case 443: case 444: case 445: DoFont(item - 441); break;
+    case 450: case 451: case 452: case 453: case 454: case 455: DoSize(sizes[item - 450]); break;
+    case 456: DoGrow(1); break;
+    case 457: DoGrow(-1); break;
     case file_Save:   DoSave(); break;
     case file_SaveAs: SaveAs(); break;
     case file_Close:  CloseDoc(); break;
@@ -802,7 +1000,7 @@ static void HandleMenu(int item) {
     case apple_About:
       if (!MayDiscard()) break;
       FreeGrid();
-      message = "GSX-Grids 0.3 - part of the GSX Office Suite (MIT).";
+      message = "GSX-Grids 0.4 - part of the GSX Office Suite (MIT).";
       CloseDocWindow();
       OpenDocWindow();
       if (docWindow) RedrawAll();
@@ -815,6 +1013,12 @@ static void HandleMenu(int item) {
 int main(void) {
   int event;
   startdesk(640);
+  if (!FMStatus()) {                     /* font and size need the Font Manager */
+    Handle dp;
+    LoadOneTool(0x1B, 0);
+    dp = NewHandle(0x100L, userid(), 0xC005, NULL);
+    if (!toolerror()) FMStartUp(userid(), (Word)*dp);
+  }
   SetSysBar(NewMenuBar(NULL)); SetMenuBar(NULL);   /* fresh bar: a QuitGS launch can leave the last app's menus */
   InitMenus();
   lastEvent.wmTaskMask = 0x1FFFL;

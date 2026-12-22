@@ -374,7 +374,7 @@ static int row_cmp(const void *a, const void *b) {
   return c;
 }
 int gx_grid_sort(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2, gx_u16 keycol, int descending) {
-  gx_u32 nrows, i, k; RowSl *rows; gx_gcell *tmp; gx_u32 ntmp = 0, first = 0, last; int f;
+  gx_u32 nrows, i, k; RowSl *rows; gx_gcell *tmp; gx_u32 ntmp = 0, last;
   if (r2 < r1 || c2 < c1 || keycol < c1 || keycol > c2) return GX_E_FORMAT;
   nrows = r2 - r1 + 1;
   rows = (RowSl *)gx_alloc(nrows * (gx_u32)sizeof(RowSl)); tmp = (gx_gcell *)gx_alloc((sh->ncells + 1) * (gx_u32)sizeof(gx_gcell));
@@ -398,14 +398,15 @@ int gx_grid_sort(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u
       else if (t == GC_STR) { rows[r].kt = 1; rows[r].ks = gx_grid_str(g, s); }
     }
   }
-  (void)first; (void)f;
   sort_g = g; sort_desc = descending; qsort(rows, nrows, sizeof(RowSl), row_cmp);
   for (i = 0; i < nrows; i++) {
     gx_u32 dst = r1 + i;
     for (k = 0; k < rows[i].n; k++) {
       gx_gcell *nc = gx_sheet_touch(sh, dst, rows[i].cells[k].col);
       if (!nc) { gx_free(rows); gx_free(tmp); return GX_E_LIMIT; }
-      gx_free(nc->tok); *nc = rows[i].cells[k]; nc->row = dst;
+      gx_free(nc->tok); *nc = rows[i].cells[k];
+      if (nc->type == GC_FORMULA) gx_grid_move_refs(g, nc, (long)dst - (long)nc->row, 0);
+      nc->row = dst;
     }
   }
   gx_free(rows); gx_free(tmp); return GX_OK;

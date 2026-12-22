@@ -156,6 +156,8 @@ static void test_edit_ops(void) {
   CHECK(!strcmp(disp("D2"), "1,234.50"));
   CHECK(gx_grid_restyle(G, sh, 0, 3, 1, 3, GX_XF_FACE, 1) == GX_OK); CHECK(G->xfs[gx_sheet_cell(sh, 0, 3)->xf].face == 1);
   CHECK(gx_grid_restyle(G, sh, 0, 3, 0, 3, GX_XF_HALIGN, 2) == GX_OK);
+  CHECK(gx_grid_restyle(G, sh, 0, 3, 0, 3, GX_XF_FONT, 2) == GX_OK); CHECK(gx_grid_restyle(G, sh, 0, 3, 0, 3, GX_XF_SIZE, 96) == GX_OK);
+  CHECK(G->xfs[gx_sheet_cell(sh, 0, 3)->xf].font == 2 && G->xfs[gx_sheet_cell(sh, 0, 3)->xf].size8 == 96);
   gx_wb_init(&w); CHECK(!gx_grid_save(G, &w)); CHECK(!gx_grid_load(w.p, w.len, &back));
   if (back) { gx_gcell *x = gx_sheet_cell(back->sheets[0], 0, 3); CHECK(x && back->xfs[x->xf].halign == 2 && back->xfs[x->xf].face == 1); gx_grid_free(back); }
   gx_wb_free(&w); gx_grid_free(G);
@@ -227,6 +229,11 @@ static void test_csv_sort_input(void) {
   CHECK(!strcmp(disp("A2"), "gadget")); CHECK(!strcmp(disp("A3"), "widget")); CHECK(!strcmp(disp("A4"), "bolt")); CHECK(numat("B2") == 3);
   CHECK_EQ(gx_grid_sort(G, S(), 1, 0, 3, 2, 0, 0), 0); CHECK(!strcmp(disp("A2"), "bolt"));
   CHECK_EQ(gx_grid_sort(G, S(), 1, 0, 3, 2, 1, 1), 0); CHECK(numat("B2") == 25);
+  /* a formula keeps pointing at its own row when the row moves */
+  CHECK_EQ(gx_grid_set_input(G, S(), 1, 2, "=B2*2"), 0); CHECK_EQ(gx_grid_set_input(G, S(), 2, 2, "=B3*2"), 0); CHECK_EQ(gx_grid_set_input(G, S(), 3, 2, "=B4*2"), 0);
+  gx_grid_recalc(G);
+  CHECK_EQ(gx_grid_sort(G, S(), 1, 0, 3, 2, 1, 0), 0); gx_grid_recalc(G);
+  CHECK(numat("C2") == 2 * numat("B2")); CHECK(numat("C4") == 2 * numat("B4"));
   gx_grid_free(G);
   /* typed input */
   G = gx_grid_new(); IN("A1", "42"); IN("A2", "-1.5e2"); IN("A3", "50%"); IN("A4", "TRUE"); IN("A5", "'123"); IN("A6", "0x10"); IN("A7", "12abc"); IN("A8", "=1+1"); IN("A9", "inf");

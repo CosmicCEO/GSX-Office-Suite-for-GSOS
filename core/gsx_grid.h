@@ -61,7 +61,7 @@ int  gx_grid_cell_ref(gx_wbuf *w, gx_u32 row, gx_u16 col);                      
 int  gx_grid_parse_ref(const char *s, gx_u32 *row, gx_u16 *col);                     /* "A1" -> 0-based; 0 ok */
 int  gx_grid_sort(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2, gx_u16 keycol, int descending);
 /* editing (gsx_edit.c) */
-enum { GX_XF_FACE = 0, GX_XF_HALIGN = 1, GX_XF_NUMFMT = 2 };   /* FACE toggles the given bits of the first cell */
+enum { GX_XF_FACE = 0, GX_XF_HALIGN = 1, GX_XF_NUMFMT = 2, GX_XF_FONT = 3, GX_XF_SIZE = 4 };   /* FACE toggles the given bits of the first cell */
 int  gx_grid_shift(gx_grid *g, gx_sheet *sh, int columns, gx_u32 at, long n);   /* insert (n > 0) or delete (n < 0) rows or columns */
 void gx_grid_move_refs(gx_grid *g, gx_gcell *c, long drow, long dcol);          /* relative references of one formula */
 int  gx_grid_copy_cell(gx_grid *g, gx_sheet *sh, gx_u32 sr, gx_u16 sc, gx_u32 dr, gx_u16 dc);

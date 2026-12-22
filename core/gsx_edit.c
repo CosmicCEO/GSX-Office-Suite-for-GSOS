@@ -155,6 +155,8 @@ int gx_grid_restyle(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, g
     xf = g->xfs[x->xf];
     if (what == GX_XF_FACE) xf.face = (gx_u8)(on ? (xf.face | value) : (xf.face & ~value));
     else if (what == GX_XF_HALIGN) xf.halign = (gx_u8)value;
+    else if (what == GX_XF_FONT) xf.font = (gx_u8)value;
+    else if (what == GX_XF_SIZE) xf.size8 = (gx_u16)value;
     else xf.numfmt = value;
     id = gx_grid_xf_add(g, &xf);
     if (id < 0) return GX_E_NOMEM;
