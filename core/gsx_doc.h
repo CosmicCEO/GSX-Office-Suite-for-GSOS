@@ -8,7 +8,7 @@ enum {
   GP_FONT = 1, GP_SIZE = 2, GP_FACE = 3, GP_COLOR = 4, GP_BG = 5,
   GP_ALIGN = 10, GP_INDENT_L = 11, GP_INDENT_R = 12, GP_INDENT_FIRST = 13,
   GP_SPACE_BEFORE = 14, GP_SPACE_AFTER = 15, GP_LINE_SPACING = 16, GP_TABS = 17,
-  GP_KEEP_NEXT = 18, GP_PAGE_BREAK_BEFORE = 19, GP_LIST = 20, GP_SECT = 21, GP_BORDER = 30, GP_SHADING = 32
+  GP_KEEP_NEXT = 18, GP_PAGE_BREAK_BEFORE = 19, GP_LIST = 20, GP_SECT = 21, GP_BORDER = 30, GP_SHADING = 32, GP_TBL_BAND = 33, GP_TBL_FLAGS = 34
 };
 /* face bits = QuickDraw II text face bits */
 enum { GF_BOLD = 1, GF_ITALIC = 2, GF_UNDERLINE = 4, GF_OUTLINE = 8, GF_SHADOW = 16,
@@ -74,6 +74,8 @@ void gx_story_undo_join(gx_story *s);   /* make the last edit part of the one be
 gx_node *gx_story_to_node(const gx_story *s, int *err);
 gx_story *gx_story_from_node(const gx_node *n, int *err);
 gx_story *gx_story_clone(const gx_story *s);
+int  gx_text_compare(const gx_u8 *a, gx_u32 na, const gx_u8 *b, gx_u32 nb);    /* numbers by value, else letters without case */
+int  gx_story_sort_pars(gx_story *s, gx_u32 off, gx_u32 n, int descending);    /* the paragraphs the range touches */
 /* text conversion */
 int  gx_story_set_utf8(gx_story *s, const char *utf8, gx_u32 n);           /* replaces contents */
 int  gx_story_to_utf8(const gx_story *s, gx_wbuf *w);                      /* markers: foreign -> its char, others skipped */
@@ -105,6 +107,7 @@ gx_story *gx_common_find_story(const gx_common *c, gx_u32 oid);
 int  gx_common_add_font(gx_common *c, const char *name);               /* returns index or -1 */
 int  gx_common_add_style(gx_common *c, gx_u8 kind, const char *name, gx_u8 based);   /* returns id or -1 */
 gx_style *gx_common_style(const gx_common *c, gx_u8 id);
+int  gx_common_remove_style(gx_common *c, gx_u8 id);
 int  gx_common_add_color(gx_common *c, gx_u16 rgb444);                 /* returns index or -1 */
 void gx_common_oid_floor(gx_common *c, gx_u32 oid);
 int  gx_load_check_head(gx_common *c);                                  /* version/features guard */
@@ -169,6 +172,21 @@ int gx_table_split(gx_table *t, gx_u32 idx);                     /* undo a horiz
 gx_u32 gx_table_anchor(const gx_table *t, gx_u32 idx);           /* the cell that is shown at idx */
 int gx_table_has_text(const gx_wdoc *d, const gx_table *t, gx_u32 row, gx_u32 col, int by_row);
 gx_table *gx_wdoc_table_at(const gx_wdoc *d, gx_u32 off);        /* table whose block paragraph holds off */
+/* table extras */
+#define GX_ROW_HEADER 1u                  /* in gx_table.rowflags: repeats at the top of each page the table continues on */
+enum { GX_EDGE_TOP = 1, GX_EDGE_LEFT = 2, GX_EDGE_BOTTOM = 4, GX_EDGE_RIGHT = 8 };   /* cell GP_BORDER; absent = all */
+enum { GTS_HEAVY_HEAD = 1, GTS_NO_BORDERS = 2 };                                    /* style GP_TBL_FLAGS */
+int  gx_table_sort_rows(gx_wdoc *d, gx_table *t, gx_u32 col, int descending);       /* header rows stay */
+int  gx_table_delete_cell(gx_wdoc *d, gx_table *t, gx_u32 idx, int up);             /* the cells after it close up */
+void gx_table_builtin_styles(gx_wdoc *d);                                           /* added once, by name */
+int  gx_table_new_style(gx_wdoc *d, const char *name, int head, int band, int flags);  /* palette index, -1 none; id or -1 */
+int  gx_table_set_style(gx_wdoc *d, const char *name, int head, int band, int flags);
+int  gx_table_delete_style(gx_wdoc *d, const char *name);
+int  gx_table_style_id(const gx_wdoc *d, const char *name);                          /* or -1 */
+int  gx_table_cell_shade(const gx_wdoc *d, const gx_table *t, gx_u32 idx);           /* own shading, else the style's; 255 none */
+int  gx_table_style_flags(const gx_wdoc *d, const gx_table *t);
+/* "=SUM(ABOVE)", "=A1*B2" ... for the cell at idx, worked out by the Grids formula engine; 0 ok, out 32 bytes */
+int  gx_table_formula(gx_wdoc *d, const gx_table *t, gx_u32 idx, const char *expr, char *out);
 gx_u32 gx_story_list_number(const gx_common *c, const gx_story *s, gx_u32 off);   /* 1.. for a numbered paragraph */
 void gx_wdoc_counts(const gx_wdoc *d, gx_u32 *words, gx_u32 *chars, gx_u32 *pars);
 
@@ -181,7 +199,7 @@ typedef struct { gx_u8 font, face, align; gx_u16 size8; gx_s16 indent_l, indent_
 void gx_eff_par(const gx_common *c, const gx_story *s, gx_u32 off, gx_eff *e);   /* paragraph level (align, indents, spacing, and its dominant char attrs) */
 void gx_eff_char(const gx_common *c, const gx_story *s, gx_u32 off, gx_eff *e);  /* char attrs at off, on top of paragraph */
 
-typedef struct { gx_u32 start, len; gx_u32 par; gx_s16 x; gx_u16 width; gx_u16 height; gx_u32 y; gx_u32 page; gx_u8 justify; gx_u32 table_oid; gx_u16 slack; } gx_line;
+typedef struct { gx_u32 start, len; gx_u32 par; gx_s16 x; gx_u16 width; gx_u16 height; gx_u32 y; gx_u32 page; gx_u8 justify; gx_u32 table_oid; gx_u16 slack; gx_u16 row, rep; } gx_line;   /* a table has one line per row; rep: height of header rows repeated above it */
 typedef struct { gx_line *lines; gx_u32 nlines, cap; gx_u32 npages; gx_u32 *pary, *parline, npar; } gx_layout;   /* pary/parline: per paragraph, y at its start and index of its first line */
 void gx_layout_free(gx_layout *l);
 /* Lay out a story into width (eighth-points). line.y is relative to the top of the line's page content area.

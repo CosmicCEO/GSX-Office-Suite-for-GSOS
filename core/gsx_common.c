@@ -47,6 +47,15 @@ int gx_common_add_style(gx_common *c, gx_u8 kind, const char *name, gx_u8 based)
   c->styles[c->nstyles].next = 255; strncpy(c->styles[c->nstyles].name, name, 63);
   c->nstyles++; return id;
 }
+int gx_common_remove_style(gx_common *c, gx_u8 id) {
+  gx_u32 i;
+  for (i = 0; i < c->nstyles; i++) if (c->styles[i].id == id) {
+    gx_props_free(&c->styles[i].props);
+    memmove(c->styles + i, c->styles + i + 1, (c->nstyles - i - 1) * sizeof(gx_style));
+    c->nstyles--; return GX_OK;
+  }
+  return GX_E_FORMAT;
+}
 gx_style *gx_common_style(const gx_common *c, gx_u8 id) {
   gx_u32 i; for (i = 0; i < c->nstyles; i++) if (c->styles[i].id == id) return &c->styles[i];
   return NULL;

@@ -254,4 +254,33 @@ static void test_cell_shading_and_notes(void) {
   gx_wdoc_free(e); gx_wdoc_free(d);
 }
 
-int main(void) { RUN(test_cell_shading_and_notes); RUN(test_change_case); RUN(test_table_edit); RUN(test_lists_and_counts); RUN(test_container); RUN(test_worked_example); RUN(test_edit); RUN(test_undo_join); RUN(test_find); RUN(test_justify_slack); RUN(test_serialize_story); RUN(test_utf8); RUN(test_tables_and_text); RUN(test_layout); DONE(); }
+static const char *cell_text(gx_wdoc *d, gx_table *t, gx_u32 k) {
+  static char b[64]; gx_story *s = gx_common_find_story(&d->c, t->cells[k].story_oid); gx_u32 n = s->tlen - 1;
+  memcpy(b, s->text, n); b[n] = 0; return b;
+}
+static void test_table_tools(void) {
+  gx_wdoc *d = gx_wdoc_new(); gx_table *t; gx_story *b = d->body; char out[32]; gx_wbuf w; gx_wdoc *d2 = NULL; int id; gx_u32 i;
+  static const char *v[] = {"Item", "Cost", "pear", "1,200", "Apple", "30", "Total", ""};
+  gx_story_insert(b, 0, "cherry\rApple\rbanana", 19);
+  gx_story_format(b, 7, 5, GP_FACE, "\1", 1);
+  CHECK(gx_story_sort_pars(b, 0, b->tlen, 0) == GX_OK && !gx_story_check(b));
+  CHECK(!memcmp(b->text, "Apple\rbanana\rcherry\r", 20));
+  t = gx_wdoc_insert_table(d, b->tlen - 1, 4, 2);
+  for (i = 0; i < 8; i++) gx_story_insert(gx_common_find_story(&d->c, t->cells[i].story_oid), 0, v[i], (gx_u32)strlen(v[i]));
+  CHECK(gx_table_formula(d, t, 7, "=SUM(ABOVE)", out) == GX_OK && !strcmp(out, "1230"));
+  CHECK(gx_table_formula(d, t, 7, "=B2*2+B3", out) == GX_OK && !strcmp(out, "2430"));
+  CHECK(gx_table_formula(d, t, 0, "=SUM(ABOVE)", out) != GX_OK);
+  t->rowflags[0] = GX_ROW_HEADER;
+  CHECK(gx_table_sort_rows(d, t, 0, 0) == GX_OK);
+  CHECK(!strcmp(cell_text(d, t, 0), "Item") && !strcmp(cell_text(d, t, 2), "Apple") && !strcmp(cell_text(d, t, 4), "pear"));
+  CHECK(gx_table_delete_cell(d, t, 2, 0) == GX_OK && !strcmp(cell_text(d, t, 2), "30") && !strcmp(cell_text(d, t, 3), ""));
+  gx_table_builtin_styles(d); gx_table_builtin_styles(d);
+  id = gx_table_style_id(d, "Banded"); CHECK(id > 0); t->style = (gx_u8)id;
+  CHECK(gx_table_cell_shade(d, t, 0) != 255 && gx_table_cell_shade(d, t, 2) == 255 && gx_table_cell_shade(d, t, 4) != 255);
+  CHECK(gx_table_new_style(d, "Mine", 2, -1, 0) > 0 && gx_table_set_style(d, "Mine", -1, 3, GTS_NO_BORDERS) == GX_OK);
+  gx_wb_init(&w); CHECK(gx_wdoc_save(d, &w) == 0); CHECK(gx_wdoc_load(w.p, w.len, &d2) == 0);
+  CHECK(d2 && gx_table_style_id(d2, "Mine") > 0); gx_wdoc_free(d2); gx_wb_free(&w);
+  CHECK(gx_table_delete_style(d, "Banded") == GX_OK && t->style == 0);
+  gx_wdoc_free(d);
+}
+int main(void) { RUN(test_table_tools); RUN(test_cell_shading_and_notes); RUN(test_change_case); RUN(test_table_edit); RUN(test_lists_and_counts); RUN(test_container); RUN(test_worked_example); RUN(test_edit); RUN(test_undo_join); RUN(test_find); RUN(test_justify_slack); RUN(test_serialize_story); RUN(test_utf8); RUN(test_tables_and_text); RUN(test_layout); DONE(); }

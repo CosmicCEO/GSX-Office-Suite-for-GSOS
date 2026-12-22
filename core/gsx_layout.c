@@ -139,17 +139,20 @@ static int layout_range(const gx_common *c, const gx_wdoc *d, const gx_story *s,
       gx_rbuf rb; gx_u32 oid; const gx_table *t; gx_rb_init(&rb, s->marks[mi].data, s->marks[mi].len); oid = gx_rb_u32(&rb); t = gx_wdoc_find_table(d, oid);
       mi++;
       if (t && depth < MAX_TABLE_DEPTH) {
-        gx_u16 *rh = (gx_u16 *)gx_alloc(t->rows * 2u); gx_u32 th = 0, tw = 0, k; gx_line ln;
+        gx_u16 *rh = (gx_u16 *)gx_alloc(t->rows * 2u); gx_u32 tw = 0, k; gx_line ln;
         if (!rh) { rc = GX_E_NOMEM; break; }
         table_rows(c, d, t, m, ctx, rh, depth);
-        for (k = 0; k < t->rows; k++) th += rh[k];
         for (k = 0; k < t->cols; k++) tw += t->colw[k];
+        for (k = 0; k < t->rows && !rc; k++) {                     /* one line per row, so pages can break between rows */
+          if (page_h && y + rh[k] > page_h && !first_on_page) { page++; y = 0; first_on_page = 1; }
+          memset(&ln, 0, sizeof ln); ln.start = pstart; ln.len = 2; ln.par = p; ln.x = 0; ln.width = (gx_u16)(tw > 65535 ? 65535 : tw); ln.height = rh[k];
+          ln.y = y; ln.page = page; ln.table_oid = oid; ln.row = (gx_u16)k;
+          rc = add_line(out, &ln);
+          y += rh[k]; first_on_page = 0;
+        }
         gx_free(rh);
-        if (page_h && y + th > page_h && !first_on_page) { page++; y = 0; first_on_page = 1; }
-        memset(&ln, 0, sizeof ln); ln.start = pstart; ln.len = 2; ln.par = p; ln.x = 0; ln.width = (gx_u16)(tw > 65535 ? 65535 : tw); ln.height = (gx_u16)(th > 65535 ? 65535 : th);
-        ln.y = y; ln.page = page; ln.table_oid = oid;
-        if ((rc = add_line(out, &ln))) break;
-        y += th; first_on_page = 0; pos = pend; continue;
+        if (rc) break;
+        pos = pend; continue;
       }
       pos = pend; continue;
     }

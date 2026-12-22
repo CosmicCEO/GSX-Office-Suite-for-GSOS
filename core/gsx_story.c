@@ -1,4 +1,5 @@
 #include "gsx_doc.h"
+#include <stdlib.h>
 #include <string.h>
 
 int gx_is_marker(gx_u8 b) { return b == GM_FOREIGN || b == GM_OBJECT || b == GM_FOOTREF || b == GM_FIELD; }
@@ -549,4 +550,88 @@ long gx_story_replace_all(gx_story *s, const char *what, gx_u32 n, const char *w
     from = (gx_u32)at + m; count++;
   }
   return count;
+}
+
+/* ---------- sorting paragraphs ---------- */
+/* 1 if the whole text is a number; "$" and "," are allowed, as typed in a table of amounts */
+static int as_number(const gx_u8 *p, gx_u32 n, double *out) {
+  char b[32]; char *end; gx_u32 i; int k = 0;
+  for (i = 0; i < n; i++) if (p[i] != ',' && p[i] != '$' && p[i] != ' ' && p[i] >= 0x20) { if (k >= 30) return 0; b[k++] = (char)p[i]; }
+  b[k] = 0;
+  if (!k) return 0;
+  *out = strtod(b, &end);
+  return !*end;
+}
+int gx_text_compare(const gx_u8 *a, gx_u32 na, const gx_u8 *b, gx_u32 nb) {
+  double x, y; gx_u32 i = 0, j = 0; int an = as_number(a, na, &x), bn = as_number(b, nb, &y);
+  if (an && bn) return x < y ? -1 : x > y;
+  if (an != bn) return an ? -1 : 1;
+  for (;;) {
+    int u, v;
+    while (i < na && (a[i] < 0x20 || gx_is_marker(a[i]))) i++;
+    while (j < nb && (b[j] < 0x20 || gx_is_marker(b[j]))) j++;
+    if (i >= na || j >= nb) return i < na ? 1 : j < nb ? -1 : 0;
+    u = fold(a[i++]); v = fold(b[j++]);
+    if (u != v) return u < v ? -1 : 1;
+  }
+}
+
+typedef struct { gx_u32 off, len, run, nrun, mark, nmark; gx_u32 par; } SortPar;
+
+int gx_story_sort_pars(gx_story *s, gx_u32 off, gx_u32 n, int descending) {
+  gx_u32 first, last, start = 0, pos, np, i, j, end, rc, rn = 0, mn = 0, tn = 0, run0, mark0, runs, marks, base;
+  SortPar *it = NULL; gx_u8 *text = NULL; gx_par *pars = NULL; gx_run *rr = NULL; gx_mark *mm = NULL;
+  if (off >= s->tlen) off = s->tlen - 1;
+  first = gx_story_par_index(s, off, &start); base = start;
+  last = gx_story_par_index(s, off + (n ? n - 1 : 0) >= s->tlen ? s->tlen - 1 : off + (n ? n - 1 : 0), &pos);
+  np = last - first + 1;
+  if (np < 2) return GX_E_FORMAT;
+  for (i = 0, pos = base; i < np; i++) pos += s->pars[first + i].len;
+  end = pos;
+  for (i = base; i < end; i++) if (s->text[i] == GM_OBJECT) return GX_E_FORMAT;
+  if ((rc = begin_edit(s))) return rc;
+  for (i = 0, pos = base; i <= np; i++) { if ((rc = split_run(s, pos))) return rc; if (i < np) pos += s->pars[first + i].len; }
+  run0 = gx_story_run_index(s, base, &start); mark0 = gx_story_marker_index(s, base);
+  it = (SortPar *)gx_alloc(np * (gx_u32)sizeof(SortPar));
+  if (!it) return GX_E_NOMEM;
+  for (i = 0, pos = base; i < np; i++) {
+    SortPar *p = &it[i]; gx_u32 got = 0;
+    p->par = first + i; p->off = pos; p->len = s->pars[first + i].len;
+    p->run = run0 + rn; while (got < p->len && run0 + rn < s->nruns) { got += s->runs[run0 + rn].len; rn++; }
+    p->nrun = run0 + rn - p->run;
+    p->mark = gx_story_marker_index(s, pos); pos += p->len; p->nmark = gx_story_marker_index(s, pos) - p->mark;
+    mn += p->nmark;
+  }
+  runs = rn; marks = mn;
+  for (i = 1; i < np; i++) {                                     /* insertion sort: stable, and lists are short */
+    SortPar k = it[i];
+    for (j = i; j; j--) {
+      int c = gx_text_compare(s->text + it[j - 1].off, it[j - 1].len - 1, s->text + k.off, k.len - 1);
+      if (descending ? c >= 0 : c <= 0) break;
+      it[j] = it[j - 1];
+    }
+    it[j] = k;
+  }
+  text = (gx_u8 *)gx_alloc(end - base); pars = (gx_par *)gx_alloc(np * (gx_u32)sizeof(gx_par));
+  rr = (gx_run *)gx_alloc(runs * (gx_u32)sizeof(gx_run)); mm = (gx_mark *)gx_alloc((marks + 1) * (gx_u32)sizeof(gx_mark));
+  if (!text || !pars || !rr || !mm) { gx_free(it); gx_free(text); gx_free(pars); gx_free(rr); gx_free(mm); return GX_E_NOMEM; }
+  for (i = 0, rn = 0, mn = 0; i < np; i++) {
+    SortPar *p = &it[i];
+    memcpy(text + tn, s->text + p->off, p->len); tn += p->len;
+    pars[i] = s->pars[p->par];
+    memcpy(rr + rn, s->runs + p->run, p->nrun * sizeof(gx_run)); rn += p->nrun;
+    memcpy(mm + mn, s->marks + p->mark, p->nmark * sizeof(gx_mark)); mn += p->nmark;
+  }
+  /* a section or forced page break belongs to the place, not to the paragraph that moved */
+  { static const gx_u8 ids[2] = { GP_SECT, GP_PAGE_BREAK_BEFORE }; gx_u32 q;
+    for (q = 0; q < 2; q++) for (i = 0; i < np; i++) {
+      gx_u32 len, len2; const gx_u8 *v = gx_props_get(&s->pars[first + i].props, ids[q], &len), *w = gx_props_get(&pars[i].props, ids[q], &len2);
+      if (v || w) { gx_free(it); gx_free(text); gx_free(pars); gx_free(rr); gx_free(mm); return GX_E_FORMAT; }
+    }
+  }
+  memcpy(s->text + base, text, end - base); memcpy(s->pars + first, pars, np * sizeof(gx_par));
+  memcpy(s->runs + run0, rr, runs * sizeof(gx_run)); memcpy(s->marks + mark0, mm, marks * sizeof(gx_mark));
+  gx_free(it); gx_free(text); gx_free(pars); gx_free(rr); gx_free(mm);
+  merge_runs(s);
+  return GX_OK;
 }

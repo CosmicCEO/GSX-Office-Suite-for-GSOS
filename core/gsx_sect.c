@@ -182,6 +182,14 @@ int gx_paginate(const gx_wdoc *d, const gx_layout *g, gx_u32 gap, gx_layout *out
     }
     brk = 0;
     if (!f.used) space = 0;
+    ln->rep = 0;
+    if (!f.used && ln->table_oid && ln->row) {                     /* the table runs on: repeat its header rows */
+      const gx_table *t = gx_wdoc_find_table(d, ln->table_oid); gx_u32 r, up = 0, rep = 0;
+      for (r = 0; t && r < ln->row && (t->rowflags[r] & GX_ROW_HEADER); r++) ;
+      up = r;
+      for (r = 0; r < up; r++) rep += out->lines[i - ln->row + r].height;
+      if (rep && rep + h < bodyh) { ln->rep = (gx_u16)rep; space = rep; }
+    }
     colw = (gx_u32)gx_sect_colwidth(&f.s) + f.s.gap;
     ln->x = (gx_s16)(ln->x + (gx_s32)sc((gx_u32)f.s.ml + f.col * colw));
     ln->y = pg->p[pg->n - 1].y + sc(f.s.mt) + f.used + space;

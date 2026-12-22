@@ -70,6 +70,8 @@ static gx_u32 caret = 0;               /* caret offset in the body story */
 static gx_u32 anchor = 0;               /* other end of the selection; equal to caret when nothing is selected */
 static gx_story *cellStory = NULL;
 static gx_table *cellTab = NULL;
+static int blk = 0, painter = 0;             /* a block of cells selected in cellTab; Border Painter on */
+static gx_u32 blkR0, blkC0, blkR1, blkC1;
 static gx_u32 cellIdx = 0;
 static gx_u32 bodyCaret = 0;
 static int pendFace = -1;               /* style chosen with nothing selected: applies to the next typed character; -1 = none */
@@ -208,7 +210,7 @@ static void PageSect(gx_u32 page, gx_sect *s) { gx_sect_get(doc, page < pages.n 
 static gx_u32 CurPage(void) {
   gx_u32 i, at = cellStory ? bodyCaret : caret;
   if (cellStory && !cellTab) return (gx_u32)hfPage;
-  if (cellTab) { for (i = 0; i < lay.nlines; i++) if (lay.lines[i].table_oid == cellTab->oid) return lay.lines[i].page; }
+  if (cellTab) { for (i = 0; i < lay.nlines; i++) if (lay.lines[i].table_oid == cellTab->oid) return lay.lines[i + cellIdx / cellTab->cols].page; }
   for (i = 0; i < lay.nlines; i++) if (at >= lay.lines[i].start && at < lay.lines[i].start + lay.lines[i].len) return lay.lines[i].page;
   return 0;
 }
@@ -363,30 +365,30 @@ static const gx_line *TableLine(const gx_table *t) {
   return NULL;
 }
 
-static int RowPx(const gx_u16 *rowh, gx_u32 r) { int h = rowh[r] / 8; return h < LINE_H + 2 ? LINE_H + 2 : h; }
 
-/* Box of cell idx. Returns 0 for a cell covered by a merge. */
-static int BoxAt(const gx_table *t, const gx_u16 *rowh, const gx_line *ln, gx_u32 idx, Rect *box) {
-  gx_u32 r = idx / t->cols, c = idx % t->cols, k; int x, y, w = 0, h = 0;
+/* Box of cell idx. ln is the table's first line; each row has its own. Returns 0 for a cell covered by a merge. */
+static int BoxAt(const gx_table *t, const gx_line *ln, gx_u32 idx, Rect *box) {
+  gx_u32 r = idx / t->cols, c = idx % t->cols, k, e; int x, w = 0; const gx_line *top, *end;
   const gx_cell *cell = &t->cells[idx];
   if (cell->flags & 1) return 0;
-  x = ln->x / 8 + 2; y = (int)(ln->y / 8) + topPad;
-  for (k = 0; k < r; k++) y += RowPx(rowh, k);
+  x = ln->x / 8 + 2;
+  top = ln + r;
+  x = top->x / 8 + 2;                                          /* rows on another page or column sit elsewhere */
   for (k = 0; k < c; k++) x += COLPX(t->colw[k]);
   for (k = c; k < c + Span(cell) && k < t->cols; k++) w += COLPX(t->colw[k]);
-  for (k = r; k < r + (cell->rowspan ? cell->rowspan : 1u) && k < t->rows; k++) h += RowPx(rowh, k);
-  box->v1 = y; box->h1 = x; box->v2 = y + h + 1; box->h2 = x + w + 1;       /* +1: neighbours share an edge */
+  e = r + (cell->rowspan ? cell->rowspan : 1u) - 1;
+  if (e >= t->rows) e = t->rows - 1;
+  end = ln + e;
+  if (end->page != top->page) end = top;
+  box->v1 = (int)(top->y / 8) + topPad; box->h1 = x;
+  box->v2 = (int)((end->y + end->height) / 8) + topPad + 1; box->h2 = x + w + 1;     /* +1: neighbours share an edge */
   return 1;
 }
 
 static int CellBox(const gx_table *t, gx_u32 idx, Rect *box) {
-  const gx_line *ln = TableLine(t); gx_u16 *rowh; int hit;
+  const gx_line *ln = TableLine(t);
   if (!ln || t->cols == 0) return 0;
-  rowh = RowHeights(t);
-  if (!rowh) return 0;
-  hit = BoxAt(t, rowh, ln, idx, box);
-  free(rowh);
-  return hit;
+  return BoxAt(t, ln, idx, box);
 }
 
 /* lines of one cell, the same width the core uses for the row height */
@@ -455,22 +457,50 @@ static int Notes(int draw, int y) {
   return h;
 }
 
+static int CellEdges(const gx_table *t, gx_u32 idx) {
+  int all = (t->flags & GX_TABLE_NOBORDER) || (gx_table_style_flags(doc, t) & GTS_NO_BORDERS) ? 0 : 15;
+  return gx_props_u8(&t->cells[idx].props, GP_BORDER, all);
+}
+
+static void DrawBoxedCell(const gx_table *t, gx_u32 k, const Rect *box) {
+  gx_story *cs = gx_common_find_story(&doc->c, t->cells[k].story_oid); int e = CellEdges(t, k);
+  if (cs) DrawCell(cs, box);
+  Shade(box, (gx_u8)gx_table_cell_shade(doc, t, k));
+  if (e == 15) FrameRect((Rect *)box);
+  else {
+    if (e & GX_EDGE_TOP) { MoveTo(box->h1, box->v1); LineTo(box->h2 - 1, box->v1); }
+    if (e & GX_EDGE_BOTTOM) { MoveTo(box->h1, box->v2 - 1); LineTo(box->h2 - 1, box->v2 - 1); }
+    if (e & GX_EDGE_LEFT) { MoveTo(box->h1, box->v1); LineTo(box->h1, box->v2 - 1); }
+    if (e & GX_EDGE_RIGHT) { MoveTo(box->h2 - 1, box->v1); LineTo(box->h2 - 1, box->v2 - 1); }
+  }
+  if (k / t->cols == 0 && (gx_table_style_flags(doc, t) & GTS_HEAVY_HEAD)) { MoveTo(box->h1, box->v2 - 2); LineTo(box->h2 - 1, box->v2 - 2); }
+}
+
 static void DrawTableBlock(const gx_line *ln) {
   gx_table *t = gx_wdoc_find_table(doc, ln->table_oid);
-  gx_u16 *rowh; gx_u32 k;
-  if (!t || t->rows == 0 || t->cols == 0) return;
-  rowh = RowHeights(t);
-  if (!rowh) return;
+  gx_u32 k, row = ln->row; const gx_line *first;
+  if (!t || t->rows == 0 || t->cols == 0 || row >= t->rows) return;
+  first = ln - row;
   SetTextFace(0);
-  for (k = 0; k < t->rows * t->cols; k++) {
-    Rect box; gx_story *cs;
-    if (!BoxAt(t, rowh, ln, k, &box)) continue;
-    cs = gx_common_find_story(&doc->c, t->cells[k].story_oid);
-    if (cs) DrawCell(cs, &box);
-    Shade(&box, gx_props_u8(&t->cells[k].props, GP_SHADING, 255));
-    if (!(t->flags & GX_TABLE_NOBORDER)) FrameRect(&box);
+  if (ln->rep) {                                  /* header rows again, above the row that starts the page */
+    gx_u32 r; int y = (int)((ln->y - ln->rep) / 8) + topPad;
+    for (r = 0; r < t->rows && (t->rowflags[r] & GX_ROW_HEADER); r++) {
+      int h = (int)(first[r].height / 8);
+      for (k = r * t->cols; k < (r + 1) * t->cols; k++) {
+        Rect box, at;
+        if (!BoxAt(t, first, k, &box)) continue;
+        at = box; at.v1 = y; at.v2 = y + h + 1; at.h1 += ln->x / 8 - first[r].x / 8; at.h2 += ln->x / 8 - first[r].x / 8;
+        DrawBoxedCell(t, k, &at);
+      }
+      y += h;
+    }
   }
-  free(rowh);
+  for (k = row * t->cols; k < (row + 1) * t->cols; k++) {
+    Rect box;
+    if (!BoxAt(t, first, k, &box)) continue;
+    DrawBoxedCell(t, k, &box);
+    if (blk && t == cellTab && row >= blkR0 && row <= blkR1 && k % t->cols >= blkC0 && k % t->cols <= blkC1) { Rect in = box; InsetRect(&in, 1, 1); InvertRect(&in); }
+  }
 }
 
 enum { tab_Insert = 360, tab_RowAbove, tab_RowBelow, tab_ColLeft, tab_ColRight, tab_DelRow, tab_DelCol, tab_Delete,
@@ -496,7 +526,7 @@ static int CellHit(int x, int y, gx_table **tout, gx_u32 *idxout) {
   gx_u32 i, k;
   for (i = 0; i < lay.nlines; i++) {
     gx_table *t; const gx_line *ln = &lay.lines[i];
-    if (!ln->table_oid) continue;
+    if (!ln->table_oid || ln->row) continue;
     t = gx_wdoc_find_table(doc, ln->table_oid);
     if (!t || t->rows == 0 || t->cols == 0) continue;
     for (k = 0; k < t->rows * t->cols; k++) {
@@ -668,7 +698,7 @@ static void RedrawAfterEdit(gx_u32 eoff, int delta) {
     if (same && !scrolled && cellTab && CellBox(cellTab, cellIdx, &b)) {
       Rect e; e.v1 = b.v1 + 1; e.h1 = b.h1 + 1; e.v2 = b.v2 - 1; e.h2 = b.h2 - 1;
       EraseRect(&e);
-      DrawCell(cellStory, &b);
+      DrawBoxedCell(cellTab, cellIdx, &b);
       caretShown = 0; InvertCaret();
     } else DrawContents();
     if (oldLines) { free(oldLines); oldLines = NULL; oldN = 0; }
@@ -718,7 +748,7 @@ static void EnterCell(gx_table *t, gx_u32 idx, int atEnd) {
   if (!cs) return;
   CaretOff();
   if (!cellStory) bodyCaret = caret;
-  cellStory = cs; cellTab = t; cellIdx = idx;
+  cellStory = cs; cellTab = t; cellIdx = idx; blk = 0;
   anchor = caret = 0;
   if (atEnd) { anchor = caret = CaretMax(); }
   StartDrawing(docWindow);
@@ -728,7 +758,7 @@ static void EnterCell(gx_table *t, gx_u32 idx, int atEnd) {
 static void ExitCell(void) {
   if (!cellStory) return;
   CaretOff();
-  cellStory = NULL; cellTab = NULL;
+  cellStory = NULL; cellTab = NULL; blk = 0;
   caret = anchor = bodyCaret;
   StartDrawing(docWindow);
   CaretOn();
@@ -865,9 +895,15 @@ static int TypeAhead(gx_u8 first, gx_u8 *out) {
   return n;
 }
 
+static void ClearBlock(void);
 static void TypeKey(int c, unsigned mods) {
   gx_u8 b; Rect r; int li, ext = (mods & 0x0200) != 0;
   if (!Editable()) return;
+  if (blk) {                                     /* a selected block of cells: Delete empties it, other keys drop it */
+    if (c == 0x7F) { ClearBlock(); return; }
+    blk = 0; StartDrawing(docWindow); DrawContents();
+    if (c == 0x1B) return;
+  }
   if (cellStory && !cellTab && c == 0x1B) { ExitCell(); StartDrawing(docWindow); DrawContents(); return; }
   if (cellStory && cellTab) {
     gx_u32 ncell = cellTab->rows * cellTab->cols;
@@ -1004,6 +1040,8 @@ static void ClickInContent(void) {
     gx_table *ht; gx_u32 hidx; Rect hb;
     if (cellStory && !cellTab && EditBox(&hb) && p.h >= hb.h1 && p.h < hb.h2 && p.v >= hb.v1 && p.v < hb.v2) ;
     else if (CellHit(p.h, p.v, &ht, &hidx)) {
+      if (painter) { PaintEdge(ht, hidx, p.h, p.v); return; }
+      BlockOff();
       if (cellStory && !cellTab) ExitCell();
       if (!(cellStory && cellTab == ht && cellIdx == hidx)) { EnterCell(ht, hidx, 0); }
     } else {
@@ -1186,6 +1224,13 @@ static void CloseDocWindow(void) {
 /* ---- menus --------------------------------------------------------------------------------- */
 
 static void InitMenus(void) {
+  InsertMenu(NewMenu(">> Cells\\N14\r"
+                     "--Select Cell\\N600\r" "--Select Row\\N601\r" "--Select Column\\N602\r" "--Select Table\\N603V\r"
+                     "--Delete Cells...\\N604\r" "--Repeat Header Row\\N605\r" "--Formula...\\N606V\r"
+                     "--Sort A to Z\\N608\r" "--Sort Z to A\\N609V\r"
+                     "--Table Style...\\N611\r" "--New Style...\\N612\r" "--Modify Style...\\N613\r" "--Delete Style...\\N614V\r"
+                     "--Border Painter\\N615\r"
+                     ".\r"), 0);
   InsertMenu(NewMenu(">> Head\\N13\r"
                      "--Edit Header\\N400\r" "--Edit Footer\\N401\r" "--Close Header/Footer\\N402V\r"
                      "--Page Number\\N403\r" "--Number Format...\\N412\r" "--Position...\\N411V\r"
@@ -1254,7 +1299,8 @@ static void InitMenus(void) {
                      "--Numbering\\N307V\r"
                      "--UPPERCASE\\N315\r"
                      "--lowercase\\N316\r"
-                     "--Title Case\\N317\r"
+                     "--Title Case\\N317V\r"
+                     "--Sort Paragraphs\\N616\r"
                      ".\r"), 0);
   InsertMenu(NewMenu(">> Font\\N5\r"
                      "--Shaston\\N280*11\r"
@@ -1560,13 +1606,21 @@ static void InsertSymbol(void) {
   if (result > 0) { gx_u8 b = (gx_u8)result; SnapLayout(); InsertBytes(&b, 1); }
 }
 
+static void BlockOff(void) { if (blk) { blk = 0; StartDrawing(docWindow); DrawContents(); } }
+
 static void DoShade(int rgb) {                               /* the cell being edited, or the paragraphs */
   gx_u8 v; int idx = -1;
   if (!Editable()) { SysBeep(); return; }
   if (rgb >= 0 && (idx = gx_common_add_color(&doc->c, (gx_u16)rgb)) < 0) { SysBeep(); return; }
   v = (gx_u8)idx;
   if (cellStory) {
-    gx_props_set(&cellTab->cells[cellIdx].props, GP_SHADING, &v, idx < 0 ? 0u : 1u);
+    gx_u32 k;
+    for (k = 0; k < cellTab->rows * cellTab->cols; k++) {
+      gx_u32 r = k / cellTab->cols, c = k % cellTab->cols;
+      if (!(blk ? r >= blkR0 && r <= blkR1 && c >= blkC0 && c <= blkC1 : k == cellIdx)) continue;
+      if (idx < 0) gx_props_del(&cellTab->cells[k].props, GP_SHADING); else gx_props_set(&cellTab->cells[k].props, GP_SHADING, &v, 1);
+    }
+    dirty = 1;
     RefreshAll();
   } else ForPars(GP_SHADING, idx < 0 ? NULL : &v, idx < 0 ? 0u : 1u, -1);
 }
@@ -1667,6 +1721,135 @@ static void AutoFit(gx_table *t) {
     t->colw[c] = (gx_u16)(best > 6000 ? 6000 : best);
   }
   FitColumns(t);
+}
+
+/* ---- table selection, sorting, formulas and styles ------------------------------------- */
+
+static void SelectBlock(int what) {            /* 0 cell, 1 row, 2 column, 3 table */
+  gx_u32 r = cellIdx / cellTab->cols, c = cellIdx % cellTab->cols;
+  CaretOff();
+  anchor = 0; caret = what ? 0 : CaretMax();
+  if (!what) { CaretOn(); return; }
+  blk = 1;
+  blkR0 = what == 1 ? r : 0; blkR1 = what == 1 ? r : cellTab->rows - 1;
+  blkC0 = what == 2 ? c : 0; blkC1 = what == 2 ? c : cellTab->cols - 1;
+  StartDrawing(docWindow); DrawContents();
+}
+
+static void ClearBlock(void) {                 /* Delete on a selected block empties its cells */
+  gx_u32 r, c;
+  CaretOff();
+  for (r = blkR0; r <= blkR1; r++) for (c = blkC0; c <= blkC1; c++) {
+    gx_story *s = gx_common_find_story(&doc->c, cellTab->cells[r * cellTab->cols + c].story_oid);
+    if (s && s->tlen > 1) gx_story_delete(s, 0, s->tlen - 1);
+  }
+  anchor = caret = 0; blk = 0; dirty = 1;
+  RefreshAll(); CaretOn();
+}
+
+static void SortCommand(int descending) {      /* the table's rows, or the selected paragraphs */
+  if (!Editable()) { SysBeep(); return; }
+  if (cellStory && cellTab) {
+    gx_table *t = cellTab; gx_u32 idx = cellIdx;
+    ExitCell(); CaretOff();
+    if (gx_table_sort_rows(doc, t, idx % t->cols, descending) != GX_OK) Ask("Nothing to sort, or merged rows are in the way.", "OK", NULL);
+    else dirty = 1;
+    RefreshAll(); EnterCell(t, idx, 0);
+    return;
+  }
+  if (cellStory) { SysBeep(); return; }
+  CaretOff();
+  if (SelLo() == SelHi() || gx_story_sort_pars(doc->body, SelLo(), SelHi() - SelLo(), descending) != GX_OK) { CaretOn(); Ask("Select two or more plain paragraphs first.", "OK", NULL); return; }
+  dirty = 1; RefreshAll(); CaretOn();
+}
+
+static void FormulaCommand(void) {
+  static char f[FIND_MAX + 1] = "=SUM(ABOVE)"; char out[32];
+  if (!AskText("Formula:", f)) return;
+  if (gx_table_formula(doc, cellTab, cellIdx, f, out) != GX_OK) { Ask("That formula cannot be worked out.", "OK", NULL); return; }
+  CaretOff();
+  if (cellStory->tlen > 1) gx_story_delete(cellStory, 0, cellStory->tlen - 1);
+  gx_story_insert(cellStory, 0, out, (gx_u32)strlen(out)); gx_story_undo_join(cellStory);
+  anchor = caret = (gx_u32)strlen(out); dirty = 1;
+  RefreshAll(); CaretOn();
+}
+
+static int ColorWord(const char *w) {          /* a style colour by name; -1 none, -2 unknown */
+  static const char *names[] = {"gray", "yellow", "blue", "green", "pink"};
+  static const int rgb[] = {0x777, 0xFF0, 0x07F, 0x0F0, 0xF7F}; int i;
+  if (!strcmp(w, "none")) return -1;
+  for (i = 0; i < 5; i++) if (!strcmp(w, names[i])) return gx_common_add_color(&doc->c, (gx_u16)rgb[i]);
+  return -2;
+}
+
+static void StyleCommand(int what) {           /* 0 apply, 1 new, 2 modify, 3 delete */
+  static char name[FIND_MAX + 1] = "Banded", look[FIND_MAX + 1] = "gray yellow h";
+  static const char *prompt[] = {"Plain, Header, Banded, Open...", "Name of the new style:", "Style to change:", "Style to delete:"};
+  char head[12], band[12], flag[4]; int hc, bc, fl, id;
+  if (!Editable()) return;
+  if (what == 0 && !(cellStory && cellTab)) { Ask("Click in a table cell first.", "OK", NULL); return; }
+  gx_table_builtin_styles(doc);
+  if (!AskText(prompt[what], name)) return;
+  if (what == 1 || what == 2) {
+    if ((what == 1) != (gx_table_style_id(doc, name) < 0)) { Ask(what == 1 ? "That name is taken." : "No style of that name.", "OK", NULL); return; }
+    if (!AskText("Header, band colour, h/o:", look)) return;
+    head[0] = band[0] = flag[0] = 0;
+    sscanf(look, "%11s %11s %3s", head, band, flag);
+    hc = ColorWord(head); bc = ColorWord(band);
+    if (hc == -2 || bc == -2) { Ask("Colours: none gray yellow blue green pink.", "OK", NULL); return; }
+    fl = (strchr(flag, 'h') ? GTS_HEAVY_HEAD : 0) | (strchr(flag, 'o') ? GTS_NO_BORDERS : 0);
+    if (what == 1) gx_table_new_style(doc, name, hc, bc, fl); else gx_table_set_style(doc, name, hc, bc, fl);
+  } else if ((id = gx_table_style_id(doc, name)) < 0) { Ask("No style of that name.", "OK", NULL); return; }
+  else if (what == 3) gx_table_delete_style(doc, name);
+  else {
+    gx_u32 k;
+    cellTab->style = (gx_u8)id;
+    if (gx_table_style_flags(doc, cellTab) & GTS_HEAVY_HEAD) for (k = 0; k < cellTab->cols; k++) {   /* header text goes bold */
+      gx_story *s = gx_common_find_story(&doc->c, cellTab->cells[k].story_oid); gx_u8 b = GF_BOLD;
+      if (s && s->tlen > 1) gx_story_format(s, 0, s->tlen - 1, GP_FACE, &b, 1);
+    }
+  }
+  dirty = 1; CaretOff(); RefreshAll(); CaretOn();
+}
+
+static void CellsCommand(int item) {
+  gx_table *t = cellTab; gx_u32 r;
+  if (item == 608 || item == 609) { SortCommand(item == 609); return; }
+  if (item >= 612 && item <= 614) { StyleCommand(item - 611); return; }
+  if (item == 611) { StyleCommand(0); return; }
+  if (item == 615) { painter = !painter; CheckMItem(painter, 615); return; }
+  if (!Editable() || !cellStory || !t) { Ask("Click in a table cell first.", "OK", NULL); return; }
+  switch (item) {
+    case 600: case 601: case 602: case 603: BlockOff(); SelectBlock(item - 600); break;
+    case 604: {                                /* Delete Cells: the ones after it close up */
+      static char how[FIND_MAX + 1] = "l"; gx_u32 idx = cellIdx;
+      if (!AskText("Shift cells left (l) or up (u):", how)) return;
+      ExitCell(); CaretOff();
+      if (gx_table_delete_cell(doc, t, idx, how[0] == 'u' || how[0] == 'U') != GX_OK) Ask("Split the merged cells first.", "OK", NULL); else dirty = 1;
+      RefreshAll(); EnterCell(t, gx_table_anchor(t, idx), 1);
+      break; }
+    case 605:                                  /* header rows are the top ones, up to the caret's row */
+      r = cellIdx / t->cols;
+      { gx_u32 k, on = !(t->rowflags[r] & GX_ROW_HEADER);
+        for (k = 0; k < t->rows; k++) t->rowflags[k] = (gx_u8)((t->rowflags[k] & ~GX_ROW_HEADER) | ((k < r || (on && k == r)) ? GX_ROW_HEADER : 0)); }
+      dirty = 1; CaretOff(); RefreshAll(); CaretOn();
+      break;
+    case 606: FormulaCommand(); break;
+    default: break;
+  }
+}
+
+/* Border Painter: a click near an edge of a cell draws or removes that edge. */
+static void PaintEdge(gx_table *t, gx_u32 idx, int x, int y) {
+  Rect b; int e, best, d, edge = GX_EDGE_TOP; gx_u8 v;
+  if (!CellBox(t, idx, &b)) return;
+  best = y - b.v1;
+  d = b.v2 - y; if (d < best) { best = d; edge = GX_EDGE_BOTTOM; }
+  d = x - b.h1; if (d / 2 < best) { best = d / 2; edge = GX_EDGE_LEFT; }     /* 640 mode: pixels are half as wide */
+  d = b.h2 - x; if (d / 2 < best) { edge = GX_EDGE_RIGHT; }
+  e = CellEdges(t, idx) ^ edge; v = (gx_u8)e;
+  gx_props_set(&t->cells[idx].props, GP_BORDER, &v, 1);
+  dirty = 1; CaretOff(); StartDrawing(docWindow); DrawContents(); CaretOn();
 }
 
 static void TableCommand(int item) {
@@ -2211,7 +2394,10 @@ static void HandleMenu(int item) {
     case 251:        DoCut(); break;
     case 252:        DoCopy(); break;
     case 253:        DoPaste(); break;
-    case 254:        DeleteSelection(); break;
+    case 254:        if (blk) ClearBlock(); else DeleteSelection(); break;
+    case 600: case 601: case 602: case 603: case 604: case 605: case 606: case 608: case 609:
+    case 611: case 612: case 613: case 614: case 615: CellsCommand(item); break;
+    case 616:        SortCommand(0); break;
     case 260:        DoSelectAll(); break;
     case 261:        DoSave(); break;
     case 263:        if (DoNew()) ShowDocument(); break;

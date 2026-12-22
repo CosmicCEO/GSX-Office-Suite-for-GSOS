@@ -1,6 +1,7 @@
 /* Table editing, list numbers and counts for GSX-Write. A merged cell keeps the cells it covers (flag bit 0),
  * so their text comes back when it is split. */
 #include "gsx_doc.h"
+#include <stdlib.h>
 #include <string.h>
 
 static gx_u32 span(const gx_cell *c) { return c->colspan ? c->colspan : 1u; }
@@ -162,4 +163,99 @@ void gx_wdoc_counts(const gx_wdoc *d, gx_u32 *words, gx_u32 *chars, gx_u32 *pars
     }
   }
   *words = w; *chars = ch; *pars = p;
+}
+
+/* ---- sorting rows, deleting single cells ------------------------------------------------ */
+static gx_u32 header_rows(const gx_table *t) { gx_u32 r = 0; while (r < t->rows && (t->rowflags[r] & GX_ROW_HEADER)) r++; return r; }
+
+static int cell_compare(const gx_wdoc *d, const gx_table *t, gx_u32 a, gx_u32 b) {
+  const gx_story *x = gx_common_find_story(&d->c, t->cells[a].story_oid), *y = gx_common_find_story(&d->c, t->cells[b].story_oid);
+  return gx_text_compare(x ? x->text : NULL, x ? x->tlen - 1 : 0, y ? y->text : NULL, y ? y->tlen - 1 : 0);
+}
+
+int gx_table_sort_rows(gx_wdoc *d, gx_table *t, gx_u32 col, int descending) {
+  gx_u32 r, j, cols = t->cols, top = header_rows(t);
+  gx_cell *row;
+  if (col >= cols || top + 2 > t->rows) return GX_E_FORMAT;
+  for (r = 0; r < t->rows * cols; r++) if (rspan(&t->cells[r]) > 1) return GX_E_FORMAT;   /* rows tied by a merge cannot move */
+  row = (gx_cell *)gx_alloc(cols * (gx_u32)sizeof(gx_cell));
+  if (!row) return GX_E_NOMEM;
+  for (r = top + 1; r < t->rows; r++) {                          /* stable insertion sort, rows in place */
+    for (j = r; j > top; j--) {
+      int c = cell_compare(d, t, (j - 1) * cols + col, j * cols + col); gx_u16 h; gx_u8 f;
+      if (descending ? c >= 0 : c <= 0) break;
+      memcpy(row, t->cells + (j - 1) * cols, cols * sizeof(gx_cell));
+      memcpy(t->cells + (j - 1) * cols, t->cells + j * cols, cols * sizeof(gx_cell));
+      memcpy(t->cells + j * cols, row, cols * sizeof(gx_cell));
+      h = t->rowh[j - 1]; t->rowh[j - 1] = t->rowh[j]; t->rowh[j] = h;
+      f = t->rowflags[j - 1]; t->rowflags[j - 1] = t->rowflags[j]; t->rowflags[j] = f;
+    }
+  }
+  gx_free(row); return GX_OK;
+}
+
+int gx_table_delete_cell(gx_wdoc *d, gx_table *t, gx_u32 idx, int up) {
+  gx_u32 r = idx / t->cols, c = idx % t->cols, i, n = up ? t->rows - r : t->cols - c, step = up ? t->cols : 1u;
+  gx_cell gone; gx_story *s;
+  if (idx >= t->rows * t->cols) return GX_E_FORMAT;
+  for (i = 0; i < n; i++) { const gx_cell *x = &t->cells[idx + i * step]; if ((x->flags & 1) || span(x) > 1 || rspan(x) > 1) return GX_E_LIMIT; }
+  gone = t->cells[idx];
+  for (i = 0; i + 1 < n; i++) t->cells[idx + i * step] = t->cells[idx + (i + 1) * step];
+  s = gx_common_find_story(&d->c, gone.story_oid);
+  if (s && s->tlen > 1) gx_story_delete(s, 0, s->tlen - 1);
+  gx_props_free(&gone.props); memset(&gone.props, 0, sizeof gone.props);
+  t->cells[idx + (n - 1) * step] = gone;
+  return GX_OK;
+}
+
+/* ---- table styles: entries of kind GS_TABLE; a table names one by id (0 = none) ------------ */
+static int prop_color(gx_props *p, gx_u8 id, int color) {
+  gx_u8 v = (gx_u8)color;
+  if (color < 0) { gx_props_del(p, id); return GX_OK; }
+  return gx_props_set(p, id, &v, 1);
+}
+int gx_table_style_id(const gx_wdoc *d, const char *name) {
+  gx_u32 i;
+  for (i = 0; i < d->c.nstyles; i++) if (d->c.styles[i].kind == GS_TABLE && !strcmp(d->c.styles[i].name, name)) return d->c.styles[i].id;
+  return -1;
+}
+int gx_table_set_style(gx_wdoc *d, const char *name, int head, int band, int flags) {
+  int id = gx_table_style_id(d, name); gx_style *st; gx_u8 f = (gx_u8)flags;
+  if (id < 0 || !(st = gx_common_style(&d->c, (gx_u8)id))) return GX_E_FORMAT;
+  if (prop_color(&st->props, GP_SHADING, head) || prop_color(&st->props, GP_TBL_BAND, band) || gx_props_set(&st->props, GP_TBL_FLAGS, &f, 1)) return GX_E_NOMEM;
+  return GX_OK;
+}
+int gx_table_new_style(gx_wdoc *d, const char *name, int head, int band, int flags) {
+  int id;
+  if (!*name || gx_table_style_id(d, name) >= 0) return -1;
+  id = gx_common_add_style(&d->c, GS_TABLE, name, 255);
+  if (id < 0 || gx_table_set_style(d, name, head, band, flags)) return -1;
+  return id;
+}
+int gx_table_delete_style(gx_wdoc *d, const char *name) {
+  int id = gx_table_style_id(d, name); gx_u32 i;
+  if (id < 0) return GX_E_FORMAT;
+  for (i = 0; i < d->ntables; i++) if (d->tables[i]->style == (gx_u8)id) d->tables[i]->style = 0;
+  return gx_common_remove_style(&d->c, (gx_u8)id);
+}
+void gx_table_builtin_styles(gx_wdoc *d) {
+  int gray = gx_common_add_color(&d->c, 0x0777), yellow = gx_common_add_color(&d->c, 0x0FF7);
+  gx_table_new_style(d, "Plain", -1, -1, 0);
+  gx_table_new_style(d, "Header", gray, -1, GTS_HEAVY_HEAD);
+  gx_table_new_style(d, "Banded", gray, yellow, GTS_HEAVY_HEAD);
+  gx_table_new_style(d, "Open", -1, -1, GTS_HEAVY_HEAD | GTS_NO_BORDERS);
+}
+static const gx_style *table_style(const gx_wdoc *d, const gx_table *t) {
+  const gx_style *st = t->style ? gx_common_style(&d->c, t->style) : NULL;
+  return st && st->kind == GS_TABLE ? st : NULL;
+}
+int gx_table_cell_shade(const gx_wdoc *d, const gx_table *t, gx_u32 idx) {
+  int own = gx_props_u8(&t->cells[idx].props, GP_SHADING, 255); const gx_style *st = table_style(d, t); gx_u32 r = idx / t->cols;
+  if (own != 255 || !st) return own;
+  if (!r) return gx_props_u8(&st->props, GP_SHADING, 255);
+  return r & 1 ? 255 : gx_props_u8(&st->props, GP_TBL_BAND, 255);
+}
+int gx_table_style_flags(const gx_wdoc *d, const gx_table *t) {
+  const gx_style *st = table_style(d, t);
+  return st ? gx_props_u8(&st->props, GP_TBL_FLAGS, 0) : 0;
 }
