@@ -1050,7 +1050,7 @@ static void HandleMenu(int item) {
     case edit_Undo:    Undo(); break;
     case file_Close:   EndShow(); if (MayDiscard()) { CloseEditWindow(); FreeDeck(); } break;
     case file_Quit:    if (MayDiscard()) done = 1; break;
-    case apple_About:  message = "GSX-Slides 0.4 - part of the GSX Office Suite (MIT)."; ShowDeck(); message = NULL; break;
+    case apple_About:  message = "GSX-Slides 0.5 - part of the GSX Office Suite (MIT)."; ShowDeck(); message = NULL; break;
     default: break;
   }
   HiliteMenu(0, menu);

@@ -1905,7 +1905,7 @@ static void HandleMenu(int item) {
     case file_Quit:  if (ConfirmClose()) done = 1; break;
     case 264:        DoRedo(); break;
     case apple_About:
-      SetDocText("GSX-Write 0.4 - part of the GSX Office Suite (MIT).", 1);
+      SetDocText("GSX-Write 0.5 - part of the GSX Office Suite (MIT).", 1);
       OpenDocWindow();
       if (docWindow) { StartDrawing(docWindow); DrawContents(); }
       break;

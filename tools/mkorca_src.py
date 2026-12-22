@@ -24,7 +24,7 @@ def pname(fn):
 
 SEGS = {"gsx_base": "GXBASE", "gsx_story": "GXSTORY", "gsx_common": "GXCOMMON", "gsx_word": "GXWORD",
         "gsx_layout": "GXLAYOUT", "gsx_grid": "GXGRID", "gsx_formula": "GXFORMULA", "gsx_func": "GXFUNC", "gsx_funcb": "GXFUNCB", "gsx_table": "GXTABLE", "gsx_edit": "GXEDIT", "gsx_deck": "GXDECK", "gsxsmoke": "GXSMOKE", "gsxview": "GXVIEW", "gsxgrid": "GXGRIDUI", "gsxslides": "GXSLIDES", "gsxoffice": "GXOFFICE", "test_word": "GXTWORD", "test_grid": "GXTGRID", "test_deck": "GXTDECK", "test_layout_update": "GXTLAYUP"}
-SPLIT = {"gsx_grid": 2, "gsx_formula": 2}      # object code per file is ~50-60 KB; a segment may not pass 64 KB
+SPLIT = {"gsx_grid": 2, "gsx_formula": 2, "test_grid": 2}      # object code per file is ~50-60 KB; a segment may not pass 64 KB
 
 
 def add_segments(stem, text):
