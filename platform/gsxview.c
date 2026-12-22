@@ -168,6 +168,12 @@ static int Notes(int draw, int y);
 static void DrawRuler(void);
 static int CellBox(const gx_table *t, gx_u32 idx, Rect *box);
 
+/* StartDrawing leaves the document's port origin at the scroll position. The Window Manager must find it at
+ * (0,0): otherwise it computes visRgn and scrolls in the wrong place and the document stops drawing. */
+static void Park(void) { if (docWindow) { StartDrawing(docWindow); SetOrigin(0, 0); } }
+static void ScrollTo(int x, int y) { Park(); SetContentOrigin(x, y, docWindow); StartDrawing(docWindow); }
+static void DataSize(void) { if (docWindow) { Park(); SetDataSize(DOCW, docH, docWindow); StartDrawing(docWindow); } }
+
 /* Flow the lines into pages and tell the window the size. */
 static void FinishLayout(void) {
   gx_layout nl; gx_pages np; gx_u32 i; int w = 0, h;
@@ -179,7 +185,7 @@ static void FinishLayout(void) {
   for (i = 0; i < pages.n; i++) if ((int)(pages.p[i].w / 8) > w) w = (int)(pages.p[i].w / 8);
   w += 8;
   h = (int)((pages.p[pages.n - 1].y + pages.p[pages.n - 1].h) / 8) + 4 + topPad + Notes(0, 0);
-  if (h != docH || w != docW) { docH = h; docW = w; if (docWindow) SetDataSize(DOCW, docH, docWindow); }
+  if (h != docH || w != docW) { docH = h; docW = w; DataSize(); }
 }
 
 static void DropLayout(void) {
@@ -716,7 +722,7 @@ static int EnsureCaretVisible(void) {          /* returns 1 if the window scroll
   if (newY < 0) newY = 0;
   if (newX < 0) newX = 0;
   if (newY == vis.v1 && newX == vis.h1) return 0;
-  SetContentOrigin(newX, newY, docWindow);
+  ScrollTo(newX, newY);
   return 1;
 }
 
@@ -1329,6 +1335,14 @@ static void DrawContents(void) {
   InvertCaret();                       /* the caret is part of every full repaint */
 }
 
+/* The window's update proc. An update may cover only a strip (after a scroll), so it must leave the caret as
+ * it found it: drawing it when it was off would set the flag while the caret shows only inside the strip. */
+static void UpdateContents(void) {
+  int was = caretShown;
+  DrawContents();
+  if (!was) InvertCaret();
+}
+
 static void OpenDocWindow(void) {
   static ParamList wp;
   if (docWindow) return;
@@ -1343,7 +1357,7 @@ static void OpenDocWindow(void) {
   wp.wPlane = (GrafPortPtr)topMost;
   docWindow = NewWindow(&wp);
   if (docWindow) {
-    SetContentDraw((VoidProcPtr)DrawContents, docWindow);
+    SetContentDraw((VoidProcPtr)UpdateContents, docWindow);
     StartDrawing(docWindow);
     LayoutDocument();
   }
@@ -1662,8 +1676,8 @@ static void Rezoom(int percent) {
   zoom = percent; gx_layout_zoom = (gx_u16)percent;
   if (!docWindow) return;
   memset(wkey, 0, sizeof wkey); curFont = -1;                /* the widths cache is by point size: measure again */
-  SetContentOrigin(0, 0, docWindow);
-  SetDataSize(DOCW, docH, docWindow);
+  ScrollTo(0, 0);
+  DataSize();
   CaretOff(); InvalFace(); StartDrawing(docWindow);
   LayoutDocument();
   StartDrawing(docWindow); DrawContents();
@@ -1672,7 +1686,7 @@ static void Rezoom(int percent) {
 static void ToggleRuler(void) {
   topPad = topPad ? 0 : RULER_H;
   if (!docWindow) return;
-  SetContentOrigin(0, 0, docWindow);
+  ScrollTo(0, 0);
   Rezoom(zoom);
 }
 
@@ -1732,6 +1746,7 @@ static void InsertSymbol(void) {
   wp.wDataH = 92; wp.wDataW = 328; wp.wMaxH = 92; wp.wMaxW = 328;
   wp.wPosition.v1 = 50; wp.wPosition.h1 = 150; wp.wPosition.v2 = 142; wp.wPosition.h2 = 478;
   wp.wPlane = (GrafPortPtr)topMost;
+  Park();
   win = NewWindow(&wp);
   if (!win) return;
   SetContentDraw((VoidProcPtr)SymContents, win);
@@ -1826,6 +1841,17 @@ static void DoCase(int mode) {
 
 #define MAX_TCOLS 8
 #define MAX_TROWS 40
+/* Scroll a new table into view: all of it, or from its first row when it is taller than the window. */
+static void ShowTable(const gx_table *t) {
+  Rect vis, a, z; int y, top;
+  if (!CellBox(t, 0, &a) || !CellBox(t, (t->rows - 1) * t->cols, &z)) return;
+  StartDrawing(docWindow); GetPortRect(&vis);
+  if (z.v2 <= vis.v2) return;
+  y = z.v2 - (vis.v2 - vis.v1); top = a.v1 - topPad - 4;
+  if (y > top) y = top;
+  if (y > vis.v1) ScrollTo(vis.h1, y);
+}
+
 static void InsertTable(void) {
   static char size[FIND_MAX + 1] = "3x2"; const char *p = size; int cols = 0, rows = 0; gx_table *t; gx_u32 at;
   if (!Editable() || cellStory) { SysBeep(); return; }
@@ -1840,6 +1866,7 @@ static void InsertTable(void) {
   if (!t) { SysBeep(); return; }
   RefreshAll();
   EnterCell(t, 0, 0);
+  ShowTable(t);
 }
 
 /* keep a table inside the page after a column was added */
@@ -2061,6 +2088,7 @@ static int SaveAs(void) {
   static char defname[] = "\pUntitled";
   char path[130]; int n;
   if (!Editable()) return 0;
+  Park();
   SFPutFile(100, 50, (Pointer)prompt, (Pointer)defname, 15, &reply);
   if (!reply.good) return 0;
   n = (unsigned char)reply.fullPathname[0];
@@ -2116,6 +2144,7 @@ static int Ask(const char *msg, const char *yes, const char *other) {
   wp.wDataH = 70; wp.wDataW = 320; wp.wMaxH = 70; wp.wMaxW = 320;
   wp.wPosition.v1 = 60; wp.wPosition.h1 = 150; wp.wPosition.v2 = 138; wp.wPosition.h2 = 480;
   wp.wPlane = (GrafPortPtr)topMost;
+  Park();
   askWin = NewWindow(&wp);
   if (!askWin) return 0;
   SetContentDraw((VoidProcPtr)AskContents, askWin);
@@ -2180,6 +2209,7 @@ static int AskText(const char *prompt, char *buf) {
   wp.wDataH = 70; wp.wDataW = 320; wp.wMaxH = 70; wp.wMaxW = 320;
   wp.wPosition.v1 = 60; wp.wPosition.h1 = 150; wp.wPosition.v2 = 138; wp.wPosition.h2 = 480;
   wp.wPlane = (GrafPortPtr)topMost;
+  Park();
   win = NewWindow(&wp);
   if (!win) return 0;
   SetContentDraw((VoidProcPtr)TextContents, win);
@@ -2261,6 +2291,7 @@ static int OpenWithDialog(void) {
   static char prompt[] = "\pOpen a GSX Word file:";
   char path[130]; int n;
   if (!ConfirmClose()) return 0;
+  Park();
   SFGetFile(100, 50, (Pointer)prompt, NULL, NULL, &reply);
   if (!reply.good) return 0;
   n = (unsigned char)reply.fullPathname[0];
@@ -2299,7 +2330,7 @@ static void EditHF(gx_u32 page, int footer) {
     Rect vis; GetPortRect(&vis);
     if (b.v1 < vis.v1 + topPad || b.v2 > vis.v2) {
       int y = b.v1 - topPad - (footer ? vis.v2 - vis.v1 - 30 : 4);
-      SetContentOrigin(vis.h1, y < 0 ? 0 : y, docWindow);
+      ScrollTo(vis.h1, y < 0 ? 0 : y);
     }
   }
   Repaint();
@@ -2546,6 +2577,7 @@ static int Pick(void) {
   wp.wPosition.v1 = 30; wp.wPosition.h1 = 80; wp.wPosition.v2 = 30 + high; wp.wPosition.h2 = 560;
   wp.wPlane = (GrafPortPtr)topMost;
   CaretOff();
+  Park();
   win = NewWindow(&wp);
   if (!win) return -1;
   SetContentDraw((VoidProcPtr)PickContents, win);
@@ -2980,6 +3012,7 @@ static void NewFromTemplate(void) {
   if (k == 3) { PersonalTemplates(); return; }
   if (!ConfirmClose()) return;
   if (k < 3) { UseTemplate(gx_wdoc_template(k)); return; }
+  Park();
   SFGetFile(100, 50, (Pointer)prompt, NULL, NULL, &reply);
   if (!reply.good) return;
   n = (unsigned char)reply.fullPathname[0];
@@ -3152,6 +3185,7 @@ int main(void) {
   OpenDocWindow();
   done = 0;
   do {
+    Park();
     event = TaskMaster(0x076E, &lastEvent);
     if (topPad && docWindow && Editable()) {        /* a scroll moves only the pixels: redraw the ruler */
       Rect vis; StartDrawing(docWindow); GetPortRect(&vis);
