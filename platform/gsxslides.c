@@ -8,9 +8,10 @@
  * Cut, Copy and Paste act on the selected text, else the selected object, else the slide.
  * Show (Apple-G from the start, Apple-R from this slide): Space / Return / Right / Down = next,
  * Left / Up / Delete = previous, Esc or Q ends. Design: footer, slide numbers, dark background, Notes Page.
- * Table boxes keep plain text: Tab starts the next cell, Return the next row. File > Import Outline reads a text file.
+ * Table boxes keep plain cell text: Tab starts the next cell, Return the next row. File > Import Outline reads a text file.
+ * Views: Normal, Slide Sorter, Slide Master (master, layouts, notes and handout masters), Notes Page.
  * Undo and redo: text in the box being edited first, then saved copies of the whole deck (one per box visit).
- * Not yet: images, text formatting in tables, rotating, grouping.
+ * Not yet: images, character formatting in tables, rotating, grouping.
  *
  * Same program shape as gsxview.c and gsxgrid.c. */
 
@@ -64,7 +65,6 @@
 #define dsn_Dark     342
 #define dsn_Notes    343
 #define file_Outline 344
-#define tab_Column   345
 #define OUTLINE_MAX  8000
 #define tran_Kind    310      /* 310 + GT_xxx */
 #define edit_Redo    266
@@ -90,7 +90,57 @@
 #define par_Bullets  394
 #define par_Numbers  395
 #define CLIP_MAX     8000
-#define tran_Dir     320      /* 320 + direction */
+#define file_Props   400
+#define edit_Special 401
+#define view_Normal  402
+#define view_Sorter  403
+#define view_Master  404
+#define slide_Layout 405
+#define slide_Hide   406
+#define slide_Reset  407
+#define slide_Layouts 408
+#define ins_Draw     409
+#define ins_Symbol   410
+#define ins_Link     411
+#define ins_Holder   412
+#define txt_Effects  413
+#define txt_Case     414
+#define txt_Clear    415
+#define txt_Font2    416
+#define par_Justify  417
+#define par_Deeper   418
+#define par_Shallower 419
+#define par_Options  420
+#define par_Tabs     421
+#define box_Options  422
+#define arr_Align    423
+#define tbl_Style    430      /* the table commands run on from here */
+#define tbl_Options  431
+#define tbl_RowAbove 432
+#define tbl_RowBelow 433
+#define tbl_ColLeft  434
+#define tbl_ColRight 435
+#define tbl_DelRow   436
+#define tbl_DelCol   437
+#define tbl_Merge    438
+#define tbl_Split    439
+#define tbl_DistRows 440
+#define tbl_DistCols 441
+#define tbl_Size     442
+#define tbl_Cell     443
+#define dsn_Theme    450
+#define dsn_Variant  451
+#define dsn_Colors   452
+#define dsn_Fonts    453
+#define dsn_Effects  454
+#define dsn_BgStyle  455
+#define dsn_Format   456
+#define dsn_HideArt  457
+#define dsn_Size     458
+#define dsn_Handout  459
+#define tran_Options 460
+#define tran_Timing  461
+#define tran_All     462
 
 #define SAMPLE_PATH ":GSX.OFFICE:SAMPLES:INTRO"
 #define MAX_FILE    60000L
@@ -98,7 +148,6 @@
 #define LIST_W      168
 #define TEXT_LINE   11
 #define FIND_MAX    40
-#define MAX_LINES   48
 
 static int done;
 static WmTaskRec lastEvent;
@@ -127,19 +176,43 @@ static int pendFace = -1;               /* style chosen with nothing selected: f
 static gx_deck *clip = NULL;            /* the copied slide or object */
 static int clipIsSlide = 0;
 static int viewPct = 40;                /* document points to screen points, percent, for the slide being drawn */
+static Rect page;                       /* the slide rectangle being drawn: table rows and margins scale with it */
+static gx_mview mview;                  /* open while the Slide Master view shows */
+static gx_u32 savedCur = 0;             /* the slide to come back to from it */
+static int sorter = 0, drawTable = 0;
+static gx_u32 selMask[2];               /* objects picked along with selBox (Shift-click) */
+static int textHigh = 0;                /* height of the text last laid out, pixels */
+static gx_story *clipText = NULL;       /* the last copied text, with its formatting */
+static int textNewer = 0;               /* it was copied after the last object or slide */
+
+static void LeaveMaster(void);
+static void EffStale(void);
+#define SORT_COLS 4
+#define SORT_ROWS 3
+static void SetView(int how);
+static void Picked(gx_u32 *m);
+static void ToggleSel(int k);
+static void DrawSorter(void);
+static void SorterClick(Point p, int clicks);
+static void DrawTableDrag(Point from);
+static void HideSlide(void);
+static void SlideCommand(int item);
+static void Level(int dir);
+static void FitShape(gx_box *b);
+static void Clipboard(int op);
+static void Fit(const Rect *space, Rect *at);
 
 static const char *transName[] = { "none", "Cut", "Fade", "Wipe", "Push", "Cover", "Uncover", "Split", "Blinds" };
-static const char *dirName[] = { "left", "right", "up", "down" };
 
 /* ---- document ----------------------------------------------------------------------------- */
 
 static gx_hist hist;                    /* undo and redo */
 static int textMarked = 0;              /* this visit to a box already has its undo step */
 
-static void Reset(void) { cur = 0; top = 0; editBox = -1; selBox = -1; caret = 0; anchor = 0; dirty = 0; message = NULL; }
+static void Reset(void) { sorter = 0; drawTable = 0; selMask[0] = selMask[1] = 0; cur = 0; top = 0; editBox = -1; selBox = -1; caret = 0; anchor = 0; dirty = 0; message = NULL; }
 
 static void FreeDeck(void) {
-  if (deck) { gx_deck_free(deck); deck = NULL; }
+  if (deck) { if (mview.open) gx_deck_mv_close(deck, &mview); gx_deck_free(deck); deck = NULL; }
   curPath[0] = 0;
   gx_hist_clear(&hist);
   Reset();
@@ -147,7 +220,7 @@ static void FreeDeck(void) {
 
 static void Mark(void) {                       /* call before changing the deck */
   gx_wbuf w;
-  if (!deck) return;
+  if (!deck || mview.open) return;       /* the master view is one undo step, taken on the way in */
   gx_wb_init(&w);
   if (gx_deck_save(deck, &w) != 0 || w.err) { gx_wb_free(&w); SysBeep(); return; }
   gx_hist_mark(&hist, &w, cur);
@@ -238,51 +311,155 @@ static void BoxRect(const gx_box *b, const Rect *dst, Rect *r) {
   r->h2 = MapX((long)b->x + b->w, dst); r->v2 = MapY((long)b->y + b->h, dst);
 }
 
-/* ---- tables: plain text, one "line" per cell, columns of equal width, a row per paragraph ------ */
+/* the text scale of a slide drawn into dst: the larger editor and show pictures take the larger type */
+static int ZoomFor(const Rect *dst) {
+  long pct = dst->v2 - dst->v1 >= 170 ? 50 : 40;
+  pct = pct * 4320L / (long)deck->sh;
+  return pct < 10 ? 10 : pct > 100 ? 100 : (int)pct;
+}
+
+static void PenColor(int n) { if (n == 0) SetSolidPenPat(0); else Dither(n); }
+
+/* two colours mixed: a checker of pixels */
+static void Mix(int a, int b) {
+  static unsigned char pat[32]; int i;
+  for (i = 0; i < 32; i++) pat[i] = (unsigned char)((i >> 3) & 1 ? (b << 4) | a : (a << 4) | b);
+  SetPenPat((Pointer)pat);
+}
+
+static int plainCell = 0;                   /* text in a filled table cell goes straight on the fill */
+static int onBg = 0, onDark = 0;            /* what is behind the slide being drawn: not white; dark */
+
+static int DarkIndex(int c) {
+  gx_u16 rgb;
+  if (c < 0) return 0;
+  rgb = qdRgb[c];
+  return (int)((rgb >> 8) & 15) * 3 + (int)((rgb >> 4) & 15) * 6 + (int)(rgb & 15) < 70;
+}
+
+/* Is the background of slide i dark: the edit marks and the caret are then white. */
+static int Dark(void) {
+  gx_bg bg;
+  if (!deck || cur >= deck->nslides) return 0;
+  gx_deck_bg_get(deck, mview.open ? NULL : &deck->slides[cur], &bg);
+  return DarkIndex(QDColor(bg.c1, 15));
+}
+
+static void PaintBackground(const gx_slide *s, const Rect *dst) {
+  gx_bg bg; int a, b, i;
+  gx_deck_bg_get(deck, s, &bg);
+  a = QDColor(bg.c1, 15); b = QDColor(bg.c2, 15);
+  onDark = DarkIndex(a);
+  onBg = !(bg.kind == GFILL_SOLID && a == 15);
+  if (!onBg) { EraseRect(dst); return; }
+  if (bg.kind == GFILL_GRADIENT) {
+    Rect r = *dst; int h = dst->v2 - dst->v1;
+    for (i = 0; i < 8; i++) {
+      r.v1 = dst->v1 + (int)((long)h * i / 8); r.v2 = dst->v1 + (int)((long)h * (i + 1) / 8);
+      if (i < 3) PenColor(a); else if (i < 5) Mix(a, b); else PenColor(b);
+      PaintRect(&r);
+    }
+  } else {
+    if (bg.kind == GFILL_PATTERN) Mix(a, b); else PenColor(a);
+    PaintRect(dst);
+  }
+  SetSolidPenPat(0);
+}
+
+/* one run of text over whatever the slide has behind it */
+static void SRun(const char *buf, int n, gx_u8 face, int fg, int bg) {
+  Point a, b; Rect r; static FontInfoRecord fi;
+  if (!onBg) { DrawRun(buf, n, face, fg, bg); return; }
+  if ((!onDark && !plainCell) || bg != 15) {        /* black text is unreadable on a dither: a light tinted slide gives each run a white patch */
+    GetPen(&a); GetFontInfo(&fi);
+    SetRect(&r, a.h, a.v - fi.ascent, a.h + TextW(buf, n), a.v + fi.descent);
+    SetSolidPenPat(15); PaintRect(&r); SetSolidPenPat(0);
+    DrawRun(buf, n, face, fg, bg);
+    return;
+  }
+  SetTextMode(modeForeCopy);
+  SetForeColor(onDark ? 3 : 0);
+  SetSolidPenPat(onDark ? 15 : 0);                 /* underline and strike */
+  DrawRun(buf, n, face, 0, 15);
+  if (onDark && fg != 0 && fg != 15) {
+    GetPen(&b); GetFontInfo(&fi);
+    SetRect(&r, a.h, a.v - fi.ascent, b.h, a.v + fi.descent);
+    SetPenMode(modeBIC); Dither(15 - fg); PaintRect(&r); SetPenMode(modeCopy);
+  }
+  SetSolidPenPat(0); SetForeColor(0); SetTextMode(modeCopy);
+}
+static void SText(const char *s, int n) { UseFont(0, 0); SRun(s, n, 0, 0, 15); }
+
+/* ---- tables: the text is a story (row per paragraph, tabs between cells); one TLine per cell ---- */
 
 #define TEXT_LINE   11
-#define MAX_LINES   48
-typedef struct { gx_u32 start, end; int x, y, rx; } TLine;   /* bytes [start, end) at (x, baseline y); rx: the cell's right edge */
-static TLine lines[MAX_LINES];
+#define MAX_CELLS   (GX_DT_ROWS * GX_DT_COLS)
+typedef struct { gx_u32 start, end; int x, y; Rect r; gx_u8 row, col, covered, bold; } TLine;   /* bytes [start, end) at (x, baseline y) in cell r */
+static TLine lines[MAX_CELLS];
 static int nlines, ncols;
+static gx_dtab dt;                          /* of the table last wrapped */
 
-static int ByteW(gx_u8 c) { return c >= 32 && c < 127 ? CharWidth((int)c) : 0; }
+static int ByteW(gx_u8 c) { return c >= 32 && c != 127 ? CharWidth((int)c) : 0; }
 static int SpanW(const gx_u8 *t, gx_u32 a, gx_u32 b) { int w = 0; while (a < b) w += ByteW(t[a++]); return w; }
 static void DrawBytes(const gx_u8 *t, gx_u32 a, gx_u32 b, int x, int y) {
   static char buf[256]; int n = 0;
-  for (; a < b && n < 255; a++) if (t[a] >= 32 && t[a] < 127) buf[n++] = (char)t[a];
-  if (n) { MoveTo(x, y); DrawText((Pointer)buf, n); }
+  for (; a < b && n < 255; a++) if (t[a] >= 32 && t[a] != 127) buf[n++] = (char)t[a];
+  if (n) { MoveTo(x, y); SText(buf, n); }
 }
-/* A table: one "line" per cell, columns of equal width, a row per paragraph. */
-static void WrapTable(const gx_story *st, const Rect *r) {
-  gx_u32 i, start = 0; int col = 0, row = 0, w;
-  ncols = 1;
-  for (i = 0; i < st->tlen; i++) {
-    if (st->text[i] == 9) { if (++col + 1 > ncols) ncols = col + 1; }
-    else if (st->text[i] == GM_CR) col = 0;
+static void WrapTable(const gx_box *b, const gx_story *st, const Rect *r) {
+  static int xs[GX_DT_COLS + 1], ys[GX_DT_ROWS + 1]; long sum = 0, acc = 0; int i, c, row;
+  nlines = 0; ncols = 1;
+  if (gx_dtab_get(deck, b, &dt)) return;
+  ncols = dt.cols;
+  for (c = 0; c < dt.cols; c++) sum += dt.colw[c];
+  for (c = 0; c <= dt.cols; c++) { xs[c] = r->h1 + (int)((long)(r->h2 - r->h1) * acc / sum); if (c < dt.cols) acc += dt.colw[c]; }
+  ys[0] = r->v1;
+  for (i = 0; i < dt.rows; i++) {
+    int h = dt.rowh[i] ? (int)((long)dt.rowh[i] * (page.v2 - page.v1) / (long)deck->sh) : TEXT_LINE + 1;
+    ys[i + 1] = ys[i] + (h < TEXT_LINE + 1 ? TEXT_LINE + 1 : h);
   }
-  w = (r->h2 - r->h1) / ncols;
-  nlines = 0; col = 0;
-  for (i = 0; i < st->tlen; i++) {
-    if (st->text[i] != 9 && st->text[i] != GM_CR) continue;
-    if (nlines < MAX_LINES) {
-      lines[nlines].start = start; lines[nlines].end = i;
-      lines[nlines].x = r->h1 + col * w + 3; lines[nlines].y = r->v1 + row * (TEXT_LINE + 1) + 9;
-      lines[nlines].rx = r->h1 + (col + 1) * w; nlines++;
-    }
-    start = i + 1;
-    if (st->text[i] == GM_CR) { col = 0; row++; } else col++;
+  for (row = 0; row < dt.rows; row++) for (c = 0; c < dt.cols; c++) {
+    TLine *ln = &lines[nlines++]; const gx_dcell *x = &dt.c[row][c]; gx_u8 fill; int bold, w, m;
+    gx_dtab_text(st, row, c, &ln->start, &ln->end);
+    ln->row = (gx_u8)row; ln->col = (gx_u8)c; ln->covered = !x->cs;
+    gx_dtab_look(&dt, row, c, &fill, &bold); ln->bold = (gx_u8)bold;
+    SetRect(&ln->r, xs[c], ys[row], xs[x->cs && c + x->cs <= dt.cols ? c + x->cs : c + 1], ys[x->cs && row + x->rs <= dt.rows ? row + x->rs : row + 1]);
+    m = x->margin;
+    UseFont(0, 0); SetTextFace(bold ? GF_BOLD : 0); w = SpanW(st->text, ln->start, ln->end); SetTextFace(0);
+    ln->x = ln->r.h1 + 1 + m + (x->halign == 1 ? (ln->r.h2 - ln->r.h1 - 2 - 2 * m - w) / 2 : x->halign == 2 ? ln->r.h2 - ln->r.h1 - 2 - 2 * m - w : 0);
+    if (ln->x < ln->r.h1 + 1) ln->x = ln->r.h1 + 1;
+    ln->y = x->valign == 1 ? (ln->r.v1 + ln->r.v2) / 2 + 4 : x->valign == 2 ? ln->r.v2 - 2 : ln->r.v1 + 9;
   }
 }
 
-static void DrawTable(const gx_story *st, const Rect *r) {
-  int k, rows, w, c;
-  WrapTable(st, r);
-  if (!nlines) return;
-  rows = (lines[nlines - 1].y - r->v1 - 9) / (TEXT_LINE + 1) + 1;
-  w = (r->h2 - r->h1) / ncols;
-  for (k = 0; k <= rows; k++) { MoveTo(r->h1, r->v1 + k * (TEXT_LINE + 1)); LineTo(r->h1 + ncols * w, r->v1 + k * (TEXT_LINE + 1)); }
-  for (c = 0; c <= ncols; c++) { MoveTo(r->h1 + c * w, r->v1); LineTo(r->h1 + c * w, r->v1 + rows * (TEXT_LINE + 1)); }
+static void DrawTable(const gx_box *b, const gx_story *st, const Rect *r) {
+  int k; int wasBg = onBg, wasDark = onDark;
+  WrapTable(b, st, r);
+  for (k = 0; k < nlines; k++) {
+    TLine *ln = &lines[k]; const gx_dcell *x = &dt.c[ln->row][ln->col]; gx_u8 fill; int bold, f, n; gx_u32 i; static char buf[128]; int w;
+    if (ln->covered) continue;
+    gx_dtab_look(&dt, ln->row, ln->col, &fill, &bold);
+    f = QDColor(fill, -1);
+    if (f >= 0) { PenColor(f); PaintRect(&ln->r); SetSolidPenPat(0); onDark = DarkIndex(f); onBg = f != 15; plainCell = 1; } else { onDark = wasDark; onBg = wasBg; }
+    UseFont(0, 0); SetTextFace(bold ? GF_BOLD : 0);
+    for (i = ln->start, n = 0, w = ln->x; i < ln->end && n < 127; i++) {          /* what fits in the cell */
+      gx_u8 c = st->text[i];
+      if (c < 32 || c == 127) continue;
+      w += ByteW(c); if (w > ln->r.h2 - 1) break;
+      buf[n++] = (char)c;
+    }
+    if (n) { MoveTo(ln->x, ln->y); SRun(buf, n, bold ? GF_BOLD : 0, 0, 15); }
+    SetTextFace(0);
+    plainCell = 0;
+    SetSolidPenPat(wasDark ? 15 : 0);
+    if (x->borders & GX_EDGE_TOP) { MoveTo(ln->r.h1, ln->r.v1); LineTo(ln->r.h2, ln->r.v1); }
+    if (x->borders & GX_EDGE_BOTTOM) { MoveTo(ln->r.h1, ln->r.v2); LineTo(ln->r.h2, ln->r.v2); }
+    if (x->borders & GX_EDGE_LEFT) { MoveTo(ln->r.h1, ln->r.v1); LineTo(ln->r.h1, ln->r.v2); }
+    if (x->borders & GX_EDGE_RIGHT) { MoveTo(ln->r.h2, ln->r.v1); LineTo(ln->r.h2, ln->r.v2); }
+    if ((dt.opts & GTO_TOTAL) && ln->row == dt.rows - 1) { MoveTo(ln->r.h1, ln->r.v1 + 1); LineTo(ln->r.h2, ln->r.v1 + 1); }
+    SetSolidPenPat(0);
+  }
+  onBg = wasBg; onDark = wasDark;
 }
 
 /* ---- text boxes: the core lays out, gsxtext.h draws ------------------------------------------- */
@@ -290,15 +467,46 @@ static void DrawTable(const gx_story *st, const Rect *r) {
 static gx_layout lay;                   /* of the box last laid out */
 static int haveLay = 0;
 static int boxX, boxY;                  /* where its lines start */
+static int boxW, colW, colN, wrapOff;   /* the text area: its width, one column, columns */
+#define COL_GAP 8
+
+static int Margin(const gx_box *b, gx_u8 id, int dflt, const Rect *r, int vertical) {
+  gx_u32 n; const gx_u8 *v = gx_props_get(&b->p, id, &n);
+  long u;
+  if (!v || n < 2) return dflt;
+  u = (long)(v[0] | (v[1] << 8));
+  return vertical ? (int)(u * (page.v2 - page.v1) / (long)deck->sh) : (int)(u * (page.h2 - page.h1) / (long)deck->sw);
+}
+static const gx_eff *EffAt(const gx_story *st, gx_u32 off);
+static int LineCol(const gx_line *ln) { int c = (int)ln->page; return c < colN ? c : colN - 1; }
+static int LineX(const gx_story *st, const gx_line *ln) {
+  int x = ln->x / 8;
+  if (wrapOff) { gx_u8 a = EffAt(st, ln->start)->align; x = a == GA_CENTER ? (boxW - (int)(ln->width / 8)) / 2 : a == GA_RIGHT ? boxW - (int)(ln->width / 8) : EffAt(st, ln->start)->indent_l / 8; }
+  return boxX + LineCol(ln) * (colW + COL_GAP) + x;
+}
+static int LineY(const gx_line *ln) { return boxY + (int)(ln->y / 8); }
 
 static int LayBox(const gx_box *b, const gx_story *st, const Rect *r) {
-  int w = (r->h2 - r->h1) - 8;
+  int ml, mr, mt, mb, avail, fit, valign, pct = viewPct, tries; long high; gx_u32 i;
   if (haveLay) { gx_layout_free(&lay); haveLay = 0; }
-  gx_layout_zoom = (gx_u16)(b == &notesBox ? 100 : viewPct);
-  if (w < 16) w = 16;
-  boxX = r->h1 + 4; boxY = r->v1 + 1;
-  if (gx_layout_story(&deck->c, NULL, st, (gx_u16)(w * 8), 0, Measure, NULL, &lay) != 0) return 0;
+  ml = Margin(b, BX_ML, 4, r, 0); mr = Margin(b, BX_MR, 4, r, 0); mt = Margin(b, BX_MT, 1, r, 1); mb = Margin(b, BX_MB, 1, r, 1);
+  wrapOff = gx_props_u8(&b->p, BX_NOWRAP, 0);
+  colN = gx_props_u8(&b->p, BX_COLS, 1); if (colN < 1 || colN > 3 || wrapOff) colN = 1;
+  fit = gx_props_u8(&b->p, BX_AUTOFIT, 0); valign = gx_props_u8(&b->p, BX_VALIGN, 0);
+  boxW = (r->h2 - r->h1) - ml - mr; if (boxW < 16) boxW = 16;
+  colW = (boxW - (colN - 1) * COL_GAP) / colN; if (colW < 16) colW = 16;
+  boxX = r->h1 + ml; boxY = r->v1 + mt; avail = r->v2 - r->v1 - mt - mb;
+  for (tries = 0; ; tries++) {
+    gx_layout_zoom = (gx_u16)(b == &notesBox ? 100 : viewPct);
+    if (gx_layout_story(&deck->c, NULL, st, (gx_u16)(wrapOff ? 16000 : colW * 8), (gx_u16)(colN > 1 && avail > 12 ? avail * 8 : 0), Measure, NULL, &lay) != 0) { viewPct = pct; return 0; }
+    for (i = 0, high = 0; i < lay.nlines; i++) { long e = (long)(lay.lines[i].y + lay.lines[i].height) / 8; if (e > high) high = e; }
+    if (fit != 1 || tries >= 5 || (high <= avail && (int)lay.npages <= colN) || viewPct <= 12) break;
+    gx_layout_free(&lay); EffStale(); viewPct = viewPct * 85 / 100;       /* shrink text to fit */
+  }
+  textHigh = (int)high;
   haveLay = 1;
+  if (valign && high < avail) boxY += valign == 1 ? (avail - (int)high) / 2 : avail - (int)high;
+  if (fit != 1) viewPct = pct;                          /* a shrunk box keeps its scale for drawing */
   return 1;
 }
 
@@ -316,51 +524,61 @@ static const gx_eff *EffAt(const gx_story *st, gx_u32 off) {
 }
 static void EffStale(void) { effSt = NULL; }
 
+/* the hyperlink on the byte at off, or NULL */
+static const gx_u8 *LinkAt(const gx_story *st, gx_u32 off, gx_u32 *n) {
+  gx_u32 rs = 0, ri = gx_story_run_index(st, off, &rs);
+  return gx_props_get(&st->runs[ri].props, GP_LINK, n);
+}
+
 #define TAB_PX 36
-static int TabW(int fromLineStart) { return TAB_PX - fromLineStart % TAB_PX; }
+/* the width of the tab at off, x pixels into its line */
+static int TabW(const gx_story *st, gx_u32 off, int x) {
+  if (!EffAt(st, off)->tabn) return TAB_PX - x % TAB_PX;
+  return (int)(gx_tab_advance(&deck->c, st, off, (gx_u32)(x < 0 ? 0 : x) * 8, Measure, NULL) / 8);
+}
 
 static int CharW(const gx_story *st, gx_u32 off) {
-  unsigned char c = st->text[off]; const gx_eff *e;
+  gx_u8 c = st->text[off]; const gx_eff *e; gx_u16 size; int w;
   if (c < 32 || c == 127) return 0;
-  e = EffAt(st, off);
-  return PxWidth(e->font, e->size8, e->face, c);
+  e = EffAt(st, off); size = e->size8;
+  gx_glyph_caps(e->caps, &c, &size);
+  w = PxWidth(e->font, size, e->face, c) + e->spacing / 8;
+  return w > 0 ? w : 0;
 }
 static int Ascent(const gx_line *ln) { int h = (int)(ln->height / 8); return h + 1 - (h / 5 > 3 ? h / 5 : 3); }
 
 static void DrawLineText(const gx_story *st, const gx_line *ln) {
-  char buf[96]; int n = 0, pt = 0, fg = 0, bg = 15; gx_u32 i; gx_u8 face = 0; Word fam = 0; Point p0, p1;
-  MoveTo(boxX + ln->x / 8, boxY + (int)(ln->y / 8) + Ascent(ln));
-  GetPen(&p0);
+  char buf[96]; int n = 0, pt = 0, fg = 0, bg = 15, space = 0; gx_u32 i, ln2; gx_u8 face = 0; Word fam = 0; int x0;
+  x0 = LineX(st, ln);
+  MoveTo(x0, LineY(ln) + Ascent(ln));
   for (i = ln->start; i < ln->start + ln->len && i < st->tlen; i++) {
-    unsigned char c = st->text[i]; const gx_eff *e; Word f; int ef, eb, ept;
+    gx_u8 c = st->text[i]; const gx_eff *e; Word f; int ef, eb, ept, esp; gx_u16 size; gx_u8 look; Point p1;
     if (c == 9) {
-      if (n) { UseFont(fam, pt); DrawRun(buf, n, face, fg, bg); n = 0; }
-      GetPen(&p1); Move(TabW(p1.h - p0.h), 0);
+      if (n) { UseFont(fam, pt); SRun(buf, n, face, fg, bg); n = 0; }
+      GetPen(&p1); Move(TabW(st, i, p1.h - x0), 0);
       continue;
     }
     if (c < 32 || c == 127) continue;
-    e = EffAt(st, i); f = FamOf(e->font); ef = QDColor(e->color, 0); eb = QDColor(e->back, 15); ept = FacePt(e->size8, e->face);
-    if (n && (e->face != face || f != fam || ept != pt || ef != fg || eb != bg || n >= 95)) { UseFont(fam, pt); DrawRun(buf, n, face, fg, bg); n = 0; }
-    face = e->face; fam = f; pt = ept; fg = ef; bg = eb;
+    e = EffAt(st, i); f = FamOf(e->font); ef = QDColor(e->color, 0); eb = QDColor(e->back, 15);
+    size = e->size8; gx_glyph_caps(e->caps, &c, &size); ept = FacePt(size, e->face); look = e->face; esp = e->spacing / 8;
+    if (LinkAt(st, i, &ln2)) { look |= GF_UNDERLINE; if (!ef) ef = 7; }
+    if (n && (look != face || f != fam || ept != pt || ef != fg || eb != bg || esp != space || space || n >= 95)) { UseFont(fam, pt); SRun(buf, n, face, fg, bg); n = 0; Move(space, 0); }
+    face = look; fam = f; pt = ept; fg = ef; bg = eb; space = esp;
     buf[n++] = (char)c;
   }
-  if (n) { UseFont(fam, pt); DrawRun(buf, n, face, fg, bg); }
+  if (n) { UseFont(fam, pt); SRun(buf, n, face, fg, bg); }
   SetTextFace(0);
   UseFont(0, 0);
 }
 
 static void DrawBoxText(const gx_box *b, const gx_story *st, const Rect *r) {
-  gx_u32 i; int k;
-  if (b->kind == GB_TABLE) {
-    DrawTable(st, r);
-    for (k = 0; k < nlines; k++) DrawBytes(st->text, lines[k].start, lines[k].end, lines[k].x, lines[k].y);
-    return;
-  }
+  gx_u32 i; int pct = viewPct;
+  if (b->kind == GB_TABLE) { DrawTable(b, st, r); return; }
   EffStale();
   if (!LayBox(b, st, r)) return;
   for (i = 0; i < lay.nlines; i++) {
     const gx_line *ln = &lay.lines[i];
-    if (boxY + (int)(ln->y / 8) > r->v2 + 12) break;
+    if (LineY(ln) > r->v2 + 12 && !gx_props_u8(&b->p, BX_AUTOFIT, 0)) continue;
     DrawLineText(st, ln);
     if (ln->start == 0 || st->text[ln->start - 1] == GM_CR) {
       const gx_eff *e = EffAt(st, ln->start);
@@ -368,78 +586,130 @@ static void DrawBoxText(const gx_box *b, const gx_story *st, const Rect *r) {
         char m[12]; int n = 1;
         m[0] = (char)0xA5;
         if (e->list == GL_NUMBER) n = sprintf(m, "%lu.", (unsigned long)gx_story_list_number(&deck->c, st, ln->start));
-        MoveTo(boxX + ln->x / 8 - GX_LIST_INDENT / 8 + 8, boxY + (int)(ln->y / 8) + Ascent(ln));
-        UseFont(0, 0); DrawText((Pointer)m, n);
+        else if (e->level & 1) m[0] = '-';
+        MoveTo(LineX(st, ln) - GX_LIST_INDENT / 8 + 8, LineY(ln) + Ascent(ln));
+        SText(m, n);
       }
     }
   }
+  viewPct = pct;
 }
-
-static int Dark(void) {
-  gx_u8 bg = deck && deck->nmasters ? deck->masters[0].bg : 1;
-  return bg < deck->c.npalette && deck->c.palette[bg] == 0;
-}
-
-static void PenColor(int n) { if (n == 0) SetSolidPenPat(0); else Dither(n); }
 
 static void DrawShape(const gx_box *b, Rect *r) {
-  int fill = QDColor(b->fill, -1), line = QDColor(b->line, -1);
+  int fill = QDColor(b->fill, -1), line = QDColor(b->line, -1), effect = gx_props_u8(&deck->p, DP_EFFECT, 0);
+  if (effect == 1 && b->kind != GB_LINE && fill >= 0 && b->role != GR_THEMEART) {          /* shadow */
+    Rect s = *r; OffsetRect(&s, 4, 2); SetSolidPenPat(0); if (b->kind == GB_ELLIPSE) PaintOval(&s); else PaintRect(&s);
+  }
+  if (effect == 2 && b->role != GR_THEMEART) SetPenSize(3, 2);
   if (b->kind == GB_LINE) { if (line >= 0) { PenColor(line); MoveTo(r->h1, r->v1); LineTo(r->h2, r->v2); } }
   else {
     if (fill >= 0) { PenColor(fill); if (b->kind == GB_ELLIPSE) PaintOval(r); else PaintRect(r); }
     if (line >= 0) { PenColor(line); if (b->kind == GB_ELLIPSE) FrameOval(r); else FrameRect(r); }
   }
+  SetPenSize(1, 1);
   SetSolidPenPat(0);
 }
 
-/* What every slide gets from the master: the footer line and the slide number. */
-static void DrawMaster(gx_u32 idx, const Rect *dst) {
-  gx_u32 k; const gx_master *m = &deck->masters[0];
-  for (k = 0; k < m->nboxes; k++) {
-    const gx_box *b = &m->boxes[k]; gx_story *st = gx_deck_box_story(deck, b); Rect r; char num[8]; int n;
-    if (!st) continue;
-    BoxRect(b, dst, &r);
-    if (b->role == GR_NUMBER) { n = sprintf(num, "%lu", (unsigned long)(idx + 1)); MoveTo(r.h1, r.v1 + 8 < dst->v2 - 2 ? r.v1 + 8 : dst->v2 - 2); DrawText((Pointer)num, n); }
-    else DrawBytes(st->text, 0, st->tlen, r.h1 + 4, r.v1 + 8 < dst->v2 - 2 ? r.v1 + 8 : dst->v2 - 2);
+static void DrawBoxAt(const gx_box *b, const Rect *dst, int mini) {
+  Rect r; gx_story *st;
+  BoxRect(b, dst, &r);
+  if (!GX_BOX_HAS_STORY(b->kind)) { if (b->kind != GB_IMAGE) DrawShape(b, &r); return; }
+  if (!(st = gx_deck_box_story(deck, b))) return;
+  if (!mini) { DrawBoxText(b, st, &r); return; }
+  if (b->kind == GB_TABLE) { SetSolidPenPat(onDark ? 15 : 0); FrameRect(&r); MoveTo(r.h1, (r.v1 + r.v2) / 2); LineTo(r.h2 - 1, (r.v1 + r.v2) / 2); MoveTo((r.h1 + r.h2) / 2, r.v1); LineTo((r.h1 + r.h2) / 2, r.v2 - 1); SetSolidPenPat(0); return; }
+  if (b->role == GR_TITLE) {                  /* a thumbnail: the title in the system font, the rest as rules */
+    static char t[40]; int n = 0, w = 0; gx_u32 i;
+    UseFont(0, 0);
+    for (i = 0; i < st->tlen && n < 39 && st->text[i] != GM_CR; i++) if (st->text[i] >= 32) { w += CharWidth((int)st->text[i]); if (w > r.h2 - r.h1 - 2) break; t[n++] = (char)st->text[i]; }
+    if (n) { MoveTo(r.h1 + 1, r.v1 + 8); SText(t, n); }
+  } else {
+    int y = r.v1 + 3, n = 0; gx_u32 i;
+    SetSolidPenPat(onDark ? 15 : 0);
+    for (i = 0; i < st->tlen && y < r.v2; i++) {
+      if (st->text[i] == GM_CR) { if (n) { MoveTo(r.h1 + 2, y); LineTo(r.h1 + 2 + (n > 30 ? 30 : n) * (r.h2 - r.h1 - 4) / 30, y); y += 3; } n = 0; }
+      else n++;
+    }
+    SetSolidPenPat(0);
   }
 }
 
-/* Draws slide idx into dst (the port's clip decides what shows), shifted by (dx, dy).
- * shortcut: a dark slide is drawn light and turned over, so colours come out reversed on it. */
-static void DrawSlide(gx_u32 idx, const Rect *dstIn, int dx, int dy) {
-  Rect dst; const gx_slide *s; gx_u32 k;
+/* The master's and layout's own objects under the slide, then the footer and the number. */
+static void DrawMaster(gx_u32 idx, const Rect *dst, int mini) {
+  gx_u32 k; const gx_master *m = &deck->masters[0]; const gx_slide *s = &deck->slides[idx];
+  const gx_layout_def *l = gx_deck_find_layout(deck, s->layout_oid);
+  int hide = gx_props_u8(&s->p, SL_HIDEBG, 0);
+  if (mview.open) {                                   /* a layout page shows the master's art underneath */
+    if (idx >= 1 && idx + 2 < deck->nslides) for (k = 0; k < deck->slides[0].nboxes; k++) if (deck->slides[0].boxes[k].role == GR_THEMEART || !deck->slides[0].boxes[k].role) DrawBoxAt(&deck->slides[0].boxes[k], dst, mini);
+    return;
+  }
+  for (k = 0; k < m->nboxes; k++) if (!hide && m->boxes[k].role != GR_FOOTER && m->boxes[k].role != GR_NUMBER) DrawBoxAt(&m->boxes[k], dst, mini);
+  if (l && !hide) for (k = 0; k < l->nboxes; k++) DrawBoxAt(&l->boxes[k], dst, mini);
+  if (mini) return;
+  for (k = 0; k < m->nboxes; k++) {
+    const gx_box *b = &m->boxes[k]; gx_story *st = gx_deck_box_story(deck, b); Rect r; char num[8]; int n, y;
+    if (!st || (b->role != GR_FOOTER && b->role != GR_NUMBER)) continue;
+    BoxRect(b, dst, &r);
+    y = r.v1 + 8 < dst->v2 - 2 ? r.v1 + 8 : dst->v2 - 2;
+    UseFont(0, 0);
+    if (b->role == GR_NUMBER) { n = sprintf(num, "%lu", (unsigned long)(idx + 1)); MoveTo(r.h1, y); SText(num, n); }
+    else DrawBytes(st->text, 0, st->tlen, r.h1 + 4, y);
+  }
+}
+
+/* The handout master page: where the slides go, at the chosen number to a page. */
+static void DrawHandoutSlots(const Rect *dst) {
+  int per = gx_props_u8(&deck->p, DP_PERPAGE, 6), cols = per >= 4 ? (per == 9 ? 3 : 2) : 1, rows = (per + cols - 1) / cols, i;
+  int w = (dst->h2 - dst->h1 - 20) / cols, h = (dst->v2 - dst->v1 - 30) / rows;
+  for (i = 0; i < per; i++) {
+    Rect r; char t[8]; int n;
+    SetRect(&r, dst->h1 + 10 + (i % cols) * w + 3, dst->v1 + 16 + (i / cols) * h + 1, dst->h1 + 10 + (i % cols) * w + w - 3, dst->v1 + 16 + (i / cols) * h + h - 1);
+    FrameRect(&r);
+    n = sprintf(t, "%d", i + 1); MoveTo(r.h1 + 4, r.v1 + 9); DrawText((Pointer)t, n);
+  }
+}
+
+/* Draws slide idx into dst (the port's clip decides what shows), shifted by (dx, dy). */
+static void DrawSlideAt(gx_u32 idx, const Rect *dstIn, int dx, int dy, int mini) {
+  Rect dst, oldPage; const gx_slide *s; gx_u32 k;
   dst = *dstIn; dst.h1 += dx; dst.h2 += dx; dst.v1 += dy; dst.v2 += dy;
   if (!deck || idx >= deck->nslides) return;
   s = &deck->slides[idx];
-  viewPct = dst.v2 - dst.v1 >= 170 ? 50 : 40;
+  oldPage = page; page = dst;
+  viewPct = ZoomFor(&dst);
   curFont = -1; UseFont(0, 0);
-  EraseRect(&dst);
+  PaintBackground(mview.open ? NULL : s, &dst);
+  DrawMaster(idx, &dst, mini);
+  if (mview.open && idx + 1 == deck->nslides) DrawHandoutSlots(&dst);
   for (k = 0; k < s->nboxes; k++) {
     const gx_box *b = &s->boxes[k];
-    Rect r;
-    BoxRect(b, &dst, &r);
-    if (b->kind == GB_RECT || b->kind == GB_ROUND || b->kind == GB_ELLIPSE || b->kind == GB_LINE) { DrawShape(b, &r); continue; }
-    if (GX_BOX_HAS_STORY(b->kind)) { gx_story *st = gx_deck_box_story(deck, b); if (st) DrawBoxText(b, st, &r); }
+    DrawBoxAt(b, &dst, mini);
+    if (mview.open && b->role == GR_IMAGE) { Rect r; BoxRect(b, &dst, &r); MoveTo(r.h1 + 4, r.v1 + 9); UseFont(0, 0); SText(idx + 2 == deck->nslides ? "Slide image" : "Picture", idx + 2 == deck->nslides ? 11 : 7); }
+    viewPct = ZoomFor(&dst);
   }
   UseFont(0, 0);
-  DrawMaster(idx, &dst);
-  if (Dark()) InvertRect(&dst);
+  onBg = 0; onDark = 0;
+  page = oldPage;
 }
+static void DrawSlide(gx_u32 idx, const Rect *dst, int dx, int dy) { DrawSlideAt(idx, dst, dx, dy, 0); }
 
 /* ---- transitions ------------------------------------------------------------------------------ */
 
-#define STEPS 8
-
 static void ClipTo(int h1, int v1, int h2, int v2) { Rect c; c.h1 = h1; c.v1 = v1; c.h2 = h2; c.v2 = v2; ClipRect(&c); }
 
+static void Wait(int ticks) { LongWord from = GetTick(); while (GetTick() - from < (LongWord)ticks) ; }
+
 /* Movement (dir: left, right, up, down) of the incoming picture; the strip is the part of the screen it has reached. */
-static void Transition(gx_u32 from, gx_u32 to, int kind, int dir) {
-  Rect full, strip, rest; int i, W, H;
-  GetPortRect(&full);
+static void Transition(gx_u32 from, gx_u32 to, const Rect *at, int kind, int dir, int ms) {
+  Rect full = *at, strip, rest; int i, W, H, steps, pause;
   W = full.h2 - full.h1; H = full.v2 - full.v1;
+  if (!ms) ms = 500;
+  if ((kind == GT_CUT || kind == GT_FADE) && dir == 1) { SetSolidPenPat(0); PaintRect(&full); Wait((int)((long)ms * 30 / 1000)); }
   if (kind == GT_NONE || kind == GT_CUT) { DrawSlide(to, &full, 0, 0); return; }
-  for (i = 1; i <= STEPS; i++) {
-    int f = (W * i) / STEPS, g = (H * i) / STEPS;
+  steps = ms / 60; if (steps < 2) steps = 2; if (steps > 24) steps = 24;
+  pause = (int)((long)ms * 60 / 1000 / steps);
+  for (i = 1; i <= steps; i++) {
+    LongWord began = GetTick();
+    int f = (int)((long)W * i / steps), g = (int)((long)H * i / steps);
     int mx = dir == 0 ? -f : dir == 1 ? f : 0, my = dir == 2 ? -g : dir == 3 ? g : 0;       /* distance moved */
     int ix = dir == 0 ? W - f : dir == 1 ? f - W : 0, iy = dir == 2 ? H - g : dir == 3 ? g - H : 0;   /* incoming offset */
     strip = full; rest = full;
@@ -456,18 +726,29 @@ static void Transition(gx_u32 from, gx_u32 to, int kind, int dir) {
         ClipRect(&strip); DrawSlide(to, &full, ix, iy); break;
       case GT_UNCOVER:
         ClipRect(&rest); DrawSlide(from, &full, mx, my); ClipRect(&strip); DrawSlide(to, &full, 0, 0); break;
-      case GT_SPLIT:
-        if (dir >= 2) ClipTo(full.h1, full.v1 + (H - g) / 2, full.h2, full.v1 + (H + g) / 2);
-        else ClipTo(full.h1 + (W - f) / 2, full.v1, full.h1 + (W + f) / 2, full.v2);
-        DrawSlide(to, &full, 0, 0); break;
+      case GT_SPLIT:                /* dir: vertical out, vertical in, horizontal out, horizontal in */
+        if (!(dir & 1)) {
+          if (dir >= 2) ClipTo(full.h1, full.v1 + (H - g) / 2, full.h2, full.v1 + (H + g) / 2);
+          else ClipTo(full.h1 + (W - f) / 2, full.v1, full.h1 + (W + f) / 2, full.v2);
+          DrawSlide(to, &full, 0, 0);
+        } else if (dir >= 2) {
+          ClipTo(full.h1, full.v1, full.h2, full.v1 + g / 2); DrawSlide(to, &full, 0, 0);
+          ClipTo(full.h1, full.v2 - g / 2, full.h2, full.v2); DrawSlide(to, &full, 0, 0);
+        } else {
+          ClipTo(full.h1, full.v1, full.h1 + f / 2, full.v2); DrawSlide(to, &full, 0, 0);
+          ClipTo(full.h2 - f / 2, full.v1, full.h2, full.v2); DrawSlide(to, &full, 0, 0);
+        }
+        break;
       case GT_BLINDS: case GT_FADE: default: {
-        int band, bh = H / STEPS + 1;
-        for (band = 0; band < STEPS; band++) {      /* growing strips from each band's top (fade is the same, finer) */
-          int vt = full.v1 + band * bh;
-          ClipTo(full.h1, vt, full.h2, vt + (bh * i) / STEPS + 1); DrawSlide(to, &full, 0, 0);
+        int band, bh = H / 8 + 1, bw = W / 8 + 1;
+        for (band = 0; band < 8; band++) {      /* growing strips from each band's edge (fade is the same, finer) */
+          if (kind == GT_BLINDS && dir == 1) { int hl = full.h1 + band * bw; ClipTo(hl, full.v1, hl + (int)((long)bw * i / steps) + 1, full.v2); }
+          else { int vt = full.v1 + band * bh; ClipTo(full.h1, vt, full.h2, vt + (int)((long)bh * i / steps) + 1); }
+          DrawSlide(to, &full, 0, 0);
         }
         break; }
     }
+    while (GetTick() - began < (LongWord)pause) ;
   }
   ClipRect(&full);
   DrawSlide(to, &full, 0, 0);
@@ -475,25 +756,45 @@ static void Transition(gx_u32 from, gx_u32 to, int kind, int dir) {
 
 /* ---- the show ---------------------------------------------------------------------------------- */
 
+static LongWord shownAt;                /* when the slide on screen came up */
+
+/* where a slide of this shape goes in a space of this shape: 4:3 fills it */
+static void Fit(const Rect *space, Rect *at) {
+  int w = space->h2 - space->h1, h = space->v2 - space->v1;
+  long want = (long)w * ((long)deck->sw * 3 / 64) / ((long)deck->sh * 4 / 64);
+  *at = *space;
+  if (want < w) { at->h1 += (int)((w - want) / 2); at->h2 = at->h1 + (int)want; }
+  else if (want > w) { int nh = (int)((long)h * w / want); at->v1 += (h - nh) / 2; at->v2 = at->v1 + nh; }
+}
+static void ShowRect(Rect *at) { Rect port; GetPortRect(&port); Fit(&port, at); }
+
 static void ShowDraw(void) {
-  Rect r;
+  Rect r, at;
   if (!showWindow) return;
   GetPortRect(&r);
   ClipRect(&r);
-  DrawSlide(cur, &r, 0, 0);
+  ShowRect(&at);
+  if (at.h1 != r.h1 || at.v1 != r.v1) { SetSolidPenPat(0); PaintRect(&r); }
+  DrawSlide(cur, &at, 0, 0);
 }
 
 static void RedrawWindow(void);
 static int AskText(const char *prompt, char *buf);
 static void Mark(void);
 static void ShowDeck(void);
-static void DrawMaster(gx_u32 idx, const Rect *dst);
-static int Dark(void);
+
+static int Hidden(gx_u32 i) { return gx_props_u8(&deck->slides[i].p, SL_HIDDEN, 0); }
+/* the next slide to show from i, going by d; i when there is none */
+static gx_u32 Step(gx_u32 i, int d) {
+  long k;
+  for (k = (long)i + d; k >= 0 && k < (long)deck->nslides; k += d) if (!Hidden((gx_u32)k)) return (gx_u32)k;
+  return i;
+}
 
 static void StartShow(gx_u32 first) {
   static ParamList wp;
   if (!deck || first >= deck->nslides || showWindow) return;
-  editBox = -1; selBox = -1; cur = first;
+  editBox = -1; selBox = -1; drawTable = 0; cur = first;
   memset(&wp, 0, sizeof wp);
   wp.paramLength = 78;
   wp.wFrameBits  = 0x2020;             /* no frame parts: visible, no title, no bars */
@@ -508,27 +809,94 @@ static void StartShow(gx_u32 first) {
   HideCursor();
   StartDrawing(showWindow);
   ShowDraw();
+  { int i, linked = 0; gx_u32 k; for (k = 0; k < deck->nslides; k++) { for (i = 0; i < (int)deck->slides[k].nboxes; i++) { gx_u32 n; gx_story *st = gx_deck_box_story(deck, &deck->slides[k].boxes[i]); gx_u32 r; if (gx_props_get(&deck->slides[k].boxes[i].p, BX_LINK, &n)) linked = 1; if (st) for (r = 0; r < st->nruns; r++) if (gx_props_get(&st->runs[r].props, GP_LINK, &n)) linked = 1; } }
+    if (linked) ShowCursor(); }          /* links are clicked: keep the pointer */
+  shownAt = GetTick();
 }
 
 static void EndShow(void) {
-  if (showWindow) { CloseWindow(showWindow); showWindow = NULL; ShowCursor(); RedrawWindow(); }
+  if (showWindow) { CloseWindow(showWindow); showWindow = NULL; InitCursor(); RedrawWindow(); }
 }
 
 static void GoTo(gx_u32 to) {
-  gx_u32 from = cur;
+  gx_u32 from = cur; Rect at; const gx_trans *t;
   if (!showWindow || !deck || to >= deck->nslides || to == from) return;
   StartDrawing(showWindow);
-  Transition(from, to, deck->slides[to].tran.kind, deck->slides[to].tran.dir);
+  ShowRect(&at);
+  t = &deck->slides[to].tran;
+  Transition(from, to, &at, t->kind, t->dir, t->duration_ms);
   cur = to;
+  shownAt = GetTick();
+}
+
+/* a slide that advances by itself */
+static void ShowTick(void) {
+  const gx_trans *t;
+  if (!showWindow || !deck) return;
+  t = &deck->slides[cur].tran;
+  if (!t->advance || GetTick() - shownAt < (LongWord)((long)t->delay_ms * 60 / 1000)) return;
+  if (Step(cur, 1) == cur) { shownAt = GetTick(); return; }
+  GoTo(Step(cur, 1));
 }
 
 static void ShowKey(int c) {
   switch (c) {
-    case ' ': case 0x0D: case 0x15: case 0x0A: GoTo(cur + 1); break;
-    case 0x08: case 0x0B: case 0x7F: if (cur > 0) GoTo(cur - 1); break;
+    case ' ': case 0x0D: case 0x15: case 0x0A: GoTo(Step(cur, 1)); break;
+    case 0x08: case 0x0B: case 0x7F: GoTo(Step(cur, -1)); break;
     case 0x1B: case 'q': case 'Q': EndShow(); break;
     default: break;
   }
+}
+
+static int Ask(const char *msg, const char *yes, const char *other);
+
+static void Follow(const gx_u8 *v, gx_u32 n) {
+  static char url[64]; gx_u32 i;
+  if (!n) return;
+  switch (v[0]) {
+    case GLK_SLIDE: if (n >= 5) { gx_u32 oid = (gx_u32)v[1] | ((gx_u32)v[2] << 8) | ((gx_u32)v[3] << 16) | ((gx_u32)v[4] << 24); for (i = 0; i < deck->nslides; i++) if (deck->slides[i].oid == oid) GoTo(i); } break;
+    case GLK_NEXT: GoTo(Step(cur, 1)); break;
+    case GLK_PREV: GoTo(Step(cur, -1)); break;
+    case GLK_FIRST: for (i = 0; i + 1 < deck->nslides && Hidden(i); i++) ; GoTo(i); break;
+    case GLK_LAST: for (i = deck->nslides - 1; i > 0 && Hidden(i); i--) ; GoTo(i); break;
+    case GLK_END: EndShow(); break;
+    case GLK_URL:                      /* there is no browser: the address is shown */
+      i = n - 1 < sizeof url - 1 ? n - 1 : sizeof url - 1;
+      memcpy(url, v + 1, (size_t)i); url[i] = 0;
+      InitCursor(); Ask(url, "OK", NULL);
+      StartDrawing(showWindow); ShowDraw();
+      break;
+    default: break;
+  }
+}
+
+static gx_u32 OffsetAt(const gx_story *st, int h, int v);
+
+/* a click in the show: a link under it, else the next slide (unless the slide ignores clicks) */
+static void ShowClick(void) {
+  Point p; Rect at; const gx_slide *s; int k;
+  if (!showWindow || !deck) return;
+  StartDrawing(showWindow);
+  p = lastEvent.where; GlobalToLocal(&p);
+  ShowRect(&at);
+  s = &deck->slides[cur];
+  for (k = (int)s->nboxes - 1; k >= 0; k--) {
+    const gx_box *b = &s->boxes[k]; Rect r; gx_u32 n; const gx_u8 *v; gx_story *st;
+    BoxRect(b, &at, &r);
+    if (!PtInRect(&p, &r)) continue;
+    if ((v = gx_props_get(&b->p, BX_LINK, &n)) != NULL) { Follow(v, n); return; }
+    if (b->kind == GB_TEXT && (st = gx_deck_box_story(deck, b)) != NULL) {
+      gx_u32 off; int pct = viewPct;
+      page = at; viewPct = ZoomFor(&at); curFont = -1; UseFont(0, 0); EffStale();
+      if (LayBox(b, st, &r)) {
+        off = OffsetAt(st, p.h, p.v);
+        viewPct = pct; page = stage;
+        if (off < st->tlen && (v = LinkAt(st, off, &n)) != NULL) { Follow(v, n); return; }
+      }
+      viewPct = pct; page = stage;
+    }
+  }
+  if (!gx_props_u8(&s->p, SL_NOCLICK, 0)) GoTo(Step(cur, 1));
 }
 
 /* ---- the editor window: list | current slide | status line ---------------------------------------- */
@@ -546,11 +914,17 @@ static int ListRows(void) { Rect r; GetPortRect(&r); return (r.v2 - r.v1 - 4) / 
 
 static void DrawRow(gx_u32 i, int y) {
   char t[24], row[40]; int n; Rect b;
-  SlideTitle(&deck->slides[i], t, 19);
-  n = sprintf(row, "%2lu %s", (unsigned long)(i + 1), t);
+  if (mview.open) {
+    const char *name = i == 0 ? "Slide Master" : i + 2 == deck->nslides ? "Notes Master" : i + 1 == deck->nslides ? "Handout Master" : gx_deck_layout_name(deck, i - 1);
+    n = sprintf(row, "%s%.22s", i >= 1 && i + 2 < deck->nslides ? "  " : "", name);
+  } else {
+    SlideTitle(&deck->slides[i], t, 19);
+    n = sprintf(row, "%2lu %s", (unsigned long)(i + 1), t);
+  }
   b.v1 = y; b.v2 = y + LIST_ROW; b.h1 = 0; b.h2 = LIST_W - 2;
   EraseRect(&b);
   MoveTo(6, y + 9); DrawText((Pointer)row, n);
+  if (!mview.open && gx_props_u8(&deck->slides[i].p, SL_HIDDEN, 0)) { MoveTo(4, y + 6); LineTo(22, y + 6); }
   if (i == cur) InvertRect(&b);
 }
 
@@ -565,18 +939,23 @@ static int LineOf(gx_u32 off) {
 }
 static int XAt(const gx_story *st, const gx_line *ln, gx_u32 off) {
   int x = 0; gx_u32 i;
-  for (i = ln->start; i < off && i < ln->start + ln->len; i++) x += st->text[i] == 9 ? TabW(x) : CharW(st, i);
-  return boxX + ln->x / 8 + x;
+  for (i = ln->start; i < off && i < ln->start + ln->len; i++) x += st->text[i] == 9 ? TabW(st, i, x) : CharW(st, i);
+  return LineX(st, ln) + x;
 }
 static gx_u32 OffsetAt(const gx_story *st, int h, int v) {
-  gx_u32 i; int k = 0, x = 0; const gx_line *ln;
+  gx_u32 i; int k, x = 0, col, hit = -1; const gx_line *ln;
   if (!haveLay || !lay.nlines) return 0;
-  for (k = 0; k + 1 < (int)lay.nlines; k++) if (v < boxY + (int)(lay.lines[k].y / 8) + (int)(lay.lines[k].height / 8) + 1) break;
-  ln = &lay.lines[k]; h -= boxX + ln->x / 8;
+  col = (h - boxX) / (colW + COL_GAP); col = col < 0 ? 0 : col >= colN ? colN - 1 : col;
+  for (k = 0; k < (int)lay.nlines; k++) {
+    if (LineCol(&lay.lines[k]) > col && hit >= 0) break;
+    hit = k;
+    if (LineCol(&lay.lines[k]) >= col && v < LineY(&lay.lines[k]) + (int)(lay.lines[k].height / 8) + 1) break;
+  }
+  ln = &lay.lines[hit < 0 ? 0 : hit]; h -= LineX(st, ln);
   for (i = ln->start; i < ln->start + ln->len; i++) {
     int w;
     if (st->text[i] == GM_CR || st->text[i] == 0x0B) break;
-    w = st->text[i] == 9 ? TabW(x) : CharW(st, i);
+    w = st->text[i] == 9 ? TabW(st, i, x) : CharW(st, i);
     if (h < x + w / 2) return i;
     x += w;
   }
@@ -584,29 +963,44 @@ static gx_u32 OffsetAt(const gx_story *st, int h, int v) {
   return i;
 }
 
+/* the line of a table (cell) the offset is in */
+static int CellOf(gx_u32 off) {
+  int k;
+  for (k = nlines - 1; k > 0; k--) if (off >= lines[k].start) break;
+  return k;
+}
+
 /* the caret, or the selection, over the box just drawn (the layout is its) */
 static void DrawCaret(const gx_box *b, const gx_story *st) {
   gx_u32 i; Rect r;
   if (b->kind == GB_TABLE) {
-    int k;
-    for (k = nlines - 1; k >= 0; k--) if (caret >= lines[k].start) {
-      int x = lines[k].x + SpanW(st->text, lines[k].start, caret);
-      MoveTo(x, lines[k].y - 8); LineTo(x, lines[k].y + 1);
+    int k, a, x;
+    if (!nlines) return;
+    k = CellOf(caret); a = CellOf(anchor);
+    if (k != a) {                                        /* a block of cells */
+      int r0 = lines[k].row, r1 = lines[a].row, c0 = lines[k].col, c1 = lines[a].col, t;
+      if (r0 > r1) { t = r0; r0 = r1; r1 = t; }
+      if (c0 > c1) { t = c0; c0 = c1; c1 = t; }
+      for (k = 0; k < nlines; k++) if (!lines[k].covered && lines[k].row >= r0 && lines[k].row <= r1 && lines[k].col >= c0 && lines[k].col <= c1) { r = lines[k].r; InsetRect(&r, 1, 1); InvertRect(&r); }
       return;
     }
+    UseFont(0, 0); SetTextFace(lines[k].bold ? GF_BOLD : 0);
+    x = lines[k].x + SpanW(st->text, lines[k].start, caret);
+    SetTextFace(0);
+    MoveTo(x, lines[k].y - 8); LineTo(x, lines[k].y + 1);
     return;
   }
   if (!haveLay || !lay.nlines) return;
   if (anchor == caret) {
     const gx_line *ln = &lay.lines[LineOf(caret)]; int x = XAt(st, ln, caret);
-    MoveTo(x, boxY + (int)(ln->y / 8)); LineTo(x, boxY + (int)(ln->y / 8) + (int)(ln->height / 8));
+    MoveTo(x, LineY(ln)); LineTo(x, LineY(ln) + (int)(ln->height / 8));
     return;
   }
   for (i = 0; i < lay.nlines; i++) {
     const gx_line *ln = &lay.lines[i];
     gx_u32 s0 = SelLo() > ln->start ? SelLo() : ln->start, e0 = SelHi() < ln->start + ln->len ? SelHi() : ln->start + ln->len;
     if (s0 >= e0) continue;
-    r.v1 = boxY + (int)(ln->y / 8); r.v2 = r.v1 + (int)(ln->height / 8) + 1;
+    r.v1 = LineY(ln); r.v2 = r.v1 + (int)(ln->height / 8) + 1;
     r.h1 = XAt(st, ln, s0); r.h2 = XAt(st, ln, e0);
     if (r.h2 > r.h1) InvertRect(&r);
   }
@@ -627,11 +1021,13 @@ static void DrawEditMarks(void) {
   gx_box *b = EditBox(); gx_story *st; Rect r;
   if (!b) return;
   st = gx_deck_box_story(deck, b);
+  page = stage;
   BoxRect(b, &stage, &r);
+  viewPct = b == &notesBox ? 100 : ZoomFor(&stage); curFont = -1; UseFont(0, 0);
   if (Dark() && b != &notesBox) SetSolidPenPat(15);          /* black marks would not show */
   if (b != &notesBox) { FrameRect(&r); InsetRect(&r, -2, -1); FrameRect(&r); InsetRect(&r, 2, 1); }
   if (st) {
-    if (b->kind == GB_TABLE) WrapTable(st, &r); else { EffStale(); LayBox(b, st, &r); }
+    if (b->kind == GB_TABLE) WrapTable(b, st, &r); else { EffStale(); LayBox(b, st, &r); }
     DrawCaret(b, st);
   }
   SetSolidPenPat(0);
@@ -642,6 +1038,7 @@ static void DrawStage(void) {
   Rect r, port; gx_u32 k; const gx_slide *s;
   if (!deck || cur >= deck->nslides) return;
   GetPortRect(&port);
+  page = stage;
   ClipRect(&stage);
   DrawSlide(cur, &stage, 0, 0);
   s = &deck->slides[cur];
@@ -655,7 +1052,13 @@ static void DrawStage(void) {
   SetPenMask((Pointer)solidMask);
   SetSolidPenPat(0);
   if (SelBox()) {
-    Rect h;
+    Rect h; gx_u32 m[2];
+    Picked(m);
+    for (k = 0; k < s->nboxes; k++) if ((int)k != selBox && (m[k >> 5] & ((gx_u32)1 << (k & 31)))) {
+      BoxRect(&s->boxes[k], &stage, &r);
+      if (Dark()) SetSolidPenPat(15);
+      SetPenSize(3, 2); FrameRect(&r); SetPenSize(1, 1); SetSolidPenPat(0);
+    }
     BoxRect(SelBox(), &stage, &r);
     if (Dark()) SetSolidPenPat(15);
     FrameRect(&r);
@@ -671,7 +1074,7 @@ static void DrawStage(void) {
     EraseRect(&notesRect);
     FrameRect(&notesRect);
     if (st) {
-      memset(&notesBox, 0, sizeof notesBox); notesBox.kind = GB_TEXT;
+      memset(&notesBox, 0, sizeof notesBox); notesBox.kind = GB_TEXT; notesBox.ref = st->oid;
       viewPct = 100; curFont = -1;
       DrawBoxText(&notesBox, st, &notesRect);
       if (editBox == BOX_NOTES) DrawCaret(&notesBox, st);
@@ -685,8 +1088,10 @@ static void DrawStatus(void) {
   if (!deck || cur >= deck->nslides) return;
   GetPortRect(&port);
   tr = &deck->slides[cur].tran;
-  n = sprintf(t, "Slide %lu of %lu   Transition: %s %s%s", (unsigned long)(cur + 1), (unsigned long)deck->nslides,
-              transName[tr->kind <= GT_MAXKIND ? tr->kind : 0], tr->kind > GT_FADE && tr->kind != GT_BLINDS ? dirName[tr->dir & 3] : "", dirty ? "   (changed)" : "");
+  if (mview.open) n = sprintf(t, "Slide Master view  (View > Normal closes it)");
+  else if (drawTable) n = sprintf(t, "Draw Table: drag a box, then draw lines. Esc ends.");
+  else n = sprintf(t, "Slide %lu of %lu   Transition: %s%s%s%s", (unsigned long)(cur + 1), (unsigned long)deck->nslides,
+              transName[tr->kind <= GT_MAXKIND ? tr->kind : 0], gx_props_u8(&deck->slides[cur].p, SL_HIDDEN, 0) ? "   hidden" : "", tr->advance ? "   timed" : "", dirty ? "   (changed)" : "");
   r = port; r.h1 = LIST_W; r.v1 = port.v2 - 12; EraseRect(&r);
   MoveTo(LIST_W + 8, port.v2 - 3); DrawText((Pointer)t, n);
 }
@@ -707,12 +1112,17 @@ static void DrawWindow(void) {
     MoveTo(10, 24); DrawText((Pointer)m, (int)strlen(m));
     return;
   }
+  if (sorter) { DrawSorter(); if (message) { MoveTo(12, r.v2 - 18); DrawText((Pointer)message, (int)strlen(message)); } return; }
   w = r.h2 - r.h1 - LIST_W - 16; h = r.v2 - r.v1 - 18;
-  SetRect(&stage, LIST_W + 8, 4, LIST_W + 8 + w, 4 + h);
-  if (notesPage) {                              /* the slide smaller, its notes underneath */
-    SetRect(&stage, LIST_W + 8 + w / 5, 4, LIST_W + 8 + w - w / 5, 4 + (h * 3) / 5);
-    SetRect(&notesRect, LIST_W + 8, stage.v2 + 4, LIST_W + 8 + w, 4 + h);
+  { Rect space; SetRect(&space, LIST_W + 8, 4, LIST_W + 8 + w, 4 + h); Fit(&space, &stage); }
+  if (notesPage) {                              /* the slide and its notes where the notes master puts them */
+    Rect space; const gx_box *img = NULL, *body = NULL; gx_u32 k;
+    SetRect(&space, LIST_W + 8, 4, LIST_W + 8 + w, 4 + h);
+    for (k = 0; k < deck->nm.nboxes; k++) { if (deck->nm.boxes[k].role == GR_IMAGE) img = &deck->nm.boxes[k]; if (deck->nm.boxes[k].role == GR_BODY) body = &deck->nm.boxes[k]; }
+    if (img) BoxRect(img, &space, &stage); else SetRect(&stage, LIST_W + 8 + w / 5, 4, LIST_W + 8 + w - w / 5, 4 + (h * 3) / 5);
+    if (body) BoxRect(body, &space, &notesRect); else SetRect(&notesRect, LIST_W + 8, stage.v2 + 4, LIST_W + 8 + w, 4 + h);
   }
+  page = stage;
   DrawList();
   MoveTo(LIST_W - 1, 0); LineTo(LIST_W - 1, r.v2);
   DrawStage();
@@ -725,6 +1135,7 @@ static void RedrawWindow(void) { if (docWindow) { StartDrawing(docWindow); DrawW
 static void RedrawEdit(void) {
   if (!docWindow || !deck) return;
   StartDrawing(docWindow);
+  if (sorter) { DrawWindow(); return; }
   DrawStage(); DrawStatus();
   if (cur >= top && cur < top + (gx_u32)ListRows()) DrawRow(cur, 2 + (int)(cur - top) * LIST_ROW);
 }
@@ -750,7 +1161,7 @@ static void ShowDeck(void) { OpenEditWindow(); RedrawWindow(); }
 
 static void SelectSlide(gx_u32 i) {
   if (!deck || i >= deck->nslides) return;
-  cur = i; editBox = -1; selBox = -1;
+  cur = i; editBox = -1; selBox = -1; selMask[0] = selMask[1] = 0;
   RedrawWindow();
 }
 
@@ -758,13 +1169,17 @@ static void SelectSlide(gx_u32 i) {
 
 static gx_story *EditStory(void) { gx_box *b = EditBox(); return b ? gx_deck_box_story(deck, b) : NULL; }
 
-static void StopEdit(void) { editBox = -1; pendFace = -1; }
+static void StopEdit(void) { editBox = -1; pendFace = -1; selMask[0] = selMask[1] = 0; }
 
 /* Repaint only the box being typed in; the whole slide when something else is under it. */
 static void RedrawBox(void) {
   gx_box *b = EditBox(); gx_story *st = EditStory(); Rect r, o; gx_u32 k; const gx_slide *s;
   if (!docWindow || !deck || !b || !st) { RedrawEdit(); return; }
-  if (b == &notesBox || Dark()) { RedrawEdit(); return; }
+  if (b != &notesBox && gx_props_u8(&b->p, BX_AUTOFIT, 0)) { FitShape(b); RedrawWindow(); return; }
+  if (b == &notesBox || mview.open || deck->masters[0].nboxes > 2 || gx_props_u8(&deck->p, DP_THEME, 0)) { RedrawEdit(); return; }
+  { gx_bg bg; const gx_layout_def *l = gx_deck_find_layout(deck, deck->slides[cur].layout_oid);
+    gx_deck_bg_get(deck, &deck->slides[cur], &bg);
+    if (bg.kind != GFILL_SOLID || QDColor(bg.c1, 15) != 15 || (l && l->nboxes)) { RedrawEdit(); return; } }
   StartDrawing(docWindow);
   BoxRect(b, &stage, &r);
   s = &deck->slides[cur];
@@ -773,7 +1188,7 @@ static void RedrawBox(void) {
     BoxRect(&s->boxes[k], &stage, &o);
     if (o.h1 < r.h2 + 4 && o.h2 > r.h1 - 4 && o.v1 < r.v2 + 17 && o.v2 > r.v1 - 3) { RedrawEdit(); return; }   /* what the erase below covers */
   }
-  viewPct = stage.v2 - stage.v1 >= 170 ? 50 : 40; curFont = -1; UseFont(0, 0);
+  page = stage; viewPct = ZoomFor(&stage); curFont = -1; UseFont(0, 0);
   o = r; InsetRect(&o, -3, -2); o.v2 += 14;
   { Rect in = stage; InsetRect(&in, 1, 1); ClipRect(&in); }      /* leave the slide's frame */
   EraseRect(&o);
@@ -784,7 +1199,7 @@ static void RedrawBox(void) {
   if (b->role == GR_TITLE && cur >= top && cur < top + (gx_u32)ListRows()) DrawRow(cur, 2 + (int)(cur - top) * LIST_ROW);
 }
 
-static void Changed(gx_u32 select) { dirty = 1; editBox = -1; selBox = -1; cur = select; RedrawWindow(); }
+static void Changed(gx_u32 select) { dirty = 1; editBox = -1; selBox = -1; selMask[0] = selMask[1] = 0; cur = select; RedrawWindow(); }
 
 static void TextChanged(void) { dirty = 1; EffStale(); }
 
@@ -815,22 +1230,26 @@ static void StartEdit(int box, Point p, int extend, int clicks) {
   gx_story *st = gx_deck_box_story(deck, b);
   Rect r; int k, x; gx_u32 off; int same = editBox == box;
   if (!st || !st->tlen) return;
-  editBox = box; selBox = -1;
+  editBox = box; selBox = -1; selMask[0] = selMask[1] = 0; page = stage;
   if (!same) { textMarked = 0; pendFace = -1; }
   BoxRect(b, &stage, &r);
   if (b->kind == GB_TABLE) {
-    WrapTable(st, &r);
-    caret = st->tlen - 1;
-    for (k = 0; k < nlines; k++) if (p.v <= lines[k].y + 2 && p.h < lines[k].rx) break;
+    viewPct = ZoomFor(&stage);
+    WrapTable(b, st, &r);
+    off = caret > st->tlen - 1 ? st->tlen - 1 : caret;
+    for (k = 0; k < nlines; k++) if (!lines[k].covered && PtInRect(&p, &lines[k].r)) break;
     if (k < nlines) {
       x = lines[k].x;
+      UseFont(0, 0); SetTextFace(lines[k].bold ? GF_BOLD : 0);
       for (off = lines[k].start; off < lines[k].end; off++) { int w = ByteW(st->text[off]); if (p.h < x + (w + 1) / 2) break; x += w; }
-      caret = off;
-    }
-    anchor = caret; RedrawEdit(); return;
+      SetTextFace(0);
+    } else off = st->tlen - 1;
+    caret = off;
+    if (!extend || !same) anchor = off;
+    RedrawEdit(); return;
   }
   StartDrawing(docWindow);
-  viewPct = b == &notesBox ? 100 : stage.v2 - stage.v1 >= 170 ? 50 : 40; curFont = -1; UseFont(0, 0);
+  viewPct = b == &notesBox ? 100 : ZoomFor(&stage); curFont = -1; UseFont(0, 0);
   EffStale();
   if (!LayBox(b, st, &r)) return;
   off = OffsetAt(st, p.h, p.v);
@@ -846,7 +1265,7 @@ static void StartEdit(int box, Point p, int extend, int clicks) {
   StartDrawing(docWindow);
   while (StillDown(0)) {                              /* drag to select */
     Point q; GetMouse(&q);
-    viewPct = b == &notesBox ? 100 : stage.v2 - stage.v1 >= 170 ? 50 : 40;
+    viewPct = b == &notesBox ? 100 : ZoomFor(&stage);
     EffStale(); LayBox(b, st, &r);
     off = OffsetAt(st, q.h, q.v);
     if (off > CaretMax(st)) off = CaretMax(st);
@@ -925,6 +1344,8 @@ static void ClickInWindow(void) {
   StartDrawing(docWindow);
   p = lastEvent.where;
   GlobalToLocal(&p);
+  if (sorter) { SorterClick(p, clicks); return; }
+  if (drawTable && PtInRect(&p, &stage)) { StopEdit(); selBox = -1; DrawTableDrag(p); return; }
   if (p.h < LIST_W) {
     gx_u32 i = top + (gx_u32)((p.v - 2) / LIST_ROW);
     if (p.v >= 2 && i < deck->nslides) { if (i == cur && clicks == 2) StartShow(cur); else SelectSlide(i); }
@@ -946,10 +1367,12 @@ static void ClickInWindow(void) {
     BoxRect(b, &stage, &r); in = r; InsetRect(&in, 5, 3);
     InsetRect(&r, -2, -1);
     if (!PtInRect(&p, &r)) continue;
+    if (extend && editBox < 0 && selBox >= 0) { ToggleSel(k); RedrawEdit(); return; }     /* Shift-click: pick more objects */
     if (GX_BOX_HAS_STORY(b->kind) && (PtInRect(&p, &in) || editBox == k)) { StartEdit(k, p, extend, clicks); return; }
     StopEdit(); selBox = k; RedrawEdit(); DragBox(p, 0); return;
   }
   if (editBox >= 0 || selBox >= 0) { StopEdit(); selBox = -1; RedrawEdit(); }
+  EffStale();
 }
 
 static void AddShape(gx_u8 kind) {
@@ -994,13 +1417,17 @@ static int TakeClip(int box) {
   gx_deck *c = gx_deck_clip(deck, cur, box);
   if (!c) { SysBeep(); return 0; }
   if (clip) gx_deck_free(clip);
-  clip = c; clipIsSlide = box < 0;
+  clip = c; clipIsSlide = box < 0; textNewer = 0;
   return 1;
 }
 
 static void CopyText(const gx_story *st) {
   gx_u32 lo = SelLo(), hi = SelHi(), i, n = 0; gx_u8 *buf;
   if (lo == hi) return;
+  if (clipText) gx_story_free(clipText);                 /* the formatted copy, for Paste Special */
+  clipText = gx_story_new(0, 0);
+  if (clipText && gx_story_paste_from(clipText, 0, st, lo, hi - lo) != GX_OK) { gx_story_free(clipText); clipText = NULL; }
+  textNewer = 1;
   buf = (gx_u8 *)malloc(hi - lo);
   if (!buf) return;
   for (i = lo; i < hi; i++) {
@@ -1267,26 +1694,29 @@ static void DoReplace(void) {
 
 static void MoveLine(int delta, const gx_story *st) {
   int k, x, want; gx_u32 off; gx_box *b = EditBox(); Rect r;
+  page = stage;
   BoxRect(b, &stage, &r);
   StartDrawing(docWindow);
   if (b->kind == GB_TABLE) {
-    WrapTable(st, &r);
-    for (k = nlines - 1; k > 0; k--) if (caret >= lines[k].start) break;
-    delta *= ncols;                                  /* up and down stay in the column */
-    if (k + delta < 0 || k + delta >= nlines) return;
+    viewPct = ZoomFor(&stage);
+    WrapTable(b, st, &r);
+    k = CellOf(caret);
     want = lines[k].x + SpanW(st->text, lines[k].start, caret);
-    k += delta; x = lines[k].x;
+    do k += delta * ncols; while (k >= 0 && k < nlines && lines[k].covered);     /* up and down stay in the column */
+    if (k < 0 || k >= nlines) return;
+    x = lines[k].x;
     for (off = lines[k].start; off < lines[k].end; off++) { int w = ByteW(st->text[off]); if (want < x + (w + 1) / 2) break; x += w; }
     caret = off;
     return;
   }
-  viewPct = b == &notesBox ? 100 : stage.v2 - stage.v1 >= 170 ? 50 : 40; curFont = -1; UseFont(0, 0);
+  viewPct = b == &notesBox ? 100 : ZoomFor(&stage); curFont = -1; UseFont(0, 0);
   EffStale();
   if (!LayBox(b, st, &r)) return;
   k = LineOf(caret);
   if (k + delta < 0 || k + delta >= (int)lay.nlines) return;
   want = XAt(st, &lay.lines[k], caret);
-  caret = OffsetAt(st, want, boxY + (int)(lay.lines[k + delta].y / 8) + 1);
+  if (LineCol(&lay.lines[k + delta]) != LineCol(&lay.lines[k])) want = LineX(st, &lay.lines[k + delta]);
+  caret = OffsetAt(st, want, LineY(&lay.lines[k + delta]) + 1);
 }
 
 /* every printable key already waiting is inserted with the first one, with one repaint (see lessons L-048) */
@@ -1304,38 +1734,29 @@ static int TypeAhead(gx_u8 first, gx_u8 *out) {
 }
 
 /* Tab goes to the next cell and Return to the one below; past the last row each adds a row like the last one. */
-static int AddRow(gx_story *st) {
-  gx_u8 row[34]; int n = 0, i;
-  row[n++] = GM_CR;
-  for (i = (int)st->tlen - 2; i >= 0 && st->text[i] != GM_CR; i--) if (st->text[i] == 9 && n < 33) row[n++] = 9;
+static int AddRow(void) {
+  gx_box *b = EditBox(); static gx_dtab t;
+  if (!b || gx_dtab_get(deck, b, &t)) return 0;
   MarkText();
-  if (gx_story_insert(st, st->tlen - 1, row, (gx_u32)n) != GX_OK) return 0;
+  if (gx_dtab_insert_row(deck, b, t.rows) != GX_OK) return 0;
   dirty = 1;
   return 1;
 }
 
 static void TableMove(gx_story *st, int down) {
-  gx_u32 i; int col = 0, k;
-  if (!down) {
-    for (i = caret; i < st->tlen && st->text[i] != 9 && st->text[i] != GM_CR; i++) ;
-    if (i + 1 >= st->tlen && !AddRow(st)) { SysBeep(); return; }
-    caret = i + 1;
-    return;
+  static gx_dtab t; int r, c; gx_u32 a, e; gx_box *b = EditBox();
+  if (gx_dtab_get(deck, b, &t)) return;
+  gx_dtab_cell_at(st, caret, &r, &c);
+  for (;;) {
+    if (down) r++; else if (++c >= t.cols) { c = 0; r++; }
+    if (r >= t.rows) {
+      if (!AddRow()) { SysBeep(); return; }
+      gx_dtab_get(deck, b, &t);
+    }
+    if (t.c[r][c].cs) break;                     /* merged-over cells are passed */
   }
-  for (i = caret; i > 0 && st->text[i - 1] != GM_CR; i--) if (st->text[i - 1] == 9) col++;
-  for (i = caret; i < st->tlen && st->text[i] != GM_CR; i++) ;
-  if (i + 1 >= st->tlen && !AddRow(st)) { SysBeep(); return; }
-  for (k = 0, i++; k < col && i < st->tlen && st->text[i] != GM_CR; i++) if (st->text[i] == 9) k++;
-  caret = i;
-}
-
-/* one more column: an empty cell at the end of every row */
-static void TableColumn(void) {
-  gx_box *b = EditBox(); gx_story *st = b && b->kind == GB_TABLE ? gx_deck_box_story(deck, b) : NULL; gx_u32 i; gx_u8 tab = 9;
-  if (!st) { SysBeep(); return; }                       /* click in a table first */
-  Mark(); textMarked = 0;
-  for (i = st->tlen; i > 0; i--) if (st->text[i - 1] == GM_CR) { if (gx_story_insert(st, i - 1, &tab, 1) != GX_OK) break; if (caret >= i) caret++; }
-  dirty = 1; RedrawEdit();
+  gx_dtab_text(st, r, c, &a, &e);
+  caret = a;
 }
 
 static void EditKey(int c, unsigned mods) {
@@ -1344,15 +1765,21 @@ static void EditKey(int c, unsigned mods) {
   table = EditBox()->kind == GB_TABLE;
   if (caret > CaretMax(st)) caret = CaretMax(st);
   if (anchor > CaretMax(st)) anchor = CaretMax(st);
-  if (c == 0x1B) { selBox = editBox == BOX_NOTES ? -1 : editBox; StopEdit(); RedrawEdit(); return; }
+  if (c == 0x1B) { selBox = editBox == BOX_NOTES ? -1 : editBox; StopEdit(); drawTable = 0; RedrawEdit(); return; }
   if (c == 0x08 || c == 0x15 || c == 0x0B || c == 0x0A) {                       /* arrows; Shift selects */
     if (c == 0x08) { if (!ext && anchor != caret) caret = SelLo(); else if (caret > 0) caret--; }
     else if (c == 0x15) { if (!ext && anchor != caret) caret = SelHi(); else if (caret < CaretMax(st)) caret++; }
     else MoveLine(c == 0x0B ? -1 : 1, st);
-    if (!ext || table) anchor = caret;
+    if (!ext) anchor = caret;
     pendFace = -1;
-    if (caret != was || anchor != oldAnchor) RedrawBox();
+    if (caret != was || anchor != oldAnchor) { if (table) RedrawEdit(); else RedrawBox(); }
     return;
+  }
+  if (!table && c == 0x09 && editBox != BOX_NOTES && anchor == caret) {       /* at the start of a list line, Tab moves it in */
+    gx_u32 ps = 0; gx_eff e;
+    gx_story_par_index(st, caret, &ps);
+    gx_eff_par(&deck->c, st, caret, &e);
+    if (e.list && ps == caret) { Level(ext ? -1 : 1); return; }
   }
   if (table && (c == 0x09 || c == 0x0D)) { MarkText(); TableMove(st, c == 0x0D); anchor = caret; EffStale(); RedrawEdit(); return; }
   if (c == 0x7F || c == 0x06) {                                 /* delete before the caret; control-F: after it */
@@ -1376,6 +1803,17 @@ static void EditKey(int c, unsigned mods) {
 
 static void ListKey(int c, unsigned mods) {
   if (!deck) return;
+  if (c == 0x1B && drawTable) { drawTable = 0; RedrawWindow(); return; }
+  if (sorter) {
+    if (c == 0x08 && cur > 0) { cur--; RedrawWindow(); }
+    else if (c == 0x15 && cur + 1 < deck->nslides) { cur++; RedrawWindow(); }
+    else if (c == 0x0B && cur >= SORT_COLS) { cur -= SORT_COLS; RedrawWindow(); }
+    else if (c == 0x0A && cur + SORT_COLS < deck->nslides) { cur += SORT_COLS; RedrawWindow(); }
+    else if (c == 0x0D) SetView(0);
+    else if (c == 0x7F) SlideCommand(slide_Delete);
+    else if (c == 'h' || c == 'H') HideSlide();
+    return;
+  }
   if (SelBox()) {
     if (c == 0x08 || c == 0x15 || c == 0x0B || c == 0x0A) Nudge(c, (mods & 0x0200) != 0);
     else if (c == 0x7F) DeleteBox();
@@ -1535,6 +1973,7 @@ static int AskText(const char *prompt, char *buf) {
 /* Is it safe to drop the current deck? */
 static int MayDiscard(void) {
   int a;
+  LeaveMaster();
   if (!deck || !dirty) return 1;
   a = Ask("Save changes to this presentation?", "Save", "Don't Save");
   return a == 1 ? DoSave() : a == 2;
@@ -1553,10 +1992,910 @@ static int OpenWithDialog(void) {
   return 1;
 }
 
+/* ---- forms and lists: the small windows most 0.7 commands use ------------------------------------ */
+
+typedef struct { const char *label; const char *const *opts; int nopt, v; char s[40]; } Field;   /* opts: a choice; else typed */
+static Field fld[11];
+static int nfld, fsel, ffresh;
+static const char *formTitle;
+#define ROW_H 11
+
+static void FormField(const char *label, const char *const *opts, int nopt, int v, const char *s) {
+  Field *f = &fld[nfld++];
+  f->label = label; f->opts = opts; f->nopt = nopt; f->v = v < 0 || v >= nopt ? 0 : v;
+  f->s[0] = 0; if (s) { strncpy(f->s, s, sizeof f->s - 1); f->s[sizeof f->s - 1] = 0; }
+}
+static void FormRow(int i) {
+  Rect r; const char *t = fld[i].opts ? fld[i].opts[fld[i].v] : fld[i].s;
+  SetRect(&r, 4, 4 + i * ROW_H, 396, 4 + (i + 1) * ROW_H); EraseRect(&r);
+  MoveTo(10, 13 + i * ROW_H); DrawText((Pointer)fld[i].label, (int)strlen(fld[i].label));
+  MoveTo(170, 13 + i * ROW_H); DrawText((Pointer)t, (int)strlen(t));
+  if (i == fsel) { if (!fld[i].opts) DrawChar('_'); else DrawText((Pointer)"  < >", 5); SetRect(&r, 166, 4 + i * ROW_H, 168, 4 + (i + 1) * ROW_H); PaintRect(&r); }
+}
+static void FormContents(void) {
+  int i; Rect r;
+  for (i = 0; i < nfld; i++) FormRow(i);
+  SetRect(&r, 200, 8 + nfld * ROW_H, 270, 22 + nfld * ROW_H); FrameRect(&r); MoveTo(226, 18 + nfld * ROW_H); DrawText((Pointer)"OK", 2);
+  SetRect(&r, 290, 8 + nfld * ROW_H, 380, 22 + nfld * ROW_H); FrameRect(&r); MoveTo(312, 18 + nfld * ROW_H); DrawText((Pointer)"Cancel", 6);
+}
+
+static GrafPortPtr PopWindow(int w, int h, VoidProcPtr draw) {
+  static ParamList wp; static char title[] = "\pGSX-Slides"; GrafPortPtr win;
+  memset(&wp, 0, sizeof wp);
+  wp.paramLength = 78; wp.wFrameBits = 0xC0E4; wp.wTitle = (Pointer)title;
+  wp.wDataH = h; wp.wDataW = w; wp.wMaxH = h; wp.wMaxW = w;
+  wp.wPosition.v1 = h > 150 ? 27 : 45; wp.wPosition.h1 = 320 - w / 2; wp.wPosition.v2 = wp.wPosition.v1 + h; wp.wPosition.h2 = wp.wPosition.h1 + w;
+  wp.wPlane = (GrafPortPtr)topMost;
+  win = NewWindow(&wp);
+  if (!win) return NULL;
+  SetContentDraw(draw, win);
+  StartDrawing(win);
+  return win;
+}
+/* an event loop over one window: the next key (returns it) or click (returns -1, *p set), 0x1B when closed */
+static int PopEvent(GrafPortPtr win, Point *p) {
+  for (;;) {
+    int ev = TaskMaster(0x076E, &lastEvent);
+    if (FrontWindow() != win) SelectWindow(win);
+    if (ev == wInGoAway) return 0x1B;
+    else if (ev == wInSpecial || ev == wInMenuBar) HiliteMenu(0, (int)(lastEvent.wmTaskData >> 16));
+    else if (ev == keyDownEvt || ev == autoKeyEvt) return (int)(lastEvent.message & 0xFF);
+    else if (ev == wInContent) { *p = lastEvent.where; StartDrawing(win); GlobalToLocal(p); return -1; }
+  }
+}
+static void PopClose(GrafPortPtr win) { CloseWindow(win); if (docWindow) StartDrawing(docWindow); }
+
+/* Fill in the fields set up with FormField. 1: OK. */
+static int RunForm(void) {
+  GrafPortPtr win; int result = -1, was, c, n; Point p;
+  fsel = 0; ffresh = 1;
+  win = PopWindow(400, 26 + nfld * ROW_H, (VoidProcPtr)FormContents);
+  if (!win) return 0;
+  FormContents();
+  while (result < 0) {
+    c = PopEvent(win, &p); StartDrawing(win); was = fsel;
+    if (c == -1) {
+      if (p.v >= 8 + nfld * ROW_H) { if (p.h >= 200 && p.h < 270) result = 1; else if (p.h >= 290 && p.h < 380) result = 0; }
+      else if (p.v >= 4 && (p.v - 4) / ROW_H < nfld) {
+        fsel = (p.v - 4) / ROW_H; ffresh = 1;
+        if (fld[fsel].opts) fld[fsel].v = (fld[fsel].v + 1) % fld[fsel].nopt;
+        FormRow(was); FormRow(fsel);
+      }
+      continue;
+    }
+    if (c == 0x0D) result = 1;
+    else if (c == 0x1B) result = 0;
+    else if (c == 0x0B || c == 0x0A || c == 0x09) { fsel = (fsel + (c == 0x0B ? nfld - 1 : 1)) % nfld; ffresh = 1; FormRow(was); FormRow(fsel); }
+    else if (fld[fsel].opts) {
+      if (c == 0x15 || c == ' ') fld[fsel].v = (fld[fsel].v + 1) % fld[fsel].nopt;
+      else if (c == 0x08) fld[fsel].v = (fld[fsel].v + fld[fsel].nopt - 1) % fld[fsel].nopt;
+      FormRow(fsel);
+    } else {
+      n = (int)strlen(fld[fsel].s);
+      if (c == 0x7F || c == 0x08) { if (n) fld[fsel].s[n - 1] = 0; ffresh = 0; }
+      else if (c >= 32 && c != 127) { if (ffresh) n = 0; if (n < (int)sizeof fld[0].s - 1) { fld[fsel].s[n] = (char)c; fld[fsel].s[n + 1] = 0; } ffresh = 0; }
+      FormRow(fsel);
+    }
+  }
+  PopClose(win);
+  return result;
+}
+
+/* a number with up to two decimals, as hundredths */
+static long Hundredths(const char *s) {
+  long v = 0; int neg = 0, places = 0, dot = 0;
+  while (*s == ' ') s++;
+  if (*s == '-') { neg = 1; s++; }
+  for (; *s; s++) {
+    if (*s == '.') { if (dot) break; dot = 1; }
+    else if (*s >= '0' && *s <= '9') { if (dot) { if (places == 2) continue; places++; } if (v < 100000L) v = v * 10 + (*s - '0'); }
+    else break;
+  }
+  while (places < 2) { v *= 10; places++; }
+  return neg ? -v : v;
+}
+static void ShowHundredths(long h, char *out) { sprintf(out, "%ld.%02ld", h / 100, h % 100); }
+/* inches <-> deck units (576 to the inch) */
+static void ShowInches(long u, char *out) { ShowHundredths((u * 100L + 288L) / 576L, out); }
+static long Inches(const char *s) { long u = Hundredths(s) * 576L / 100L; return u < 0 ? 0 : u > 30000L ? 30000L : u; }
+
+static const char *const *pickItems;
+static int pickN, pickSel;
+static const char *pickTitle;
+#define PICK_ROWS 12
+static void PickRow(int i) {
+  Rect r; int x = 6 + (i / PICK_ROWS) * 196, y = 16 + (i % PICK_ROWS) * ROW_H;
+  SetRect(&r, x, y, x + 192, y + ROW_H); EraseRect(&r);
+  MoveTo(x + 6, y + 9); DrawText((Pointer)pickItems[i], (int)strlen(pickItems[i]));
+  if (i == pickSel) InvertRect(&r);
+}
+static void PickContents(void) {
+  int i;
+  MoveTo(12, 12); DrawText((Pointer)pickTitle, (int)strlen(pickTitle));
+  for (i = 0; i < pickN; i++) PickRow(i);
+}
+/* Choose one of n lines; -1 for none. */
+static int Pick(const char *title, const char *const *items, int n, int sel) {
+  GrafPortPtr win; int result = -2, c, was; Point p; int cols = (n + PICK_ROWS - 1) / PICK_ROWS;
+  pickTitle = title; pickItems = items; pickN = n; pickSel = sel < 0 || sel >= n ? 0 : sel;
+  win = PopWindow(cols > 1 ? 402 : 240, 20 + (cols > 1 ? PICK_ROWS : n) * ROW_H, (VoidProcPtr)PickContents);
+  if (!win) return -1;
+  PickContents();
+  while (result == -2) {
+    c = PopEvent(win, &p); StartDrawing(win); was = pickSel;
+    if (c == -1) {
+      int i = (p.v - 16) / ROW_H + (p.h - 6) / 196 * PICK_ROWS;
+      if (p.v >= 16 && (p.v - 16) / ROW_H < PICK_ROWS && i >= 0 && i < n) result = i;
+    } else if (c == 0x1B) result = -1;
+    else if (c == 0x0D) result = pickSel;
+    else if (c == 0x0B || c == 0x0A) { pickSel = (pickSel + (c == 0x0B ? n - 1 : 1)) % n; PickRow(was); PickRow(pickSel); }
+  }
+  PopClose(win);
+  return result;
+}
+
+static const char *const noYes[] = { "No", "Yes" };
+static const char *const hueNames[16] = { "Black", "Navy", "Olive", "Gray", "Maroon", "Purple", "Orange", "Pink", "Green", "Teal", "Lime", "Aqua", "Silver", "Sky", "Cream", "White" };
+/* the palette place of one of the sixteen screen colours */
+static int HueIndex(int hue) { return gx_common_add_color(&deck->c, qdRgb[hue]); }
+static int HueOf(gx_u8 idx) { int h = QDColor(idx, 15); return h < 0 ? 15 : h; }
+
+/* ---- what commands act on ------------------------------------------------------------------------ */
+
+/* the selected object, else the one whose text is being edited */
+static gx_box *CurBox(void) {
+  gx_box *b = SelBox();
+  if (!b && editBox >= 0 && editBox != BOX_NOTES) b = EditBox();
+  return b;
+}
+static void Redo_All(void) { dirty = 1; EffStale(); RedrawWindow(); }
+
+static void Picked(gx_u32 *m) {             /* the objects picked: the selection and any Shift-clicked with it */
+  m[0] = m[1] = 0;
+  if (selBox < 0) return;
+  if (selMask[selBox >> 5] & ((gx_u32)1 << (selBox & 31))) { m[0] = selMask[0]; m[1] = selMask[1]; }
+  else m[selBox >> 5] = (gx_u32)1 << (selBox & 31);
+}
+static void ToggleSel(int k) {
+  gx_u32 m[2]; int i;
+  Picked(m);
+  m[k >> 5] ^= (gx_u32)1 << (k & 31);
+  selMask[0] = m[0]; selMask[1] = m[1];
+  if (m[k >> 5] & ((gx_u32)1 << (k & 31))) selBox = k;
+  else for (selBox = -1, i = 0; i < GX_MAX_BOXES; i++) if (m[i >> 5] & ((gx_u32)1 << (i & 31))) selBox = i;
+}
+
+/* ---- master view and the sorter ------------------------------------------------------------------- */
+
+static void LeaveMaster(void) {
+  gx_u32 back = savedCur;
+  if (!mview.open) return;
+  editBox = -1; selBox = -1;
+  if (gx_deck_mv_close(deck, &mview) != GX_OK) SysBeep();
+  cur = back < deck->nslides ? back : 0; top = 0; dirty = 1; EffStale();
+}
+static void SetView(int how) {                 /* 0 normal, 1 sorter, 2 master, 3 notes page */
+  if (!deck || showWindow) return;
+  StopEdit(); selBox = -1; drawTable = 0;
+  if (how != 2) LeaveMaster();
+  sorter = how == 1; notesPage = how == 3;
+  if (how == 2 && !mview.open) {
+    Mark(); savedCur = cur;                    /* one undo step for the whole visit */
+    if (gx_deck_mv_open(deck, &mview) != GX_OK) SysBeep(); else { cur = 0; top = 0; }
+  }
+  EffStale(); RedrawWindow();
+}
+
+static void SorterCell(gx_u32 i, Rect *r) {
+  Rect port; int w, h, k = (int)(i - top);
+  GetPortRect(&port);
+  w = (port.h2 - port.h1) / SORT_COLS; h = (port.v2 - port.v1 - 12) / SORT_ROWS;
+  SetRect(r, (k % SORT_COLS) * w + 6, (k / SORT_COLS) * h + 3, (k % SORT_COLS) * w + w - 6, (k / SORT_COLS) * h + h - 9);
+}
+static void DrawSorter(void) {
+  gx_u32 i; Rect r, port; char t[24]; int n;
+  GetPortRect(&port);
+  while (cur < top) top -= SORT_COLS > top ? top : SORT_COLS;
+  while (cur >= top + SORT_COLS * SORT_ROWS) top += SORT_COLS;
+  EraseRect(&port);
+  for (i = top; i < deck->nslides && i < top + SORT_COLS * SORT_ROWS; i++) {
+    int hidden = gx_props_u8(&deck->slides[i].p, SL_HIDDEN, 0);
+    SorterCell(i, &r);
+    ClipRect(&r); DrawSlideAt(i, &r, 0, 0, 1); ClipRect(&port);
+    FrameRect(&r);
+    if (hidden) { MoveTo(r.h1, r.v1); LineTo(r.h2, r.v2); }
+    UseFont(0, 0);
+    n = sprintf(t, "%lu%s", (unsigned long)(i + 1), hidden ? " (hidden)" : "");
+    MoveTo(r.h1 + 2, r.v2 + 8); DrawText((Pointer)t, n);
+    if (i == cur) { InsetRect(&r, -3, -2); SetPenSize(2, 1); FrameRect(&r); SetPenSize(1, 1); }
+  }
+  n = sprintf(t, "%lu slides", (unsigned long)deck->nslides);
+  MoveTo(port.h2 - 100, port.v2 - 3); DrawText((Pointer)t, n);
+}
+static void SorterClick(Point p, int clicks) {
+  gx_u32 i, from; Rect r; Point q;
+  for (i = top; i < deck->nslides && i < top + SORT_COLS * SORT_ROWS; i++) {
+    SorterCell(i, &r);
+    if (!PtInRect(&p, &r)) continue;
+    if (i == cur && clicks == 2) { SetView(0); return; }
+    cur = i; from = i; RedrawWindow();
+    q = p;
+    StartDrawing(docWindow);
+    while (StillDown(0)) GetMouse(&q);                  /* dragged onto another: it moves there */
+    for (i = top; i < deck->nslides && i < top + SORT_COLS * SORT_ROWS; i++) {
+      SorterCell(i, &r);
+      if (i != from && PtInRect(&q, &r)) { Mark(); if (gx_deck_move_slide(deck, from, i) == GX_OK) { cur = i; dirty = 1; RedrawWindow(); } break; }
+    }
+    return;
+  }
+}
+
+static void HideSlide(void) {
+  gx_u8 one = 1; gx_slide *s;
+  if (!deck || mview.open || cur >= deck->nslides) { SysBeep(); return; }
+  Mark(); s = &deck->slides[cur];
+  if (gx_props_u8(&s->p, SL_HIDDEN, 0)) gx_props_del(&s->p, SL_HIDDEN); else gx_props_set(&s->p, SL_HIDDEN, &one, 1);
+  Redo_All();
+}
+
+/* ---- layouts and placeholders ---------------------------------------------------------------------- */
+
+static const char *layNames[32];
+static int PickLayout(const char *title) {
+  int i, n = deck->nlayouts > 24 ? 24 : (int)deck->nlayouts;
+  for (i = 0; i < n; i++) layNames[i] = gx_deck_layout_name(deck, (gx_u32)i);
+  return Pick(title, layNames, n, 0);
+}
+static void NewFromLayout(void) {
+  int i; gx_u32 at;
+  if (!deck || mview.open) { SysBeep(); return; }
+  if ((i = PickLayout("New slide with layout:")) < 0) return;
+  at = deck->nslides ? cur + 1 : 0;
+  Mark();
+  if (gx_deck_add_slide(deck, deck->layouts[i].oid, at, NULL) == GX_OK) Changed(at); else SysBeep();
+}
+static void Layouts(void) {
+  static const char *const what[] = { "Insert Layout...", "Rename Layout...", "Delete Layout" };
+  static char name[FIND_MAX + 1]; int op, i, rc = GX_OK, on;
+  if (!deck) return;
+  if (!mview.open) SetView(2);
+  if ((op = Pick("Layouts", what, 3, 0)) < 0) return;
+  on = cur >= 1 && cur + 2 < deck->nslides ? (int)cur - 1 : -1;       /* the layout page we are on */
+  if (op && on < 0) { Ask("Choose a layout page first.", "OK", NULL); return; }
+  name[0] = 0;
+  if (op == 1) { strncpy(name, gx_deck_layout_name(deck, (gx_u32)on), FIND_MAX); name[FIND_MAX] = 0; }
+  if (op < 2 && !AskText("Layout name:", name)) return;
+  StopEdit(); selBox = -1;
+  gx_deck_mv_close(deck, &mview);
+  if (op == 0) { i = gx_deck_insert_layout(deck, name); if (i < 0) rc = i; else on = i; }
+  else if (op == 1) rc = gx_deck_rename_layout(deck, (gx_u32)on, name);
+  else rc = gx_deck_delete_layout(deck, (gx_u32)on);
+  gx_deck_mv_open(deck, &mview);
+  cur = (gx_u32)(on + 1); if (cur >= deck->nslides) cur = 0;
+  if (op == 2 && rc == GX_OK) cur = 0;
+  Redo_All();
+  if (rc == GX_E_LIMIT && op == 2) Ask("Slides still use that layout.", "OK", NULL); else if (rc != GX_OK) SysBeep();
+}
+static void Placeholder(void) {
+  static const char *const what[] = { "Title", "Subtitle", "Content", "Text", "Picture", "Table" };
+  static const gx_u8 role[] = { GR_TITLE, GR_SUBTITLE, GR_BODY, GR_TEXT, GR_IMAGE, GR_TABLEPH };
+  int i; gx_box *b = NULL; gx_u8 kind;
+  if (!deck || !mview.open || cur < 1 || cur + 2 >= deck->nslides) { Ask("Placeholders go on a layout page.", "OK", NULL); return; }
+  if ((i = Pick("Insert placeholder:", what, 6, 2)) < 0) return;
+  kind = role[i] == GR_TABLEPH ? GB_TABLE : role[i] == GR_IMAGE ? GB_RECT : GB_TEXT;
+  if (gx_deck_add_box(deck, &deck->slides[cur], kind, 960, 1200, (gx_u16)(deck->sw - 1920), 1200, &b) != GX_OK) { SysBeep(); return; }
+  b->role = role[i];
+  if (kind == GB_RECT) { b->line = 0; b->linew = 1; }
+  else gx_story_set_utf8(gx_deck_box_story(deck, b), kind == GB_TABLE ? "Table\t\n\t" : what[i], (gx_u32)strlen(kind == GB_TABLE ? "Table\t\n\t" : what[i]));
+  StopEdit(); selBox = (int)deck->slides[cur].nboxes - 1; Redo_All();
+}
+
+/* ---- design ---------------------------------------------------------------------------------------- */
+
+static void Theme(int item) {
+  int i = -1, rc = GX_OK;
+  if (!deck) return;
+  LeaveMaster();
+  switch (item) {
+    case dsn_Theme:   i = Pick("Theme:", gx_theme_names, GX_NTHEMES, gx_props_u8(&deck->p, DP_THEME, 0)); break;
+    case dsn_Variant: i = Pick("Variant:", gx_variant_names, GX_NVARIANTS, gx_props_u8(&deck->p, DP_VARIANT, 0)); break;
+    case dsn_Colors:  i = Pick("Colour scheme:", gx_colors_names, GX_NCOLORSETS, gx_props_u8(&deck->p, DP_COLORS, 0)); break;
+    case dsn_Fonts:   i = Pick("Font scheme (headings / text):", gx_fonts_names, GX_NFONTSETS, gx_props_u8(&deck->p, DP_FONTS, 0)); break;
+    case dsn_Effects: i = Pick("Effects for shapes:", gx_effect_names, GX_NEFFECTS, gx_props_u8(&deck->p, DP_EFFECT, 0)); break;
+    case dsn_BgStyle: i = Pick("Background style:", gx_bgstyle_names, GX_NBGSTYLES, gx_props_u8(&deck->p, DP_BGSTYLE, 0)); break;
+    default: break;
+  }
+  if (i < 0) { RedrawWindow(); return; }
+  Mark();
+  if (item == dsn_Theme) rc = gx_deck_theme(deck, i);
+  else if (item == dsn_Variant) rc = gx_deck_variant(deck, i);
+  else if (item == dsn_Colors) rc = gx_deck_colors(deck, i);
+  else if (item == dsn_Fonts) rc = gx_deck_fonts(deck, i);
+  else if (item == dsn_Effects) gx_deck_effect(deck, i);
+  else gx_deck_bg_style(deck, i);
+  if (rc != GX_OK) SysBeep();
+  Redo_All();
+}
+
+static void FormatBackground(void) {
+  static const char *const fills[] = { "Theme background", "Solid", "Gradient", "Pattern" };
+  static const char *const where[] = { "This slide", "All slides" };
+  gx_bg bg; int own, all;
+  if (!deck || cur >= deck->nslides) return;
+  LeaveMaster();
+  own = gx_deck_bg_get(deck, &deck->slides[cur], &bg);
+  nfld = 0;
+  FormField("Fill", fills, 4, own ? bg.kind : 0, NULL);
+  FormField("Colour", hueNames, 16, HueOf(bg.c1), NULL);
+  FormField("Second colour", hueNames, 16, HueOf(bg.c2), NULL);
+  FormField("Apply to", where, 2, 0, NULL);
+  if (!RunForm()) return;
+  Mark();
+  all = fld[3].v;
+  if (fld[0].v) { bg.kind = (gx_u8)fld[0].v; bg.c1 = (gx_u8)HueIndex(fld[1].v); bg.c2 = (gx_u8)HueIndex(fld[2].v); }
+  gx_deck_bg_set(deck, all ? NULL : &deck->slides[cur], fld[0].v ? &bg : NULL);
+  Redo_All();
+}
+
+static void HideGraphics(void) {
+  gx_u8 one = 1; gx_slide *s;
+  if (!deck || mview.open || cur >= deck->nslides) { SysBeep(); return; }
+  Mark(); s = &deck->slides[cur];
+  if (gx_props_u8(&s->p, SL_HIDEBG, 0)) gx_props_del(&s->p, SL_HIDEBG); else gx_props_set(&s->p, SL_HIDEBG, &one, 1);
+  Redo_All();
+}
+
+static void SlideSize(void) {
+  static const char *const kinds[] = { "On-screen 4:3", "Widescreen 16:9", "Widescreen 16:10", "Letter paper", "A4 paper", "Custom" };
+  static const gx_u16 ws[5] = { 5760, 7680, 5760, 6336, 6736 }, hs[5] = { 4320, 4320, 3600, 4896, 4764 };
+  int i; long w, h;
+  if (!deck) return;
+  LeaveMaster();
+  for (i = 0; i < 5 && (ws[i] != deck->sw || hs[i] != deck->sh); i++) ;
+  nfld = 0;
+  FormField("Size", kinds, 6, i, NULL);
+  FormField("Width (inches)", NULL, 0, 0, NULL); ShowInches(deck->sw, fld[1].s);
+  FormField("Height (inches)", NULL, 0, 0, NULL); ShowInches(deck->sh, fld[2].s);
+  if (!RunForm()) return;
+  w = fld[0].v < 5 ? (long)ws[fld[0].v] : Inches(fld[1].s);
+  h = fld[0].v < 5 ? (long)hs[fld[0].v] : Inches(fld[2].s);
+  Mark();
+  if (w > 65535L || h > 65535L || gx_deck_set_size(deck, (gx_u16)w, (gx_u16)h) != GX_OK) Ask("A side is 1 to 28 inches.", "OK", NULL);
+  Redo_All();
+}
+
+static void Handouts(void) {
+  static const char *const per[] = { "1 slide per page", "2 slides per page", "3 slides per page", "4 slides per page", "6 slides per page", "9 slides per page" };
+  static const gx_u8 n[] = { 1, 2, 3, 4, 6, 9 };
+  int i;
+  if (!deck || (i = Pick("Handout master:", per, 6, 4)) < 0) return;
+  if (!mview.open) SetView(2);
+  gx_props_set(&deck->p, DP_PERPAGE, &n[i], 1);
+  cur = deck->nslides - 1; Redo_All();
+}
+
+static void Properties(void) {
+  static const char *const names[] = { "Title", "Subject", "Author", "Keywords", "Comments" };
+  static const gx_u8 ids[] = { DP_TITLE, DP_SUBJECT, DP_AUTHOR, DP_KEYWORDS, DP_COMMENTS };
+  static char count[40]; static const char *countOpt[1];
+  int i, hidden = 0; gx_u32 k;
+  if (!deck) return;
+  LeaveMaster();
+  nfld = 0;
+  for (i = 0; i < 5; i++) {
+    gx_u32 n; const gx_u8 *v = gx_props_get(&deck->p, ids[i], &n);
+    FormField(names[i], NULL, 0, 0, NULL);
+    if (v) { if (n > sizeof fld[i].s - 1) n = sizeof fld[i].s - 1; memcpy(fld[i].s, v, (size_t)n); fld[i].s[n] = 0; }
+  }
+  for (k = 0; k < deck->nslides; k++) hidden += gx_props_u8(&deck->slides[k].p, SL_HIDDEN, 0) ? 1 : 0;
+  sprintf(count, "%lu (%d hidden)", (unsigned long)deck->nslides, hidden);
+  countOpt[0] = count;
+  FormField("Slides", countOpt, 1, 0, NULL);
+  if (!RunForm()) return;
+  Mark();
+  for (i = 0; i < 5; i++) if (fld[i].s[0]) gx_props_set(&deck->p, ids[i], fld[i].s, (gx_u32)strlen(fld[i].s)); else gx_props_del(&deck->p, ids[i]);
+  Redo_All();
+}
+
+/* ---- arranging ------------------------------------------------------------------------------------- */
+
+static void AlignObjects(void) {
+  static const char *const how[] = { "Align Left", "Align Center", "Align Right", "Align Top", "Align Middle", "Align Bottom", "Distribute Horizontally", "Distribute Vertically" };
+  gx_u32 m[2]; int i;
+  if (!SelBox()) { Ask("Select objects first (Shift-click for more).", "OK", NULL); return; }
+  Picked(m);
+  if ((i = Pick("One object aligns to the slide.", how, 8, 0)) < 0) return;
+  Mark();
+  if (gx_deck_align(deck, &deck->slides[cur], m, i) != GX_OK) SysBeep();
+  dirty = 1; RedrawWindow();
+}
+
+/* ---- text ------------------------------------------------------------------------------------------ */
+
+/* the bytes a command formats: the selection, or all of the text */
+static gx_story *Chosen(gx_u32 *lo, gx_u32 *hi) {
+  gx_story *st = Target(lo, hi, 0);
+  if (!st || *lo >= *hi) return NULL;
+  return st;
+}
+static void Effects(void) {
+  static const char *const what[] = { "Superscript", "Subscript", "All Caps", "Small Caps", "No Caps", "Spacing: Very Tight", "Spacing: Tight", "Spacing: Normal", "Spacing: Loose", "Spacing: Very Loose" };
+  static const int sp[] = { -16, -8, 0, 16, 32 };
+  gx_u32 lo, hi; gx_story *st; int i; gx_u8 v;
+  if (!EditStory() && !SelBox()) { SysBeep(); return; }
+  if ((i = Pick("Text effects:", what, 10, 0)) < 0) return;
+  if (!(st = Chosen(&lo, &hi))) { SysBeep(); return; }
+  if (i < 2) { gx_u8 f = EffAt(st, lo)->face, bit = i ? GF_SUB : GF_SUPER; v = (gx_u8)((f & ~(GF_SUPER | GF_SUB)) | ((f & bit) ? 0 : bit)); CharFormat(st, lo, hi, GP_FACE, &v, 1); }
+  else if (i < 5) { v = (gx_u8)(i == 2 ? 1 : i == 3 ? 2 : 0); CharFormat(st, lo, hi, GP_CAPS, &v, 1); }
+  else { v = (gx_u8)sp[i - 5]; CharFormat(st, lo, hi, GP_SPACING, &v, 1); }
+  Redo_All();
+}
+static void ChangeCase(void) {
+  static const char *const what[] = { "Sentence case.", "lowercase", "UPPERCASE", "Capitalize Each Word", "tOGGLE cASE" };
+  static const int mode[] = { GX_CASE_SENTENCE, GX_CASE_LOWER, GX_CASE_UPPER, GX_CASE_TITLE, GX_CASE_TOGGLE };
+  gx_u32 lo, hi; gx_story *st; int i;
+  if (!EditStory() && !SelBox()) { SysBeep(); return; }
+  if ((i = Pick("Change case:", what, 5, 0)) < 0) return;
+  if (!(st = Chosen(&lo, &hi))) { SysBeep(); return; }
+  if (gx_story_change_case(st, lo, hi - lo, mode[i]) != GX_OK) SysBeep();
+  Redo_All();
+}
+static void ClearFormatting(void) {
+  static const gx_u8 ids[] = { GP_FONT, GP_SIZE, GP_FACE, GP_COLOR, GP_BG, GP_CAPS, GP_SPACING };
+  gx_u32 lo, hi; gx_story *st = Chosen(&lo, &hi); int i, any = 0;
+  if (!st) { SysBeep(); return; }
+  for (i = 0; i < 7; i++) if (gx_story_format(st, lo, hi - lo, ids[i], NULL, 0) == GX_OK) { if (any) gx_story_undo_join(st); any = 1; }
+  Redo_All();
+}
+
+/* one level deeper (+1) or out (-1), for every paragraph touched */
+static void Level(int dir) {
+  gx_u32 lo, hi, off, ps = 0, pi; gx_story *st = Target(&lo, &hi, 1); int any = 0;
+  if (!st || !st->tlen) { SysBeep(); return; }
+  off = lo;
+  do {
+    gx_eff e; gx_u8 v[2];
+    pi = gx_story_par_index(st, off, &ps);
+    gx_eff_par(&deck->c, st, off, &e);
+    if (e.list) {
+      int l = (int)e.level + dir;
+      v[0] = e.list; v[1] = (gx_u8)(l < 0 ? 0 : l > 8 ? 8 : l);
+      if (gx_story_par_prop(st, off, GP_LIST, v, 2) != GX_OK) break;
+    } else {
+      int ind = e.indent_l + dir * GX_LIST_INDENT;
+      if (ind < 0) ind = 0;
+      v[0] = (gx_u8)ind; v[1] = (gx_u8)(ind >> 8);
+      if (gx_story_par_prop(st, off, GP_INDENT_L, v, 2) != GX_OK) break;
+    }
+    if (any) gx_story_undo_join(st);
+    any = 1;
+    off = ps + st->pars[pi].len;
+  } while (off < hi && off < st->tlen);
+  TextChanged(); RedrawWindow();
+}
+
+static void ParWordAll(gx_u8 id, long v) { gx_u8 b[2]; b[0] = (gx_u8)v; b[1] = (gx_u8)(v >> 8); ParFormat(id, b, 2); }
+static void Paragraph(void) {
+  static const char *const align[] = { "Left", "Center", "Right", "Justify" };
+  static const char *const space[] = { "0.8 lines", "Single", "1.15 lines", "1.5 lines", "Double" };
+  static const int pct[] = { 80, 100, 115, 150, 200 };
+  gx_story *st = EditStory(); gx_eff e; int i, li;
+  if (!st) { gx_box *b = SelBox(); st = b ? gx_deck_box_story(deck, b) : NULL; }
+  if (!st || !st->tlen || (CurBox() && CurBox()->kind == GB_TABLE)) { SysBeep(); return; }
+  gx_eff_par(&deck->c, st, EditStory() ? SelLo() : 0, &e);
+  li = e.indent_l - (e.list ? GX_LIST_INDENT * (e.level + 1) : 0);
+  for (i = 4; i > 0 && pct[i] > (int)e.line_pct; i--) ;
+  nfld = 0;
+  FormField("Alignment", align, 4, e.align, NULL);
+  FormField("Left indent (pixels)", NULL, 0, 0, NULL); sprintf(fld[1].s, "%d", li / 8);
+  FormField("Right indent (pixels)", NULL, 0, 0, NULL); sprintf(fld[2].s, "%d", e.indent_r / 8);
+  FormField("First line (pixels)", NULL, 0, 0, NULL); sprintf(fld[3].s, "%d", e.indent_first / 8);
+  FormField("Space before (pixels)", NULL, 0, 0, NULL); sprintf(fld[4].s, "%u", e.space_before / 8);
+  FormField("Space after (pixels)", NULL, 0, 0, NULL); sprintf(fld[5].s, "%u", e.space_after / 8);
+  FormField("Line spacing", space, 5, i, NULL);
+  if (!RunForm()) return;
+  { gx_u8 v = (gx_u8)fld[0].v; ParFormat(GP_ALIGN, &v, 1); }
+  for (i = 1; i <= 5; i++) {
+    long v = Hundredths(fld[i].s) / 100 * 8;
+    if (v < (i == 3 ? -1600 : 0)) v = i == 3 ? -1600 : 0;
+    if (v > 1600) v = 1600;
+    ParWordAll((gx_u8)(i == 1 ? GP_INDENT_L : i == 2 ? GP_INDENT_R : i == 3 ? GP_INDENT_FIRST : i == 4 ? GP_SPACE_BEFORE : GP_SPACE_AFTER), v);
+  }
+  ParWordAll(GP_LINE_SPACING, pct[fld[6].v]);
+  RedrawWindow();
+}
+
+static void Tabs(void) {
+  static const char *const kinds[] = { "Left", "Center", "Right", "Decimal" };
+  static const char *const names[] = { "Stop 1 (pixels)", "  aligned", "Stop 2 (pixels)", "  aligned", "Stop 3 (pixels)", "  aligned", "Stop 4 (pixels)", "  aligned" };
+  gx_story *st = EditStory(); gx_eff e; int i, n = 0; static gx_u8 v[12];
+  if (!st) { gx_box *b = SelBox(); st = b ? gx_deck_box_story(deck, b) : NULL; }
+  if (!st || !st->tlen) { SysBeep(); return; }
+  gx_eff_par(&deck->c, st, EditStory() ? SelLo() : 0, &e);
+  nfld = 0;
+  for (i = 0; i < 4; i++) {
+    int has = i < (int)e.tabn;
+    FormField(names[i * 2], NULL, 0, 0, NULL);
+    if (has) sprintf(fld[i * 2].s, "%u", (unsigned)(e.tabs[i * 3] | (e.tabs[i * 3 + 1] << 8)) / 8);
+    FormField(names[i * 2 + 1], kinds, 4, has ? e.tabs[i * 3 + 2] : 0, NULL);
+  }
+  if (!RunForm()) return;
+  { int last = 0, k;                          /* in rising order, empty ones dropped */
+    for (k = 0; k < 4; k++) {
+      int best = -1; long at = 100000L;
+      for (i = 0; i < 4; i++) { long p = Hundredths(fld[i * 2].s) / 100; if (p > last && p < at) { at = p; best = i; } }
+      if (best < 0 || at > 2000) break;
+      v[n * 3] = (gx_u8)(at * 8); v[n * 3 + 1] = (gx_u8)((at * 8) >> 8); v[n * 3 + 2] = (gx_u8)fld[best * 2 + 1].v; n++;
+      last = (int)at;
+    } }
+  ParFormat(GP_TABS, n ? v : NULL, (gx_u32)n * 3);
+  RedrawWindow();
+}
+
+/* resize-to-fit boxes take the height of their text */
+static void FitShape(gx_box *b) {
+  gx_story *st; Rect r; long h; int pct = viewPct;
+  if (!b || b == &notesBox || b->kind != GB_TEXT || gx_props_u8(&b->p, BX_AUTOFIT, 0) != 2) return;
+  if (!(st = gx_deck_box_story(deck, b)) || !docWindow) return;
+  StartDrawing(docWindow);
+  BoxRect(b, &stage, &r);
+  viewPct = ZoomFor(&stage); curFont = -1; UseFont(0, 0); EffStale();
+  if (LayBox(b, st, &r)) {
+    h = (long)(textHigh + Margin(b, BX_MT, 1, &r, 1) + Margin(b, BX_MB, 1, &r, 1) + 2) * (long)deck->sh / (long)(stage.v2 - stage.v1);
+    b->h = (gx_u16)(h < 150 ? 150 : h > 30000L ? 30000L : h);
+  }
+  viewPct = pct;
+}
+
+static void PutInches(gx_box *b, gx_u8 id, const char *s) {
+  gx_u8 v[2]; long u = Inches(s);
+  v[0] = (gx_u8)u; v[1] = (gx_u8)(u >> 8);
+  if (s[0]) gx_props_set(&b->p, id, v, 2); else gx_props_del(&b->p, id);
+}
+static void TextBoxOptions(void) {
+  static const char *const anchor3[] = { "Top", "Middle", "Bottom" };
+  static const char *const fit[] = { "Do not autofit", "Shrink text on overflow", "Resize shape to fit text" };
+  static const char *const cols[] = { "One", "Two", "Three" };
+  static const char *const names[] = { "Left margin (inches)", "Top margin (inches)", "Right margin (inches)", "Bottom margin (inches)" };
+  static const gx_u8 ids[] = { BX_ML, BX_MT, BX_MR, BX_MB };
+  gx_box *b = CurBox(); int i; gx_u8 v;
+  if (!b || b->kind != GB_TEXT) { Ask("Select a text box first.", "OK", NULL); return; }
+  nfld = 0;
+  FormField("Vertical alignment", anchor3, 3, gx_props_u8(&b->p, BX_VALIGN, 0), NULL);
+  for (i = 0; i < 4; i++) {
+    gx_u32 n; const gx_u8 *p = gx_props_get(&b->p, ids[i], &n);
+    FormField(names[i], NULL, 0, 0, NULL);
+    if (p && n >= 2) ShowInches((long)(p[0] | (p[1] << 8)), fld[nfld - 1].s);
+  }
+  FormField("Wrap text in shape", noYes, 2, !gx_props_u8(&b->p, BX_NOWRAP, 0), NULL);
+  FormField("Autofit", fit, 3, gx_props_u8(&b->p, BX_AUTOFIT, 0), NULL);
+  FormField("Columns", cols, 3, gx_props_u8(&b->p, BX_COLS, 1) - 1, NULL);
+  if (!RunForm()) return;
+  Mark(); b = CurBox(); if (!b) return;
+  v = (gx_u8)fld[0].v; gx_props_set(&b->p, BX_VALIGN, &v, 1);
+  for (i = 0; i < 4; i++) PutInches(b, ids[i], fld[1 + i].s);
+  v = (gx_u8)!fld[5].v; gx_props_set(&b->p, BX_NOWRAP, &v, 1);
+  v = (gx_u8)fld[6].v; gx_props_set(&b->p, BX_AUTOFIT, &v, 1);
+  v = (gx_u8)(fld[7].v + 1); gx_props_set(&b->p, BX_COLS, &v, 1);
+  FitShape(b);
+  Redo_All();
+}
+
+/* a new text box holding what the caller puts in, with the caret in it */
+static void InsertHere(const gx_u8 *t, gx_u32 n) {
+  gx_story *st;
+  if (!EditStory()) AddTextBox();
+  if ((st = EditStory()) != NULL) { InsertBytes(st, t, n); RedrawEdit(); }
+}
+
+/* Mac Roman's marks and letters beyond ASCII, then the emoji this machine can show: typed faces. */
+static const char *const faces[] = { ":-)", ":-(", ";-)", ":-D", ":-P", ":-O", "<3", "(y)" };
+#define SYM_COLS 16
+static void SymbolContents(void) {
+  int i; char c;
+  for (i = 0; i <= 0xD8 - 128; i++) { c = (char)(128 + i);          /* Geneva has no glyphs past here */ MoveTo(12 + (i % SYM_COLS) * 22, 14 + (i / SYM_COLS) * 12); DrawChar(c); }
+  for (i = 0; i < 8; i++) { MoveTo(12 + i * 44, 114); DrawText((Pointer)faces[i], (int)strlen(faces[i])); }
+}
+static void Symbol(void) {
+  GrafPortPtr win; Point p; int c, got = -1, face = -1; gx_u8 one;
+  if (!deck || cur >= deck->nslides) return;
+  win = PopWindow(376, 122, (VoidProcPtr)SymbolContents);
+  if (!win) return;
+  SymbolContents();
+  for (;;) {
+    c = PopEvent(win, &p);
+    if (c == 0x1B) break;
+    if (c != -1) continue;
+    if (p.v >= 4 && p.v < 100 && p.h >= 8 && (p.h - 8) / 22 < SYM_COLS) got = 128 + (p.v - 4) / 12 * SYM_COLS + (p.h - 8) / 22;
+    else if (p.v >= 104 && p.h >= 8 && (p.h - 8) / 44 < 8) face = (p.h - 8) / 44;
+    else continue;
+    break;
+  }
+  PopClose(win);
+  RedrawWindow();
+  if (got >= 0 && got <= 0xD8) { one = (gx_u8)got; InsertHere(&one, 1); }
+  else if (face >= 0) InsertHere((const gx_u8 *)faces[face], (gx_u32)strlen(faces[face]));
+}
+
+/* ---- hyperlinks ------------------------------------------------------------------------------------ */
+
+static void Hyperlink(void) {
+  static const char *const what[] = { "Web or file address...", "A slide in this deck...", "Next slide", "Previous slide", "First slide", "Last slide", "End show", "Remove link" };
+  static char url[FIND_MAX + 1]; static gx_u8 v[FIND_MAX + 2]; static char num[8];
+  int i, k; gx_u32 n = 1, lo, hi; gx_story *st = EditStory(); gx_box *b = SelBox();
+  if (!deck || mview.open) { SysBeep(); return; }
+  if (!(st && anchor != caret && EditBox()->kind != GB_TABLE) && !b) { Ask("Select some text or an object first.", "OK", NULL); return; }
+  if ((i = Pick("Link to:", what, 8, 0)) < 0) return;
+  if (i == 0) {
+    if (!AskText("Address:", url) || !url[0]) return;
+    v[0] = GLK_URL; n = 1 + (gx_u32)strlen(url); memcpy(v + 1, url, strlen(url));
+  } else if (i == 1) {
+    sprintf(num, "%lu", (unsigned long)(cur + 1));
+    if (!AskText("Slide number:", num)) return;
+    k = (int)(Hundredths(num) / 100) - 1;
+    if (k < 0 || (gx_u32)k >= deck->nslides) { SysBeep(); return; }
+    v[0] = GLK_SLIDE; n = 5; { gx_u32 o = deck->slides[k].oid; v[1] = (gx_u8)o; v[2] = (gx_u8)(o >> 8); v[3] = (gx_u8)(o >> 16); v[4] = (gx_u8)(o >> 24); }
+  } else v[0] = (gx_u8)(GLK_NEXT + (i - 2));
+  if (st && anchor != caret) {
+    lo = SelLo(); hi = SelHi(); MarkText();
+    if (gx_story_format(st, lo, hi - lo, GP_LINK, i == 7 ? NULL : v, i == 7 ? 0 : n) != GX_OK) SysBeep();
+  } else {
+    Mark(); b = SelBox();
+    if (i == 7) gx_props_del(&b->p, BX_LINK); else gx_props_set(&b->p, BX_LINK, v, n);
+  }
+  Redo_All();
+}
+
+/* ---- tables ---------------------------------------------------------------------------------------- */
+
+/* the table worked on, and the cell the caret is in (0, 0 for a selected table) */
+static gx_box *TableBox(int *r0, int *c0, int *r1, int *c1) {
+  gx_box *b = CurBox(); gx_story *st; int r, c, ar, ac;
+  if (!b || b->kind != GB_TABLE || !(st = gx_deck_box_story(deck, b))) { Ask("Click in a table first.", "OK", NULL); return NULL; }
+  r = c = ar = ac = 0;
+  if (editBox >= 0) { gx_dtab_cell_at(st, caret, &r, &c); gx_dtab_cell_at(st, anchor, &ar, &ac); }
+  if (r0) { *r0 = ar < r ? ar : r; *r1 = ar < r ? r : ar; *c0 = ac < c ? ac : c; *c1 = ac < c ? c : ac; }
+  return b;
+}
+static void TableDone(int rc) {
+  gx_story *st;
+  if (rc != GX_OK) SysBeep();
+  st = EditStory();
+  if (st) { if (caret > CaretMax(st)) caret = CaretMax(st); anchor = caret; }
+  textMarked = 0;
+  Redo_All();
+}
+static void TableCommand(int item) {
+  static const char *const split[] = { "Into two columns", "Into two rows" };
+  static const char *const fills[] = { "From the style", "Black", "Navy", "Olive", "Gray", "Maroon", "Purple", "Orange", "Pink", "Green", "Teal", "Lime", "Aqua", "Silver", "Sky", "Cream", "White" };
+  static const char *const edges[] = { "All", "None", "Top and bottom", "Top", "Bottom", "Left", "Right", "Left and right" };
+  static const gx_u8 edge[] = { 15, 0, GX_EDGE_TOP | GX_EDGE_BOTTOM, GX_EDGE_TOP, GX_EDGE_BOTTOM, GX_EDGE_LEFT, GX_EDGE_RIGHT, GX_EDGE_LEFT | GX_EDGE_RIGHT };
+  static const char *const ha[] = { "Left", "Center", "Right" };
+  static const char *const va[] = { "Top", "Middle", "Bottom" };
+  static const char *const opts[] = { "Header row", "Total row", "Banded rows", "First column", "Last column", "Banded columns" };
+  int r0, c0, r1, c1, i, r, c, rc = GX_OK; gx_box *b;
+  if (!deck || cur >= deck->nslides) return;
+  if (!(b = TableBox(&r0, &c0, &r1, &c1))) return;
+  if (gx_dtab_get(deck, b, &dt)) { SysBeep(); return; }
+  switch (item) {
+    case tbl_Style:
+      if ((i = Pick("Table style:", gx_dt_style_names, GX_DT_NSTYLES, dt.style)) < 0) return;
+      Mark(); b = TableBox(0, 0, 0, 0); gx_dtab_get(deck, b, &dt); dt.style = (gx_u8)i; rc = gx_dtab_put(b, &dt); break;
+    case tbl_Options:
+      nfld = 0;
+      for (i = 0; i < 6; i++) FormField(opts[i], noYes, 2, (dt.opts >> i) & 1, NULL);
+      if (!RunForm()) return;
+      Mark(); b = TableBox(0, 0, 0, 0); gx_dtab_get(deck, b, &dt);
+      for (dt.opts = 0, i = 0; i < 6; i++) if (fld[i].v) dt.opts |= (gx_u8)(1 << i);
+      rc = gx_dtab_put(b, &dt); break;
+    case tbl_RowAbove: case tbl_RowBelow:
+      Mark(); b = TableBox(0, 0, 0, 0); rc = gx_dtab_insert_row(deck, b, item == tbl_RowAbove ? r0 : r1 + 1); break;
+    case tbl_ColLeft: case tbl_ColRight:
+      Mark(); b = TableBox(0, 0, 0, 0); rc = gx_dtab_insert_col(deck, b, item == tbl_ColLeft ? c0 : c1 + 1); break;
+    case tbl_DelRow: case tbl_DelCol:
+      Mark(); b = TableBox(0, 0, 0, 0); caret = anchor = 0;
+      for (i = item == tbl_DelRow ? r1 - r0 : c1 - c0; i >= 0 && rc == GX_OK; i--) rc = item == tbl_DelRow ? gx_dtab_delete_row(deck, b, r0) : gx_dtab_delete_col(deck, b, c0);
+      break;
+    case tbl_Merge:
+      Mark(); b = TableBox(0, 0, 0, 0);
+      if (r0 == r1 && c0 == c1) { c1 = c0 + (dt.c[r0][c0].cs ? dt.c[r0][c0].cs : 1); r1 = r0; }          /* nothing selected: with the next cell */
+      caret = anchor = 0;
+      rc = gx_dtab_merge(deck, b, r0, c0, r1, c1); break;
+    case tbl_Split:
+      if ((i = Pick("Split this cell:", split, 2, 0)) < 0) return;
+      Mark(); b = TableBox(0, 0, 0, 0); caret = anchor = 0; rc = gx_dtab_split(deck, b, r0, c0, i); break;
+    case tbl_DistRows: case tbl_DistCols:
+      Mark(); b = TableBox(0, 0, 0, 0); gx_dtab_get(deck, b, &dt); gx_dtab_distribute(&dt, item == tbl_DistRows, b->h); rc = gx_dtab_put(b, &dt); break;
+    case tbl_Size: {
+      long sum = 0, w;
+      for (c = 0; c < dt.cols; c++) sum += dt.colw[c];
+      w = (long)b->w * dt.colw[c0] / sum;
+      nfld = 0;
+      FormField("Column width (inches)", NULL, 0, 0, NULL); ShowInches(w, fld[0].s);
+      FormField("Row height (inches)", NULL, 0, 0, NULL); ShowInches(dt.rowh[r0], fld[1].s);
+      if (!RunForm()) return;
+      Mark(); b = TableBox(0, 0, 0, 0); gx_dtab_get(deck, b, &dt);
+      { long nw = Inches(fld[0].s), total;
+        if (nw >= 100 && nw != w) {                          /* the other columns keep their width; the table grows */
+          total = (long)b->w - w + nw; if (total > 30000L) total = 30000L;
+          for (c = 0; c < dt.cols; c++) dt.colw[c] = (gx_u16)(c == c0 ? nw : (long)b->w * dt.colw[c] / sum);
+          b->w = (gx_u16)total;
+        }
+        dt.rowh[r0] = (gx_u16)Inches(fld[1].s);
+      }
+      rc = gx_dtab_put(b, &dt); break; }
+    case tbl_Cell: {
+      const gx_dcell *x = &dt.c[r0][c0];
+      for (i = 0; i < 8 && edge[i] != x->borders; i++) ;
+      nfld = 0;
+      FormField("Fill", fills, 17, x->fill == 255 ? 0 : HueOf(x->fill) + 1, NULL);
+      FormField("Borders", edges, 8, i, NULL);
+      FormField("Align text", ha, 3, x->halign, NULL);
+      FormField("Vertical", va, 3, x->valign, NULL);
+      FormField("Margin (pixels)", NULL, 0, 0, NULL); sprintf(fld[4].s, "%u", x->margin);
+      if (!RunForm()) return;
+      Mark(); b = TableBox(0, 0, 0, 0); gx_dtab_get(deck, b, &dt);
+      for (r = r0; r <= r1; r++) for (c = c0; c <= c1; c++) {
+        long m = Hundredths(fld[4].s) / 100;
+        dt.c[r][c].fill = fld[0].v ? (gx_u8)HueIndex(fld[0].v - 1) : 255;
+        dt.c[r][c].borders = edge[fld[1].v];
+        dt.c[r][c].halign = (gx_u8)fld[2].v; dt.c[r][c].valign = (gx_u8)fld[3].v;
+        dt.c[r][c].margin = (gx_u8)(m < 0 ? 0 : m > 20 ? 20 : m);
+      }
+      rc = gx_dtab_put(b, &dt); break; }
+    default: return;
+  }
+  TableDone(rc);
+}
+
+/* Draw Table: a drag on empty slide makes a table of one cell; a line drawn across a cell splits it. */
+static void DrawTableDrag(Point from) {
+  Rect o; Point q = from; int k, dh, dv; gx_box *b = NULL; gx_story *st;
+  StartDrawing(docWindow);
+  SetPenMode(modeXOR); if (Dark()) SetSolidPenPat(15);
+  SetRect(&o, from.h, from.v, from.h, from.v); FrameRect(&o);
+  while (StillDown(0)) {
+    Point p; GetMouse(&p);
+    if (p.h == q.h && p.v == q.v) continue;
+    FrameRect(&o); q = p;
+    SetRect(&o, from.h < q.h ? from.h : q.h, from.v < q.v ? from.v : q.v, from.h < q.h ? q.h : from.h, from.v < q.v ? q.v : from.v);
+    FrameRect(&o);
+  }
+  FrameRect(&o);
+  SetPenMode(modeCopy); SetSolidPenPat(0);
+  dh = o.h2 - o.h1; dv = o.v2 - o.v1;
+  if (dh < 8 && dv < 4) return;
+  for (k = (int)deck->slides[cur].nboxes - 1; k >= 0; k--) {
+    gx_box *t = &deck->slides[cur].boxes[k]; Rect r; int i;
+    if (t->kind != GB_TABLE || !(st = gx_deck_box_story(deck, t))) continue;
+    BoxRect(t, &stage, &r);
+    WrapTable(t, st, &r);
+    for (i = 0; i < nlines; i++) {
+      Point mid; int rows, row = lines[i].row, col = lines[i].col; gx_u16 had;
+      mid.h = (o.h1 + o.h2) / 2; mid.v = (o.v1 + o.v2) / 2;
+      if (lines[i].covered || !PtInRect(&mid, &lines[i].r)) continue;
+      rows = dh > dv * 2;                        /* a flat stroke makes a new row, an upright one a column */
+      had = dt.rowh[row] ? dt.rowh[row] : (gx_u16)((long)(TEXT_LINE + 1) * deck->sh / (stage.v2 - stage.v1));
+      Mark(); t = &deck->slides[cur].boxes[k];
+      if (gx_dtab_split(deck, t, row, col, rows) != GX_OK) SysBeep();
+      else if (rows) { gx_dtab_get(deck, t, &dt); dt.rowh[row] = dt.rowh[row + 1] = (gx_u16)(had / 2); gx_dtab_put(t, &dt); }
+      StopEdit(); Redo_All();
+      return;
+    }
+  }
+  Mark();
+  if (gx_deck_add_box(deck, &deck->slides[cur], GB_TABLE, (gx_s16)((long)(o.h1 - stage.h1) * deck->sw / (stage.h2 - stage.h1)),
+                      (gx_s16)((long)(o.v1 - stage.v1) * deck->sh / (stage.v2 - stage.v1)),
+                      (gx_u16)((long)dh * deck->sw / (stage.h2 - stage.h1)), (gx_u16)((long)dv * deck->sh / (stage.v2 - stage.v1)), &b) != GX_OK) { SysBeep(); return; }
+  gx_story_set_utf8(gx_deck_box_story(deck, b), "", 0);
+  if (gx_dtab_get(deck, b, &dt) == GX_OK) { dt.rowh[0] = b->h; gx_dtab_put(b, &dt); }
+  StopEdit(); Redo_All();
+}
+
+/* ---- transitions ----------------------------------------------------------------------------------- */
+
+static void EffectOptions(void) {
+  static const char *const from[] = { "From right", "From left", "From bottom", "From top" };
+  static const char *const split[] = { "Vertical out", "Vertical in", "Horizontal out", "Horizontal in" };
+  static const char *const blinds[] = { "Horizontal", "Vertical" };
+  static const char *const thruOpt[] = { "Smoothly", "Through black" };
+  const char *const *items; int n, i; gx_trans t;
+  if (!deck || mview.open || cur >= deck->nslides) return;
+  t = deck->slides[cur].tran;
+  switch (t.kind) {
+    case GT_WIPE: case GT_PUSH: case GT_COVER: case GT_UNCOVER: items = from; n = 4; break;
+    case GT_SPLIT: items = split; n = 4; break;
+    case GT_BLINDS: items = blinds; n = 2; break;
+    case GT_CUT: case GT_FADE: items = thruOpt; n = 2; break;
+    default: Ask("Choose a transition first.", "OK", NULL); return;
+  }
+  if ((i = Pick("Effect options:", items, n, t.dir)) < 0) return;
+  t.dir = (gx_u8)i;
+  Mark();
+  if (gx_deck_set_transition(deck, &deck->slides[cur], &t) != GX_OK) SysBeep();
+  dirty = 1; RedrawWindow();
+}
+static void Timing(void) {
+  gx_trans t; gx_u8 one = 1; gx_slide *s; long d, a;
+  if (!deck || mview.open || cur >= deck->nslides) return;
+  s = &deck->slides[cur]; t = s->tran;
+  nfld = 0;
+  FormField("Duration (seconds)", NULL, 0, 0, NULL); ShowHundredths((t.duration_ms ? t.duration_ms : 500) / 10, fld[0].s);
+  FormField("Advance on click", noYes, 2, !gx_props_u8(&s->p, SL_NOCLICK, 0), NULL);
+  FormField("Advance after a time", noYes, 2, t.advance, NULL);
+  FormField("  seconds", NULL, 0, 0, NULL); ShowHundredths(t.delay_ms / 10, fld[3].s);
+  if (!RunForm()) return;
+  Mark(); s = &deck->slides[cur];
+  d = Hundredths(fld[0].s) * 10; a = Hundredths(fld[3].s) * 10;
+  t.duration_ms = (gx_u16)(d < 0 ? 0 : d > 10000L ? 10000L : d);
+  t.advance = (gx_u8)fld[2].v; t.delay_ms = (gx_u16)(a < 0 ? 0 : a > 60000L ? 60000L : a);
+  if (fld[1].v) gx_props_del(&s->p, SL_NOCLICK); else gx_props_set(&s->p, SL_NOCLICK, &one, 1);
+  /* a slide with no effect can still advance by itself: keep the timing without the effect's check */
+  s->tran = t;
+  dirty = 1; RedrawWindow();
+}
+static void ApplyToAll(void) {
+  gx_u32 i; gx_trans t; int noclick; gx_u8 one = 1;
+  if (!deck || mview.open || cur >= deck->nslides) return;
+  Mark();
+  t = deck->slides[cur].tran; noclick = gx_props_u8(&deck->slides[cur].p, SL_NOCLICK, 0);
+  for (i = 0; i < deck->nslides; i++) {
+    deck->slides[i].tran = t;
+    if (noclick) gx_props_set(&deck->slides[i].p, SL_NOCLICK, &one, 1); else gx_props_del(&deck->slides[i].p, SL_NOCLICK);
+  }
+  dirty = 1; RedrawWindow();
+}
+
+/* ---- paste special --------------------------------------------------------------------------------- */
+
+static void PasteSpecial(void) {
+  static const char *const text[] = { "Formatted text", "Unformatted text", "As a new text box" };
+  static const char *const obj[] = { "Keep source formatting", "Use this slide's formatting", "Text only" };
+  gx_story *st = EditStory(); int i;
+  if (!deck || cur >= deck->nslides) return;
+  if (clipText && (st || !clip || textNewer)) {
+    if ((i = Pick("Paste the copied text as:", text, 3, 0)) < 0) return;
+    if (i == 2 || !st) { StopEdit(); selBox = -1; AddTextBox(); st = EditStory(); if (!st) return; }
+    if (i == 1 || EditBox()->kind == GB_TABLE) { PasteText(st, EditBox()->kind == GB_TABLE); return; }
+    MarkText();
+    DeleteSelection(st);
+    if (gx_story_paste_from(st, caret, clipText, 0, clipText->tlen - 1) != GX_OK) { SysBeep(); return; }
+    caret += clipText->tlen - 1; anchor = caret; TextChanged(); RedrawWindow();
+    return;
+  }
+  if (!clip) { Ask("Copy something first.", "OK", NULL); return; }
+  if (!clip->nslides) return;
+  if ((i = Pick(clipIsSlide ? "Paste the copied slide:" : "Paste the copied object:", obj, 3, 0)) < 0) return;
+  if (i == 2) {                                  /* its text alone, in a new box */
+    gx_u32 k;
+    for (k = 0; k < clip->slides[0].nboxes; k++) {
+      gx_story *src = gx_deck_box_story(clip, &clip->slides[0].boxes[k]);
+      if (!src || src->tlen < 2) continue;
+      StopEdit(); selBox = -1; AddTextBox();
+      if ((st = EditStory()) != NULL) InsertBytes(st, src->text, src->tlen - 1);
+    }
+    RedrawWindow();
+    return;
+  }
+  Clipboard(253);
+  if (i == 1) {                                  /* the look of where it lands: drop its own */
+    if (clipIsSlide) { gx_deck_reset_slide(deck, cur); gx_props_del(&deck->slides[cur].p, SL_BG); }
+    else if (SelBox()) {
+      st = gx_deck_box_story(deck, SelBox());
+      if (st && st->tlen) { static const gx_u8 ids[] = { GP_FONT, GP_SIZE, GP_FACE, GP_COLOR, GP_BG, GP_CAPS, GP_SPACING }; int k; for (k = 0; k < 7; k++) gx_story_format(st, 0, st->tlen, ids[k], NULL, 0); }
+      SelBox()->fill = SelBox()->line = GX_NOCOLOR;
+      if (!GX_BOX_HAS_STORY(SelBox()->kind)) { SelBox()->fill = 2; SelBox()->line = 0; }
+    }
+    Redo_All();
+  }
+}
+
+/* File > New, Open and Save work on the slides, not on the master pages. */
+
 /* ---- slides, transitions, menus, main loop ---------------------------------------------------------- */
 
 static void SlideCommand(int item) {
-  if (!deck) return;
+  if (!deck || (mview.open && item != slide_DelBox)) { SysBeep(); return; }
   if (item != slide_Delete && item != slide_DelBox) Mark();                   /* delete marks after its question */
   switch (item) {
     case slide_Only: case slide_Blank: {
@@ -1596,6 +2935,7 @@ static void SlideCommand(int item) {
 static void Design(int item) {
   static char text[FIND_MAX + 1]; gx_box *b; gx_story *st; int i, n;
   if (!deck || !deck->nmasters) return;
+  if (item != dsn_Notes) LeaveMaster();
   switch (item) {
     case dsn_Footer:
       text[0] = 0;
@@ -1613,10 +2953,10 @@ static void Design(int item) {
       Mark();
       int ink = gx_common_add_color(&deck->c, 0x0000), paper = gx_common_add_color(&deck->c, 0x0FFF);
       if (ink < 0 || paper < 0) { SysBeep(); return; }
-      deck->masters[0].bg = (gx_u8)(Dark() ? paper : ink);
+      { gx_bg bg; gx_deck_bg_get(deck, NULL, &bg); deck->masters[0].bg = (gx_u8)(DarkIndex(QDColor(bg.c1, 15)) ? paper : ink); gx_deck_bg_set(deck, NULL, NULL); }
       break; }
     case dsn_Notes:
-      notesPage = !notesPage; editBox = -1; RedrawWindow();
+      SetView(notesPage ? 0 : 3);
       return;
     default: return;
   }
@@ -1653,8 +2993,7 @@ static void SetTransition(int item) {
   gx_trans t;
   if (!deck || cur >= deck->nslides) return;
   t = deck->slides[cur].tran;
-  if (item >= tran_Dir) t.dir = (gx_u8)(item - tran_Dir);
-  else { t.kind = (gx_u8)(item - tran_Kind); if (!t.duration_ms) t.duration_ms = 500; }
+  { t.dir = 0; t.kind = (gx_u8)(item - tran_Kind); if (!t.duration_ms) t.duration_ms = 500; }
   Mark();
   if (gx_deck_set_transition(deck, &deck->slides[cur], &t) != GX_OK) { SysBeep(); return; }
   dirty = 1;
@@ -1665,11 +3004,12 @@ static void SetTransition(int item) {
 static void Undo(int redo) {
   gx_box *b; gx_story *st; gx_wbuf w; gx_u8 *p; gx_u32 n, at; gx_deck *d = NULL;
   if (!deck || showWindow) return;
-  b = EditBox(); st = b ? gx_deck_box_story(deck, b) : NULL;
+  b = EditBox(); st = b && b->kind != GB_TABLE ? gx_deck_box_story(deck, b) : NULL;   /* a table's text and cells undo together */
   if (st && (redo ? gx_story_redo(st) : gx_story_undo(st)) == GX_OK) {
     if (caret > st->tlen - 1) caret = st->tlen - 1;
     anchor = caret; TextChanged(); RedrawEdit(); return;
   }
+  LeaveMaster();
   gx_wb_init(&w);
   if (gx_deck_save(deck, &w) != 0 || w.err) { gx_wb_free(&w); SysBeep(); return; }
   if (!gx_hist_step(&hist, redo, &w, cur, &p, &n, &at)) { SysBeep(); return; }
@@ -1681,17 +3021,7 @@ static void Undo(int redo) {
 }
 
 static void InitMenus(void) {
-  InsertMenu(NewMenu(">> Design \\N9\r"
-                     "--Footer Text...\\N340\r"
-                     "--Slide Numbers\\N341\r"
-                     "--Dark Background\\N342V\r"
-                     "--Notes Page\\N343*Tt\r"
-                     ".\r"), 0);
-  InsertMenu(NewMenu(">> Show \\N8\r"
-                     "--From Start\\N290*Gg\r"
-                     "--From This Slide\\N291*Rr\r"
-                     ".\r"), 0);
-  InsertMenu(NewMenu(">> Transition \\N10\r"
+  InsertMenu(NewMenu(">> Trans\\N10\r"
                      "--None\\N310\r"
                      "--Cut\\N311\r"
                      "--Fade\\N312\r"
@@ -1700,84 +3030,137 @@ static void InitMenus(void) {
                      "--Cover\\N315\r"
                      "--Uncover\\N316\r"
                      "--Split\\N317\r"
-                     "--Blinds\\N318\r"
-                     "---\\N330D\r"
-                     "--Moving Left\\N320\r"
-                     "--Moving Right\\N321\r"
-                     "--Moving Up\\N322\r"
-                     "--Moving Down\\N323\r"
+                     "--Blinds\\N318V\r"
+                     "--Effect Options...\\N460\r"
+                     "--Timing...\\N461\r"
+                     "--Apply to All\\N462\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">> Para \\N7\r"
+  InsertMenu(NewMenu(">> Design\\N9\r"
+                     "--Themes...\\N450\r"
+                     "--Variants...\\N451\r"
+                     "--Colors...\\N452\r"
+                     "--Fonts...\\N453\r"
+                     "--Effects...\\N454\r"
+                     "--Background Styles...\\N455\r"
+                     "--Format Background...\\N456\r"
+                     "--Hide Background Art\\N457\r"
+                     "--Slide Size...\\N458V\r"
+                     "--Footer Text...\\N340\r"
+                     "--Slide Numbers\\N341\r"
+                     "--Dark Background\\N342\r"
+                     "--Handout Layout...\\N459\r"
+                     ".\r"), 0);
+  InsertMenu(NewMenu(">> Table\\N12\r"
+                     "--Style...\\N430\r"
+                     "--Style Options...\\N431V\r"
+                     "--Insert Row Above\\N432\r"
+                     "--Insert Row Below\\N433\r"
+                     "--Insert Column Left\\N434\r"
+                     "--Insert Column Right\\N435\r"
+                     "--Delete Row\\N436\r"
+                     "--Delete Column\\N437V\r"
+                     "--Merge Cells\\N438\r"
+                     "--Split Cell...\\N439\r"
+                     "--Distribute Rows\\N440\r"
+                     "--Distribute Columns\\N441\r"
+                     "--Size...\\N442\r"
+                     "--Cell...\\N443\r"
+                     ".\r"), 0);
+  InsertMenu(NewMenu(">> Arrange\\N5\r"
+                     "--Bring to Front\\N360\r"
+                     "--Bring Forward\\N361\r"
+                     "--Send Backward\\N362\r"
+                     "--Send to Back\\N363V\r"
+                     "--Align...\\N423\r"
+                     "--Fill Color...\\N364\r"
+                     "--Line Color...\\N365V\r"
+                     "--Delete Object\\N309\r"
+                     ".\r"), 0);
+  InsertMenu(NewMenu(">> Format\\N7\r"
                      "--Align Left\\N390\r"
                      "--Align Center\\N391\r"
-                     "--Align Right\\N392V\r"
+                     "--Align Right\\N392\r"
+                     "--Justify\\N417V\r"
                      "--Bullets\\N394\r"
                      "--Numbering\\N395\r"
+                     "--Increase Level\\N418\r"
+                     "--Decrease Level\\N419V\r"
+                     "--Paragraph...\\N420\r"
+                     "--Tabs...\\N421\r"
+                     "--Text Box...\\N422\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">> Text \\N6\r"
+  InsertMenu(NewMenu(">> Text\\N6\r"
                      "--Bold\\N370*Bb\r"
                      "--Italic\\N371*Ii\r"
                      "--Underline\\N372*Uu\r"
                      "--Strikethrough\\N383\r"
                      "--Outline\\N373\r"
                      "--Shadow\\N374V\r"
-                     "--Geneva\\N375\r"
-                     "--Helvetica\\N376\r"
-                     "--Times\\N377\r"
-                     "--Courier\\N378\r"
-                     "--Venice\\N379V\r"
+                     "--Font...\\N416\r"
                      "--Larger\\N380\r"
                      "--Smaller\\N381\r"
                      "--Color...\\N382\r"
-                     "--Highlight...\\N384\r"
+                     "--Highlight...\\N384V\r"
+                     "--Effects...\\N413\r"
+                     "--Change Case...\\N414\r"
+                     "--Clear Formatting\\N415\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">> Arrange \\N5\r"
-                     "--Bring to Front\\N360\r"
-                     "--Bring Forward\\N361\r"
-                     "--Send Backward\\N362\r"
-                     "--Send to Back\\N363V\r"
-                     "--Fill Color...\\N364\r"
-                     "--Line Color...\\N365V\r"
-                     "--Delete Object\\N309\r"
-                     ".\r"), 0);
-  InsertMenu(NewMenu(">> Insert \\N4\r"
+  InsertMenu(NewMenu(">> Insert\\N4\r"
                      "--Text Box\\N353\r"
                      "--Rectangle\\N350\r"
                      "--Ellipse\\N351\r"
                      "--Line\\N352V\r"
                      "--Table\\N308\r"
-                     "--Table Column\\N345\r"
+                     "--Draw Table\\N409V\r"
+                     "--Symbol...\\N410\r"
+                     "--Link...\\N411\r"
+                     "--Placeholder...\\N412\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">> Slide \\N11\r"
+  InsertMenu(NewMenu(">> Slide\\N11\r"
                      "--New Slide\\N300*Mm\r"
                      "--New Title Slide\\N301\r"
                      "--New Title Only Slide\\N306\r"
-                     "--New Blank Slide\\N307V\r"
+                     "--New Blank Slide\\N307\r"
+                     "--New with Layout...\\N405V\r"
                      "--Duplicate\\N302*Dd\r"
                      "--Delete Slide...\\N303\r"
+                     "--Hide Slide\\N406\r"
+                     "--Reset Slide\\N407V\r"
                      "--Move Up\\N304\r"
                      "--Move Down\\N305\r"
+                     "--Layouts...\\N408\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">> Edit \\N3\r"
+  InsertMenu(NewMenu(">> View\\N8\r"
+                     "--Normal\\N402\r"
+                     "--Slide Sorter\\N403\r"
+                     "--Slide Master\\N404\r"
+                     "--Notes Page\\N343*Tt\r"
+                     ".\r"
+                     ), 0);
+  InsertMenu(NewMenu(">> Edit\\N3\r"
                      "--Undo\\N250*Zz\r"
                      "--Redo\\N266V*Yy\r"
                      "--Cut\\N251*Xx\r"
                      "--Copy\\N252*Cc\r"
                      "--Paste\\N253*Vv\r"
+                     "--Paste Special...\\N401\r"
                      "--Clear\\N254\r"
                      "--Select All\\N267V*Aa\r"
                      "--Find...\\N268*Ff\r"
                      "--Find Next\\N269*Kk\r"
                      "--Replace All...\\N270*Hh\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">>  File \\N2\r"
+  InsertMenu(NewMenu(">> File\\N2\r"
                      "--New\\N263*Nn\r"
                      "--Open...\\N259*Oo\r"
                      "--Open Sample\\N258\r"
                      "--Import Outline...\\N344\r"
                      "--Save\\N261*Ss\r"
                      "--Save As...\\N262\r"
+                     "--Properties...\\N400\r"
                      "--Close\\N255V\r"
+                     "--Show From Start\\N290*Gg\r"
+                     "--Show From This Slide\\N291*Rr\r"
                      "--Quit\\N256*Qq\r"
                      ".\r"), 0);
   InsertMenu(NewMenu(">>@\\XN1\r"
@@ -1791,46 +3174,84 @@ static void InitMenus(void) {
 static void HandleMenu(int item) {
   int menu = (int)(lastEvent.wmTaskData >> 16);      /* Ask runs its own event loop: copy first */
   if (showWindow) { HiliteMenu(0, menu); return; }
+  /* what works on the slides themselves leaves the master view first */
+  if (mview.open && (item == file_Save || item == file_SaveAs || item == show_Start || item == show_Here || item == slide_Table || item == edit_Special)) { LeaveMaster(); RedrawWindow(); }
+  if (sorter && ((item >= ins_Rect && item <= ins_Text) || item == slide_Table || item == ins_Draw || item == ins_Symbol)) { sorter = 0; RedrawWindow(); }
+  if (sorter && (item == edit_Find || item == edit_Next || item == edit_Replace)) { sorter = 0; RedrawWindow(); }
   if (item >= slide_New && item <= slide_DelBox) { if (deck) SlideCommand(item); }
   else if (item >= dsn_Footer && item <= dsn_Notes) Design(item);
-  else if (item >= tran_Kind && item <= tran_Dir + 3) SetTransition(item);
+  else if (item >= tran_Kind && item <= tran_Kind + GT_MAXKIND) { if (!mview.open) SetTransition(item); else SysBeep(); }
   else if (item >= 251 && item <= 254) Clipboard(item);
   else if (item >= arr_Front && item <= arr_Front + 3) { if (deck) Order(GO_FRONT + (item - arr_Front)); }
   else if (item >= txt_Bold && item <= txt_Bold + 4) { static const int bits[5] = { GF_BOLD, GF_ITALIC, GF_UNDERLINE, GF_OUTLINE, GF_SHADOW }; if (deck) DoFace(bits[item - txt_Bold]); }
-  else if (item >= txt_Font && item <= txt_Font + 4) { if (deck) DoFont(item - txt_Font + 1); }
   else if (item >= par_Left && item <= par_Left + 2) { gx_u8 v = (gx_u8)(item - par_Left); if (deck) ParFormat(GP_ALIGN, &v, 1); }
+  else if (item >= tbl_Style && item <= tbl_Cell) TableCommand(item);
+  else if (item >= dsn_Theme && item <= dsn_BgStyle) Theme(item);
   else switch (item) {
     case file_New:     if (MayDiscard()) { NewDeck(); ShowDeck(); } break;
     case file_Open:    if (MayDiscard()) { LoadDeck(SAMPLE_PATH); ShowDeck(); } break;
     case file_OpenDlg: if (MayDiscard() && OpenWithDialog()) ShowDeck(); break;
     case file_Save:    DoSave(); RedrawWindow(); break;
     case file_SaveAs:  SaveAs(); RedrawWindow(); break;
-    case tab_Column:   if (deck) TableColumn(); break;
+    case file_Props:   Properties(); break;
     case file_Outline: if (MayDiscard()) ImportOutline(); break;
-    case show_Start:   StopEdit(); selBox = -1; StartShow(0); break;
+    case show_Start:   { gx_u32 i; StopEdit(); selBox = -1; if (deck) { for (i = 0; i + 1 < deck->nslides && Hidden(i); i++) ; StartShow(i); } } break;
     case show_Here:    StopEdit(); selBox = -1; StartShow(cur); break;
     case edit_Undo:    Undo(0); break;
     case edit_Redo:    Undo(1); break;
+    case edit_Special: PasteSpecial(); break;
     case edit_All:     if (deck) SelectAll(); break;
     case edit_Find:    DoFind(); break;
     case edit_Next:    FindNext(); break;
     case edit_Replace: DoReplace(); break;
+    case view_Normal:  SetView(0); break;
+    case view_Sorter:  SetView(1); break;
+    case view_Master:  SetView(2); break;
+    case slide_Layout: NewFromLayout(); break;
+    case slide_Hide:   HideSlide(); break;
+    case slide_Reset:
+      if (deck && !mview.open && cur < deck->nslides) { StopEdit(); selBox = -1; Mark(); if (gx_deck_reset_slide(deck, cur) != GX_OK) SysBeep(); Redo_All(); }
+      else SysBeep();
+      break;
+    case slide_Layouts: Layouts(); break;
     case ins_Rect:     if (deck) AddShape(GB_RECT); break;
     case ins_Oval:     if (deck) AddShape(GB_ELLIPSE); break;
     case ins_Line:     if (deck) AddShape(GB_LINE); break;
+    case ins_Text:     if (deck) AddTextBox(); break;
+    case ins_Draw:     if (deck) { drawTable = !drawTable; StopEdit(); selBox = -1; RedrawWindow(); } break;
+    case ins_Symbol:   Symbol(); break;
+    case ins_Link:     Hyperlink(); break;
+    case ins_Holder:   Placeholder(); break;
     case arr_Fill:     if (deck) ShapeColor(0); break;
     case arr_Line:     if (deck) ShapeColor(1); break;
+    case arr_Align:    if (deck) AlignObjects(); break;
     case txt_Larger:   if (deck) DoGrow(1); break;
     case txt_Smaller:  if (deck) DoGrow(-1); break;
     case txt_Color:    if (deck) TextColor(GP_COLOR); break;
     case txt_Back:     if (deck) TextColor(GP_BG); break;
     case txt_Strike:   if (deck) DoFace(GF_STRIKE); break;
-    case ins_Text:     if (deck) AddTextBox(); break;
+    case txt_Font2:    if (deck && (EditStory() || SelBox())) { int f = Pick("Font:", famName, 6, 0); if (f >= 0) DoFont(f); } break;
+    case txt_Effects:  if (deck) Effects(); break;
+    case txt_Case:     if (deck) ChangeCase(); break;
+    case txt_Clear:    if (deck) ClearFormatting(); break;
+    case par_Justify:  { gx_u8 v = GA_JUSTIFY; if (deck) ParFormat(GP_ALIGN, &v, 1); } break;
     case par_Bullets:  if (deck) DoList(GL_BULLET); break;
     case par_Numbers:  if (deck) DoList(GL_NUMBER); break;
+    case par_Deeper:   if (deck) Level(1); break;
+    case par_Shallower: if (deck) Level(-1); break;
+    case par_Options:  if (deck) Paragraph(); break;
+    case par_Tabs:     if (deck) Tabs(); break;
+    case box_Options:  if (deck) TextBoxOptions(); break;
+    case dsn_Format:   FormatBackground(); break;
+    case dsn_HideArt:  HideGraphics(); break;
+    case dsn_Size:     SlideSize(); break;
+    case dsn_Handout:  Handouts(); break;
+    case tran_Options: EffectOptions(); break;
+    case tran_Timing:  Timing(); break;
+    case tran_All:     ApplyToAll(); break;
     case file_Close:   EndShow(); if (MayDiscard()) { CloseEditWindow(); FreeDeck(); } break;
     case file_Quit:    if (MayDiscard()) done = 1; break;
-    case apple_About:  message = "GSX-Slides 0.6 - part of the GSX Office Suite (MIT)."; ShowDeck(); message = NULL; break;
+    case apple_About:  message = "GSX-Slides 0.7 - part of the GSX Office Suite (MIT)."; ShowDeck(); message = NULL; break;
     default: break;
   }
   HiliteMenu(0, menu);
@@ -1853,17 +3274,18 @@ int main(void) {
       case wInSpecial:
       case wInMenuBar:  HandleMenu((int)lastEvent.wmTaskData); break;
       case wInGoAway:   if (MayDiscard()) { CloseEditWindow(); FreeDeck(); } break;
-      case wInContent:  if (!showWindow) ClickInWindow(); break;
+      case wInContent:  if (showWindow) ShowClick(); else ClickInWindow(); break;
       case keyDownEvt:
       case autoKeyEvt:  { int c = (int)(lastEvent.message & 0xFF);
                           if (showWindow) ShowKey(c); else if (editBox >= 0) EditKey(c, lastEvent.modifiers); else if (docWindow) ListKey(c, lastEvent.modifiers); } break;
-      default: break;
+      default: ShowTick(); break;
     }
   } while (!done);
   EndShow();
   CloseEditWindow();
   FreeDeck();
   if (clip) gx_deck_free(clip);
+  if (clipText) gx_story_free(clipText);
   enddesk();
   return 0;
 }

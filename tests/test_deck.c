@@ -104,6 +104,100 @@ static void test_tables_master_layouts(void) {
   gx_deck_free(e); gx_deck_free(d);
 }
 
+static gx_deck *reload(const gx_deck *d) {
+  gx_wbuf w; gx_deck *e = NULL; gx_wb_init(&w); CHECK_EQ(gx_deck_save(d, &w), 0); CHECK_EQ(gx_deck_load(w.p, w.len, &e), 0); gx_wb_free(&w); return e;
+}
+static void test_dtable(void) {
+  gx_deck *d = gx_deck_new(), *e; gx_box *b = NULL; gx_story *st; static gx_dtab t; gx_u32 a, z; gx_u8 fill; int bold;
+  gx_deck_add_slide(d, d->layouts[3].oid, 0, NULL);
+  gx_deck_add_box(d, &d->slides[0], GB_TABLE, 0, 0, 4000, 900, &b); st = gx_deck_box_story(d, b);
+  gx_story_set_utf8(st, "a\tb\nc\td", 7);
+  CHECK_EQ(gx_dtab_get(d, b, &t), 0); CHECK(t.rows == 2 && t.cols == 2);
+  t.style = 2; t.opts = GTO_HEADER; t.c[1][1].fill = 3; CHECK_EQ(gx_dtab_put(b, &t), 0);
+  CHECK_EQ(gx_dtab_insert_col(d, b, 1), 0); CHECK_EQ(gx_dtab_insert_row(d, b, 2), 0); CHECK_EQ(gx_dtab_get(d, b, &t), 0);
+  CHECK(t.rows == 3 && t.cols == 3 && t.c[1][2].fill == 3);
+  gx_dtab_text(st, 1, 2, &a, &z); CHECK(z - a == 1 && st->text[a] == 'd');
+  CHECK_EQ(gx_dtab_insert_row(d, b, 0), 0); CHECK_EQ(gx_dtab_delete_row(d, b, 0), 0); CHECK_EQ(gx_dtab_delete_row(d, b, 2), 0); CHECK_EQ(gx_dtab_delete_col(d, b, 1), 0);
+  CHECK_EQ(gx_dtab_get(d, b, &t), 0); CHECK(t.rows == 2 && t.cols == 2);
+  gx_dtab_text(st, 1, 1, &a, &z); CHECK(z - a == 1 && st->text[a] == 'd'); CHECK_EQ(st->tlen, 8u);
+  CHECK_EQ(gx_dtab_merge(d, b, 0, 0, 0, 1), 0); gx_dtab_get(d, b, &t); CHECK(t.c[0][0].cs == 2 && t.c[0][1].cs == 0);
+  gx_dtab_text(st, 0, 0, &a, &z); CHECK(z - a == 3 && !memcmp(st->text + a, "a b", 3));
+  CHECK_EQ(gx_dtab_split(d, b, 0, 1, 0), 0); gx_dtab_get(d, b, &t); CHECK(t.c[0][0].cs == 1 && t.c[0][1].cs == 1 && t.cols == 2);
+  CHECK_EQ(gx_dtab_split(d, b, 1, 1, 0), 0); gx_dtab_get(d, b, &t); CHECK(t.cols == 3 && t.c[1][1].cs == 1 && t.c[1][2].cs == 1 && t.c[0][1].cs == 2 && t.c[0][2].cs == 0);
+  CHECK_EQ(gx_dtab_split(d, b, 1, 0, 1), 0); gx_dtab_get(d, b, &t); CHECK(t.rows == 3 && t.c[1][0].rs == 1 && t.c[2][0].rs == 1 && t.c[1][1].rs == 2 && t.c[2][1].cs == 0);
+  CHECK_EQ(gx_dtab_merge(d, b, 1, 0, 2, 0), 0); gx_dtab_get(d, b, &t); CHECK_EQ(t.c[1][0].rs, 2);
+  CHECK_EQ(gx_dtab_delete_row(d, b, 1), 0); gx_dtab_get(d, b, &t); CHECK(t.rows == 2 && t.c[1][0].cs == 1 && t.c[1][0].rs == 1);
+  gx_dtab_look(&t, 0, 0, &fill, &bold); CHECK(fill == 2 && bold);
+  e = reload(d); CHECK(e && gx_dtab_get(e, &e->slides[0].boxes[0], &t) == 0 && t.style == 2 && t.cols == 3); gx_deck_free(e); gx_deck_free(d);
+}
+static void test_layouts_reset_align_size(void) {
+  gx_deck *d = gx_deck_new(), *e; gx_box *b = NULL; gx_u32 mask[2]; int i; gx_slide *s; gx_u8 v = 2;
+  i = gx_deck_insert_layout(d, "Mine"); CHECK_EQ(i, 4); CHECK(!strcmp(gx_deck_layout_name(d, 0), "Title Slide"));
+  CHECK_EQ(gx_deck_rename_layout(d, 4, "Two"), 0);
+  gx_deck_add_slide(d, d->layouts[4].oid, 0, NULL); CHECK(gx_deck_delete_layout(d, 4) != 0);
+  s = &d->slides[0]; s->boxes[0].x = 9; gx_story_insert(gx_deck_box_story(d, &s->boxes[0]), 0, "Hi", 2); gx_story_format(gx_deck_box_story(d, &s->boxes[0]), 0, 2, GP_FACE, &v, 1);
+  CHECK_EQ(gx_deck_delete_box(d, s, 1), 0); CHECK_EQ(gx_deck_reset_slide(d, 0), 0);
+  CHECK(s->nboxes == 2 && s->boxes[0].x == 480); { gx_eff ef; gx_eff_char(&d->c, gx_deck_box_story(d, &s->boxes[0]), 0, &ef); CHECK(ef.face == GF_BOLD); }
+  gx_deck_add_box(d, s, GB_RECT, 100, 100, 1000, 500, &b); gx_deck_add_box(d, s, GB_RECT, 2000, 900, 600, 500, &b);
+  mask[0] = (1u << 2) | (1u << 3); mask[1] = 0;
+  CHECK_EQ(gx_deck_align(d, s, mask, GAL_LEFT), 0); CHECK(s->boxes[2].x == 100 && s->boxes[3].x == 100);
+  mask[0] = 1u << 2; CHECK_EQ(gx_deck_align(d, s, mask, GAL_RIGHT), 0); CHECK_EQ(s->boxes[2].x, 4760);
+  mask[0] = (1u << 2) | (1u << 3); CHECK_EQ(gx_deck_align(d, s, mask, GAL_DIST_H), 0); CHECK(s->boxes[3].x > 0);
+  CHECK_EQ(gx_deck_set_size(d, 7680, 4320), 0); CHECK(d->sw == 7680 && d->layouts[0].ph[0].x == 640);
+  e = reload(d); CHECK(e && e->nlayouts == 5 && !strcmp(gx_deck_layout_name(e, 4), "Two") && e->sw == 7680); gx_deck_free(e); gx_deck_free(d);
+}
+static void test_master_view(void) {
+  gx_deck *d = gx_deck_new(), *e; static gx_mview mv; gx_box *b = NULL; gx_u32 ns;
+  gx_deck_add_slide(d, d->layouts[1].oid, 0, NULL); gx_deck_master_box(d, GR_FOOTER, "foot");
+  ns = d->c.nstories;
+  CHECK_EQ(gx_deck_mv_open(d, &mv), 0); CHECK_EQ(d->nslides, 7u);
+  CHECK_EQ(d->slides[0].nboxes, 3u);                                     /* footer, title, body */
+  d->slides[0].boxes[1].y = 100;                                          /* move the master title */
+  gx_deck_add_box(d, &d->slides[1], GB_RECT, 0, 0, 500, 500, &b);         /* art on the title layout */
+  CHECK_EQ(gx_deck_delete_box(d, &d->slides[2], 1), 0);                   /* drop the body placeholder */
+  CHECK_EQ(gx_deck_mv_close(d, &mv), 0);
+  CHECK_EQ(d->nslides, 1u); CHECK_EQ(d->slides[0].boxes[0].y, 100); CHECK_EQ(d->layouts[1].nph, 1u); CHECK_EQ(d->layouts[1].ph[0].y, 100);
+  CHECK_EQ(d->layouts[0].nph, 2u); CHECK_EQ(d->layouts[0].nboxes, 1u); CHECK_EQ(d->masters[0].nboxes, 1u); CHECK_EQ(d->nm.nboxes, 2u); CHECK_EQ(d->hm.nboxes, 2u);
+  CHECK_EQ(d->c.nstories, ns + 3);                                        /* notes text, header, footer */
+  e = reload(d); CHECK(e && e->layouts[0].nboxes == 1 && e->nm.nboxes == 2 && e->hm.nboxes == 2);
+  if (e) { CHECK_EQ(gx_deck_mv_open(e, &mv), 0); CHECK_EQ(gx_deck_mv_close(e, &mv), 0); CHECK_EQ(e->c.nstories, ns + 3); }
+  gx_deck_free(e); gx_deck_free(d);
+}
+static void test_themes(void) {
+  gx_deck *d = gx_deck_new(), *e; gx_bg bg; int i; gx_box *b = NULL; gx_u8 c;
+  gx_deck_add_slide(d, d->layouts[1].oid, 0, NULL);
+  for (i = 0; i < GX_NTHEMES; i++) CHECK_EQ(gx_deck_theme(d, i), 0);
+  for (i = 0; i < GX_NVARIANTS; i++) CHECK_EQ(gx_deck_variant(d, i), 0);
+  CHECK_EQ(gx_deck_theme(d, 1), 0); CHECK_EQ(d->masters[0].nboxes, 1u); CHECK_EQ(gx_deck_theme(d, 0), 0); CHECK_EQ(d->masters[0].nboxes, 0u);
+  CHECK(gx_deck_bg_get(d, &d->slides[0], &bg) == 0 && bg.c1 == 1);
+  bg.kind = GFILL_GRADIENT; bg.c1 = 2; bg.c2 = 3; gx_deck_bg_set(d, &d->slides[0], &bg); CHECK(gx_deck_bg_get(d, &d->slides[0], &bg) == 1 && bg.c2 == 3);
+  e = reload(d); CHECK(e && gx_deck_bg_get(e, &e->slides[0], &bg) == 1 && bg.kind == GFILL_GRADIENT); gx_deck_free(e); gx_deck_free(d);
+  /* a deck from before the scheme places: its colours keep their value */
+  d = gx_deck_new(); gx_props_del(&d->p, DP_SLOTS); d->c.npalette = 2; gx_deck_add_slide(d, d->layouts[3].oid, 0, NULL);
+  c = (gx_u8)gx_common_add_color(&d->c, 0x0F70); gx_deck_add_box(d, &d->slides[0], GB_RECT, 0, 0, 500, 500, &b); b->fill = c;
+  CHECK_EQ(gx_deck_colors(d, 1), 0); CHECK_EQ(d->c.palette[d->slides[0].boxes[0].fill], 0x0F70);
+  gx_deck_free(d);
+}
+static void test_text_extras(void) {
+  gx_deck *d = gx_deck_new(); gx_story *st, *to; gx_u8 v; gx_eff ef;
+  gx_deck_add_slide(d, d->layouts[0].oid, 0, NULL); st = gx_deck_box_story(d, &d->slides[0].boxes[0]); to = gx_deck_box_story(d, &d->slides[0].boxes[1]);
+  gx_story_set_utf8(st, "hello world. again", 18);
+  CHECK_EQ(gx_story_change_case(st, 0, 18, GX_CASE_SENTENCE), 0); CHECK(!memcmp(st->text, "Hello world. Again", 18));
+  CHECK_EQ(gx_story_change_case(st, 0, 5, GX_CASE_TOGGLE), 0); CHECK(!memcmp(st->text, "hELLO", 5));
+  v = 2; CHECK_EQ(gx_story_format(st, 0, 5, GP_CAPS, &v, 1), 0); v = 16; CHECK_EQ(gx_story_format(st, 0, 5, GP_SPACING, &v, 1), 0);
+  CHECK_EQ(gx_story_paste_from(to, 0, st, 0, 7), 0); gx_eff_char(&d->c, to, 1, &ef); CHECK(ef.caps == 2 && ef.spacing == 16); gx_eff_char(&d->c, to, 6, &ef); CHECK(ef.caps == 0);
+  gx_deck_free(d);
+}
+static gx_u16 ten(void *ctx, gx_u8 f, gx_u16 sz, gx_u8 face, gx_u8 ch) { (void)ctx; (void)f; (void)sz; (void)face; (void)ch; return 80; }
+static void test_tabs(void) {
+  gx_deck *d = gx_deck_new(); gx_story *st; gx_u8 tabs[3] = { 0x20, 0x03, GTAB_RIGHT };     /* 800 */
+  gx_deck_add_slide(d, d->layouts[2].oid, 0, NULL); st = gx_deck_box_story(d, &d->slides[0].boxes[0]);
+  gx_story_set_utf8(st, "a\tbcd", 5);
+  CHECK_EQ(gx_tab_advance(&d->c, st, 1, 80, ten, NULL), 208);            /* the default stop */
+  CHECK_EQ(gx_story_par_prop(st, 0, GP_TABS, tabs, 3), 0);
+  CHECK_EQ(gx_tab_advance(&d->c, st, 1, 80, ten, NULL), 800 - 80 - 240);
+  gx_deck_free(d);
+}
 static void test_history(void) {
   static gx_hist h; gx_deck *d = gx_deck_new(), *e = NULL; gx_wbuf w, w2; gx_u8 *p; gx_u32 n, tag; gx_story *st;
   CHECK_EQ(gx_deck_add_slide(d, d->layouts[0].oid, 0, NULL), 0);
@@ -152,4 +246,4 @@ static void test_objects(void) {
   gx_deck_free(c); gx_deck_free(e); gx_deck_free(d);
 }
 
-int main(void) { RUN(test_objects); RUN(test_history); RUN(test_tables_master_layouts); RUN(test_duplicate); RUN(test_build); RUN(test_roundtrip); RUN(test_outline); RUN(test_hostile); DONE(); }
+int main(void) { RUN(test_dtable); RUN(test_layouts_reset_align_size); RUN(test_master_view); RUN(test_themes); RUN(test_text_extras); RUN(test_tabs); RUN(test_objects); RUN(test_history); RUN(test_tables_master_layouts); RUN(test_duplicate); RUN(test_build); RUN(test_roundtrip); RUN(test_outline); RUN(test_hostile); DONE(); }
