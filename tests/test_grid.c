@@ -379,6 +379,43 @@ static void test_func_set_c(void) {
   CHECK(fabs(val("XNPV(0.09,K1:K5,L1:L5)") - 2086.6476) < 1e-3 && fabs(val("XIRR(K1:K5,L1:L5)") - 0.373362535) < 1e-6);
   gx_grid_free(G);
 }
+static void test_071(void) {
+  int i; char b[8]; gx_tbl *tb; gx_grid *keep_g;
+  static const char *x[] = {"1", "2", "3", "4", "5"}, *k[] = {"a", "b", "a", "b", "c"};
+  G = gx_grid_new();
+  for (i = 0; i < 5; i++) { sprintf(b, "A%d", i + 1); IN(b, x[i]); sprintf(b, "C%d", i + 1); IN(b, k[i]); }
+  CHECK(val("AVERAGEIFS(A1:A5,C1:C5,\"a\",A1:A5,\">1\")") == 3);
+  CHECK(val("IFNA(NA(),7)") == 7 && val("IFNA(2,7)") == 2);
+  CHECK(val("SWITCH(\"b\",\"a\",1,\"b\",2,9)") == 2 && val("SWITCH(3,1,10,9)") == 9 && err_of("SWITCH(3,1,10)") == GE_NA);
+  CHECK(!strcmp(txt("ISEVEN(4)"), "TRUE") && !strcmp(txt("ISODD(-3)"), "TRUE"));
+  CHECK(val("MROUND(11,3)") == 12 && val("QUOTIENT(-7,2)") == -3 && err_of("QUOTIENT(1,0)") == GE_DIV0 && err_of("MROUND(5,-2)") == GE_NUM);
+  CHECK(val("VARP(A1:A5)") == 2 && val("ROUND(STDEVP(A1:A5),4)") == 1.4142);
+  CHECK(val("WORKDAY(DATE(2026,12,25),1)") == val("DATE(2026,12,28)"));      /* Friday to Monday */
+  CHECK(val("WORKDAY(DATE(2026,12,28),-1,DATE(2026,12,25))") == val("DATE(2026,12,24)"));
+  /* INDIRECT: names, ranges, other sheets */
+  CHECK(gx_grid_define_name(G, "Nums", 0, 0, 0, 4, 0) == 0);
+  CHECK(val("SUM(INDIRECT(\"Nums\"))") == 15 && val("SUM(INDIRECT(\"A2:A3\"))") == 5 && val("INDIRECT(\"$A$4\")") == 4);
+  { gx_sheet *two = gx_grid_add_sheet(G, "My sheet"); gx_grid_set_number(G, two, 0, 0, 42);
+    CHECK(val("INDIRECT(\"'My sheet'!A1\")") == 42 && val("SUM(INDIRECT(\"'My sheet'!A1:A3\"))") == 42); }
+  /* SUBTOTAL: 1-11 skip filtered rows and keep hand-hidden ones; 101-111 skip both */
+  S()->rowh = (gx_u16 *)gx_alloc(5 * 2); memset(S()->rowh, 0, 5 * 2); S()->nrowh = 5;
+  S()->rowh[1] = GX_HIDDEN | GX_FILTERED; S()->rowh[2] = GX_HIDDEN;
+  CHECK(val("SUBTOTAL(9,A1:A5)") == 13 && val("SUBTOTAL(109,A1:A5)") == 10 && val("SUM(A1:A5)") == 15);
+  S()->rowh[1] = S()->rowh[2] = 0;
+  /* Header Row off: the first row is data */
+  IN("E1", "10"); IN("E2", "20"); IN("E3", "30");
+  tb = gx_grid_add_table(G, S(), 0, 4, 2, 4, 1); CHECK(tb != NULL);
+  if (tb) {
+    char f[64]; sprintf(f, "SUM(%s)", tb->name);
+    CHECK(val(f) == 50);
+    CHECK(gx_grid_table_total(G, S(), tb, 1) == 0); gx_grid_recalc(G); CHECK(numat("E4") == 50);
+    gx_grid_table_header(G, S(), tb, 0); gx_grid_recalc(G);
+    CHECK(val(f) == 60 && numat("E4") == 60);
+    gx_grid_table_header(G, S(), tb, 1); gx_grid_recalc(G);
+    CHECK(val(f) == 50 && numat("E4") == 50);
+  }
+  (void)keep_g; gx_grid_free(G);
+}
 static void test_library(void) {       /* every function is in exactly one category of the library */
   int c, total = 0;
   for (c = 0; c < GX_NCATS; c++) {
@@ -416,9 +453,10 @@ static void test_names_tables(void) {
   CHECK(gx_grid_rename_name(G, "Price", "Costs") == GX_OK && gx_grid_rename_name(G, "Stock", "Table1") == GX_OK);
   /* filter: criteria D8:E9 against the data of the table */
   IN("F1", "Cost"); IN("F2", ">3"); crit.r1 = 0; crit.c1 = 5; crit.r2 = 1; crit.c2 = 5;
-  CHECK(gx_grid_filter(G, S(), 0, 0, 4, 1, &crit, 0, keep) == GX_OK && !keep[0] && keep[1] && !keep[2] && keep[3]);
-  CHECK(gx_grid_filter(G, S(), 0, 0, 4, 1, NULL, 1, keep) == GX_OK && keep[0] && keep[1] && !keep[2] && keep[3]);
-  IN("F1", "item"); IN("F2", "p"); CHECK(gx_grid_filter(G, S(), 0, 0, 4, 1, &crit, 0, keep) == GX_OK && keep[0] && !keep[1] && keep[2] && keep[3]);
+  CHECK(gx_grid_filter(G, S(), 0, 0, 4, 1, &crit, 0, 0, keep) == GX_OK && !keep[0] && keep[1] && !keep[2] && keep[3]);
+  CHECK(gx_grid_filter(G, S(), 0, 0, 4, 1, NULL, 1, 0, keep) == GX_OK && keep[0] && keep[1] && !keep[2] && keep[3]);
+  CHECK(gx_grid_filter(G, S(), 0, 0, 4, 1, NULL, 1, 1, keep) == GX_OK && keep[0] && keep[1] && keep[2] && !keep[3] && keep[4]);
+  IN("F1", "item"); IN("F2", "p"); CHECK(gx_grid_filter(G, S(), 0, 0, 4, 1, &crit, 0, 0, keep) == GX_OK && keep[0] && !keep[1] && keep[2] && keep[3]);
   gx_sheet_clear(S(), 0, 5); gx_sheet_clear(S(), 1, 5);
   CHECK_EQ(gx_grid_remove_dups(G, S(), 1, 0, 4, 1, key), 1);
   CHECK(t->r2 == 4 && !strcmp(disp("A4"), "pad") && numat("B5") == 16);
@@ -472,4 +510,4 @@ static void test_cells_merge_series(void) {
   gx_wb_init(&w); CHECK(gx_grid_save(g, &w) == 0); gx_wb_free(&w);
   gx_grid_free(g);
 }
-int main(void) { RUN(test_func_set_c); RUN(test_library); RUN(test_names_tables); RUN(test_cells_merge_series); RUN(test_history); RUN(test_sheet_ops); RUN(test_replace); RUN(test_arith); RUN(test_func_set_a); RUN(test_func_set_b); RUN(test_edit_ops); RUN(test_decimals); RUN(test_chain); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }
+int main(void) { RUN(test_func_set_c); RUN(test_071); RUN(test_library); RUN(test_names_tables); RUN(test_cells_merge_series); RUN(test_history); RUN(test_sheet_ops); RUN(test_replace); RUN(test_arith); RUN(test_func_set_a); RUN(test_func_set_b); RUN(test_edit_ops); RUN(test_decimals); RUN(test_chain); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }

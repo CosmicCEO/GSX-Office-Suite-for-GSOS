@@ -322,7 +322,7 @@ static gx_val statistic(int fn, gx_nums *s, gx_u32 nonblank, double k) {
   }
   return v_err(GE_VALUE);
 }
-/* The cells of the ranges. hide: leave out hidden rows; skip_err: leave out errors. Subtotals inside are not counted twice. */
+/* The cells of the ranges. hide: row-height flags to leave out; skip_err: leave out errors. Subtotals inside are not counted twice. */
 static gx_u8 collect(gx_ectx *e, gx_val *a, int n, int hide, int skip_err, gx_nums *out, gx_u32 *nonblank) {
   int i; gx_u32 k;
   for (i = 0; i < n; i++) {
@@ -332,7 +332,7 @@ static gx_u8 collect(gx_ectx *e, gx_val *a, int n, int hide, int skip_err, gx_nu
     for (k = 0; k < sh->ncells; k++) {
       const gx_gcell *c = &sh->cells[k];
       if (c->row < a[i].r1 || c->row > a[i].r2 || c->col < a[i].c1 || c->col > a[i].c2) continue;
-      if (hide && c->row < sh->nrowh && (sh->rowh[c->row] & GX_HIDDEN)) continue;
+      if (hide && c->row < sh->nrowh && (sh->rowh[c->row] & (gx_u16)hide)) continue;
       if (c->type == GC_FORMULA && gx_formula_uses(c->tok, c->ntok, 135, 136)) continue;
       v = cell_value(e, a[i].sheet, c->row, c->col);
       if (v.t == V_BLANK) continue;
@@ -483,16 +483,58 @@ gx_val gx_func_c(gx_ectx *e, gx_u16 id, gx_val *a, int n) {
     case 135: case 136: {                                                          /* SUBTOTAL, AGGREGATE */
       gx_u32 nonblank = 0; int fn, hide, skip = 0, first = 1; gx_val out; double opt = 0;
       NUM(0, d); fn = d >= 1 && d < 200 ? (int)d : 0;
-      if (id == 135) { hide = fn > 100; if (hide) fn -= 100; if (fn < 1 || fn > 11) return v_err(GE_VALUE); }
+      if (id == 135) { hide = fn > 100 ? GX_HIDDEN : GX_FILTERED; if (fn > 100) fn -= 100; if (fn < 1 || fn > 11) return v_err(GE_VALUE); }
       else {
         NUM(1, opt); if (fn < 1 || fn > 19 || opt < 0 || opt >= 8) return v_err(GE_VALUE);
-        hide = (int)opt & 1; skip = (int)opt & 2; first = 2;
+        hide = ((int)opt & 1) ? GX_HIDDEN : 0; skip = (int)opt & 2; first = 2;
         if (fn >= 14) { NUM(n - 1, d2); n--; }
         if (n <= first) return v_err(GE_VALUE);
       }
       er = collect(e, a + first, n - first, hide, skip, &s, fn == 3 ? &nonblank : NULL);
       out = er ? v_err((gx_u8)(er - 1)) : statistic(fn, &s, nonblank, d2);
       gx_free(s.v); return out;
+    }
+    case 151: return gx_func_more(e, 151, a, n);                                  /* AVERAGEIFS */
+    case 152: { gx_val c = to_scalar(e, a[0]); return c.t == V_ERR && c.err == GE_NA ? a[1] : c; }   /* IFNA */
+    case 153: {                                                                    /* SWITCH(x, value, result, ..., [default]) */
+      gx_val x = to_scalar(e, a[0]);
+      if (x.t == V_ERR) return x;
+      for (i = 1; i + 1 < n; i += 2) {
+        gx_val v = to_scalar(e, a[i]);
+        if (v.t == V_ERR) return v;
+        if (is_true(compare(e, T_EQ, x, v))) return a[i + 1];
+      }
+      return !(n & 1) ? a[n - 1] : v_err(GE_NA);
+    }
+    case 154: case 155:                                                            /* ISEVEN, ISODD */
+      NUM(0, d); return v_bool((fmod(floor(fabs(d)), 2.0) == 0) == (id == 154));
+    case 156:                                                                      /* MROUND */
+      NUM(0, d); NUM(1, d2);
+      if (d2 == 0) return v_num(0);
+      if ((d < 0) != (d2 < 0) && d != 0) return v_err(GE_NUM);
+      return finite(floor(d / d2 + 0.5) * d2);
+    case 157:                                                                      /* QUOTIENT */
+      NUM(0, d); NUM(1, d2); return d2 == 0 ? v_err(GE_DIV0) : finite(whole_part(d / d2));
+    case 158: case 159: {                                                          /* STDEVP, VARP */
+      gx_val out;
+      er = gx_gather(e, a, n, &s);
+      out = er ? v_err((gx_u8)(er - 1)) : statistic(id == 158 ? 8 : 11, &s, 0, 0);
+      gx_free(s.v); return out;
+    }
+    case 160: {                                                                    /* WORKDAY(start, days, holidays) */
+      long day, secs, left, step; gx_u32 j;
+      NUM(0, d); NUM(1, d2);
+      if (!when(d, &day, &secs) || d2 > 100000.0 || d2 < -100000.0) return v_err(GE_NUM);
+      left = (long)d2; step = left < 0 ? -1 : 1; left *= step;
+      if (n > 2) { er = gx_gather(e, a + 2, 1, &s); if (er) { gx_free(s.v); return v_err((gx_u8)(er - 1)); } }
+      while (left) {
+        day += step;
+        if (day < 0 || day > LAST_SERIAL) { gx_free(s.v); return v_err(GE_NUM); }
+        if (!is_workday(day)) continue;
+        for (j = 0; j < s.n && (long)s.v[j] != day; j++) ;
+        if (j == s.n) left--;
+      }
+      gx_free(s.v); return v_num((double)day);
     }
     case 137: {                                                                    /* TEXTJOIN(delimiter, ignore_empty, ...) */
       int any = 0;

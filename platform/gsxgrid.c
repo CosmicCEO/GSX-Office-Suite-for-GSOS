@@ -1064,7 +1064,7 @@ static void Unhide(int columns) {
   gx_u32 i;
   if (!grid) return;
   if (columns) for (i = 0; i < NCOLS; i++) sheet->colw[i] &= (gx_u16)~GX_HIDDEN;
-  else for (i = 0; i < sheet->nrowh; i++) sheet->rowh[i] &= (gx_u16)~GX_HIDDEN;
+  else for (i = 0; i < sheet->nrowh; i++) sheet->rowh[i] &= (gx_u16)~(GX_HIDDEN | GX_FILTERED);
   dirty = 1; Changed();
 }
 
@@ -1578,7 +1578,8 @@ static void TableOption(int which) {                    /* Header, Total, Banded
   if (which == 1) {
     if (!(t->flags & GX_TB_TOTAL) && t->r2 + 1 >= NROWS) { SysBeep(); return; }
     if (gx_grid_table_total(grid, sheet, t, !(t->flags & GX_TB_TOTAL))) { Notice("No room for a total row."); return; }
-  } else t->flags ^= (gx_u8)bit[which];
+  } else if (which == 0) { gx_grid_table_header(grid, sheet, t, !(t->flags & GX_TB_HEADER)); gx_grid_recalc(grid); }
+  else t->flags ^= (gx_u8)bit[which];
   dirty = 1; Changed();
 }
 static void TableStyle(void) {
@@ -1599,7 +1600,8 @@ static void RemoveDups(void) {
   b = DataBlock();
   t = gx_sheet_table_at(sheet, b.r1, b.c1);
   if (t && (t->flags & GX_TB_TOTAL) && b.r2 == t->r2) b.r2--;
-  { int k = 0, c; cols[k++] = 'h'; for (c = b.c1; c <= (int)b.c2 && k < 56; c++) { cols[k++] = ' '; cols[k++] = (char)('A' + c); } cols[k] = 0; }
+  head = !(t && b.r1 == t->r1 && !(t->flags & GX_TB_HEADER));
+  { int k = 0, c; if (head) cols[k++] = 'h'; for (c = b.c1; c <= (int)b.c2 && k < 56; c++) { if (k) cols[k++] = ' '; cols[k++] = (char)('A' + c); } cols[k] = 0; }
   if (!AskLine("Compare columns (h: first row is headings):", cols, 60)) return;
   memset(key, 0, sizeof key);
   p = cols; while (*p == ' ') p++;
@@ -1610,7 +1612,7 @@ static void RemoveDups(void) {
     if (c < (int)b.c1 || c > (int)b.c2) { Notice("Those columns are outside the data."); return; }
     key[c - b.c1] = 1; any = 1;
   }
-  if (t && b.r1 == t->r1) head = 1;
+  if (t && b.r1 == t->r1) head = (t->flags & GX_TB_HEADER) != 0;
   if (!any || b.r1 + head > b.r2) { SysBeep(); return; }
   Mark();
   n = gx_grid_remove_dups(grid, sheet, b.r1 + head, b.c1, b.r2, b.c2, key);
@@ -1620,11 +1622,14 @@ static void RemoveDups(void) {
 }
 static void AdvancedFilter(void) {
   static char text[48], tok[3][16]; static gx_u8 keep[NROWS];
-  Block b, cb, to; gx_merge crit; int n = 0, unique = 0, hasCrit = 0, copy = 0, i, k; gx_u32 r, out; gx_u16 c; const char *p;
+  Block b, cb, to; gx_merge crit; int n = 0, unique = 0, hasCrit = 0, copy = 0, i, k, nohead; const gx_tbl *t; gx_u32 r, out, first; gx_u16 c; const char *p;
   if (!grid || message) return;
   if (editing) Commit();
   b = DataBlock();
   if (b.r2 <= b.r1) { Notice("Select a list with a heading row."); return; }
+  t = gx_sheet_table_at(sheet, b.r1, b.c1);
+  nohead = t && b.r1 == t->r1 && !(t->flags & GX_TB_HEADER);
+  first = b.r1 + !nohead;                          /* the first row the filter may hide */
   text[0] = 0;                                     /* never prefilled: Return alone shows everything again */
   if (!AskLine("Criteria range, u = unique, >cell = copy to (empty: show all):", text, 40)) return;
   for (p = text; *p && n < 3; ) {
@@ -1638,18 +1643,18 @@ static void AdvancedFilter(void) {
     else if (BlockParse(tok[i], &cb) && cb.r2 > cb.r1) { crit.r1 = cb.r1; crit.c1 = cb.c1; crit.r2 = cb.r2; crit.c2 = cb.c2; hasCrit = 1; }
     else { Notice("Criteria: a heading row and at least one condition row, such as E1:F2."); return; }
   }
-  if (gx_grid_filter(grid, sheet, b.r1, b.c1, b.r2, b.c2, hasCrit ? &crit : NULL, unique, keep)) { SysBeep(); return; }
+  if (gx_grid_filter(grid, sheet, b.r1, b.c1, b.r2, b.c2, hasCrit ? &crit : NULL, unique, nohead, keep)) { SysBeep(); return; }
   Mark();
   if (copy) {
     if (to.r1 + (b.r2 - b.r1) >= NROWS || to.c1 + (b.c2 - b.c1) >= NCOLS) { Notice("The copy would run off the sheet."); return; }
     for (r = b.r1, out = to.r1; r <= b.r2; r++) {
-      if (r > b.r1 && !keep[r - b.r1 - 1]) continue;
+      if (r >= first && !keep[r - first]) continue;
       for (c = b.c1; c <= b.c2; c++) gx_grid_copy_cell(grid, sheet, r, c, out, (gx_u16)(to.c1 + c - b.c1));
       out++;
     }
   } else {
     if (!RoomForRows((int)b.r2)) return;
-    for (r = b.r1 + 1; r <= b.r2; r++) if (keep[r - b.r1 - 1]) sheet->rowh[r] &= (gx_u16)~GX_HIDDEN; else sheet->rowh[r] |= GX_HIDDEN;
+    for (r = first; r <= b.r2; r++) if (keep[r - first]) sheet->rowh[r] &= (gx_u16)~(GX_HIDDEN | GX_FILTERED); else sheet->rowh[r] |= GX_HIDDEN | GX_FILTERED;
     selR = ancR = b.r1; selC = ancC = b.c1;
   }
   dirty = 1; Changed();

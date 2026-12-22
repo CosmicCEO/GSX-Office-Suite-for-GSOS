@@ -435,9 +435,9 @@ int gx_grid_table_total(gx_grid *g, gx_sheet *sh, gx_tbl *t, int on) {
   if (row >= GX_MAX_ROWS) return GX_E_LIMIT;
   for (c = c1; c <= c2; c++) { const gx_gcell *x = gx_sheet_cell(sh, row, c); if (x && x->type != GC_BLANK) used = 1; }
   if (used || taken(sh, row, c1, row, c2, t)) if ((rc = gx_grid_shift_cells(g, sh, row, c1, row, c2, 1, 1))) return rc;
-  for (r = t->r1 + 1; r < row; r++) { const gx_gcell *x = gx_sheet_cell(sh, r, c2); if (x && (x->type == GC_NUM || (x->type == GC_FORMULA && x->ctype == GC_NUM))) numbers = 1; }
+  for (r = GX_TB_DATA(t); r < row; r++) { const gx_gcell *x = gx_sheet_cell(sh, r, c2); if (x && (x->type == GC_NUM || (x->type == GC_FORMULA && x->ctype == GC_NUM))) numbers = 1; }
   gx_col_name(c2, col);
-  sprintf(f, "SUBTOTAL(%d,%s%u:%s%u)", numbers ? 109 : 103, col, (unsigned)t->r1 + 2, col, (unsigned)(row > t->r1 + 1 ? row : row + 1));
+  sprintf(f, "SUBTOTAL(%d,%s%u:%s%u)", numbers ? 109 : 103, col, (unsigned)GX_TB_DATA(t) + 1, col, (unsigned)(row > t->r1 + 1 ? row : row + 1));
   if (c1 != c2) gx_grid_set_string(g, sh, row, c1, "Total");
   if ((rc = gx_grid_set_formula(g, sh, row, c2, f, &ep))) return rc;
   if (numbers) {                                     /* a total shows in the column's number format */
@@ -448,6 +448,25 @@ int gx_grid_table_total(gx_grid *g, gx_sheet *sh, gx_tbl *t, int on) {
   return gx_grid_recalc(g);
 }
 /* The heading row stays where it is; r2 is the last data row, c1..c2 must still cover part of the old table. */
+/* A total row that is still the generated SUBTOTAL follows the new first data row. */
+void gx_grid_table_header(gx_grid *g, gx_sheet *sh, gx_tbl *t, int on) {
+  static char was[64], col[4]; gx_wbuf w; const gx_gcell *x; unsigned from, to; int fn = 0;
+  if (!on == !(t->flags & GX_TB_HEADER)) return;
+  from = (unsigned)GX_TB_DATA(t) + 1;
+  t->flags ^= GX_TB_HEADER;
+  to = (unsigned)GX_TB_DATA(t) + 1;
+  if (!(t->flags & GX_TB_TOTAL) || !(x = gx_sheet_cell(sh, t->r2, t->c2)) || x->type != GC_FORMULA) return;
+  gx_wb_init(&w); gx_col_name(t->c2, col);
+  if (!gx_grid_formula_text(g, x, &w) && w.len < sizeof was) {
+    memcpy(was, w.p, w.len); was[w.len] = 0;
+    for (fn = 109; fn >= 103; fn -= 6) {
+      static char expect[64];
+      sprintf(expect, "SUBTOTAL(%d,%s%u:%s%u)", fn, col, from, col, (unsigned)t->r2);
+      if (!strcmp(was, expect)) { sprintf(expect, "SUBTOTAL(%d,%s%u:%s%u)", fn, col, to, col, (unsigned)t->r2); gx_grid_set_formula(g, sh, t->r2, t->c2, expect, NULL); break; }
+    }
+  }
+  gx_wb_free(&w);
+}
 int gx_grid_table_resize(gx_grid *g, gx_sheet *sh, gx_tbl *t, gx_u32 r2, gx_u16 c1, gx_u16 c2) {
   int total = (t->flags & GX_TB_TOTAL) != 0, rc;
   if (r2 <= t->r1 || r2 + 1 >= GX_MAX_ROWS || c2 < c1 || c2 >= GX_MAX_COLS || c2 < t->c1 || c1 > t->c2 || taken(sh, t->r1, c1, r2, c2, t)) return GX_E_FORMAT;
@@ -492,12 +511,13 @@ long gx_grid_remove_dups(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 
   gx_grid_recalc(g);
   return (long)removed;
 }
-int gx_grid_filter(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2, const gx_merge *crit, int unique, gx_u8 *keep) {
-  static char head[64], want[64]; gx_ectx e; gx_u32 r, cr, q, s, i; gx_u16 cc, c;
+int gx_grid_filter(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2, const gx_merge *crit, int unique, int nohead, gx_u8 *keep) {
+  static char head[64], want[64]; gx_ectx e; gx_u32 r, cr, q, s, i; gx_u16 cc, c; gx_u32 first;
   if (r2 <= r1 || c2 < c1 || (crit && crit->r2 <= crit->r1)) return GX_E_FORMAT;
+  first = r1 + !nohead;
   memset(&e, 0, sizeof e); e.g = g;
   for (s = 0; s < g->nsheets && g->sheets[s] != sh; s++) ;
-  for (r = r1 + 1; r <= r2; r++) {
+  for (r = first; r <= r2; r++) {
     int pass = crit == NULL;
     for (cr = crit ? crit->r1 + 1 : 0; !pass && cr <= crit->r2; cr++) {       /* any condition row, all of its cells */
       pass = 1;
@@ -515,8 +535,8 @@ int gx_grid_filter(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx
         pass = gx_criteria(&e, v, k);
       }
     }
-    if (pass && unique) for (q = r1 + 1; q < r; q++) if (keep[q - r1 - 1] && same_row(g, sh, q, r, c1, c2, NULL)) { pass = 0; break; }
-    keep[r - r1 - 1] = (gx_u8)pass;
+    if (pass && unique) for (q = first; q < r; q++) if (keep[q - first] && same_row(g, sh, q, r, c1, c2, NULL)) { pass = 0; break; }
+    keep[r - first] = (gx_u8)pass;
   }
   for (i = 0; i < e.narena; i++) gx_free(e.arena[i]);
   gx_free(e.arena);

@@ -188,6 +188,7 @@ gx_val gx_func_more(gx_ectx *e, gx_u16 id, gx_val *a, int n) {
       return v_err(GE_NA);
     case 59: { int res = 0; for (i = 0; i < n; i++) { gx_val c = to_scalar(e, a[i]); if (c.t == V_ERR) return c; NUM(i, d); res ^= (d != 0); } return v_bool(res); }  /* XOR */
     case 60: return if_family(e, a, 1, v_blank(), 1);                                     /* COUNTIF */
+    case 151: if (!(n & 1)) return v_err(GE_VALUE); return if_family(e, a + 1, (n - 1) / 2, a[0], 2);   /* AVERAGEIFS */
     case 61: if (n & 1) return v_err(GE_VALUE); return if_family(e, a, n / 2, v_blank(), 1);   /* COUNTIFS */
     case 62: {                                                                            /* COUNTBLANK */
       gx_u32 row, col, blank = 0;
