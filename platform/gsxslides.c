@@ -109,7 +109,10 @@ static void LoadDeck(const char *path) {
   FreeDeck();
   f = fopen(path, "rb");
   if (!f) { message = "Could not open that file."; return; }
-  buf = (unsigned char *)malloc((size_t)MAX_FILE);
+  { long size;                                  /* ask for only what the file needs: memory is short */
+    if (fseek(f, 0L, SEEK_END) || (size = ftell(f)) < 0 || size > MAX_FILE) size = MAX_FILE;
+    rewind(f);
+    buf = (unsigned char *)malloc((size_t)size + 1); }
   if (!buf) { fclose(f); message = "Out of memory."; return; }
   n = fread(buf, 1, (size_t)MAX_FILE, f);
   fclose(f);

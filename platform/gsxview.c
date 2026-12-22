@@ -95,7 +95,10 @@ static void LoadDocument(const char *path) {
   FreeDocument();
   f = fopen(path, "rb");
   if (!f) { SetDocText("Could not open that file.", 1); return; }
-  buf = (unsigned char *)malloc((size_t)MAX_FILE);
+  { long size;                                  /* ask for only what the file needs: memory is short */
+    if (fseek(f, 0L, SEEK_END) || (size = ftell(f)) < 0 || size > MAX_FILE) size = MAX_FILE;
+    rewind(f);
+    buf = (unsigned char *)malloc((size_t)size + 1); }
   if (!buf) { fclose(f); SetDocText("Out of memory.", 1); return; }
   n = fread(buf, 1, (size_t)MAX_FILE, f);
   fclose(f);
@@ -139,7 +142,8 @@ static int wlast = 0, wnext = 0;
 
 /* superscript and subscript use a smaller size */
 /* shortcut: zoom scales type, lines and table columns but not indents; scale them in the core if that is missed. */
-static int FacePt(gx_u16 size8, gx_u8 face) { int pt = (int)((long)size8 * zoom / 800); return (face & (GF_SUPER | GF_SUB)) ? (pt * 2 + 2) / 3 : pt; }
+static int FacePt(gx_u16 size8, gx_u8 face) { int pt = zoom == 100 ? (int)(size8 >> 3) : (int)((long)size8 * zoom / 800);   /* runs per character: no long math at 100% */
+  return (face & (GF_SUPER | GF_SUB)) ? (pt * 2 + 2) / 3 : pt; }
 
 static int PxWidth(gx_u8 font, gx_u16 size8, gx_u8 face, unsigned char ch) {
   Word fam = FamOf(font); int pt = FacePt(size8, face), i; long key; unsigned char *w;
