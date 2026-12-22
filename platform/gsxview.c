@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include <types.h>
 #include <quickdraw.h>
@@ -26,6 +27,7 @@
 #include <memory.h>
 #include <locator.h>
 #include <font.h>
+#include <gsos.h>
 
 #include "gsx_doc.h"
 
@@ -36,6 +38,8 @@
 #define file_OpenDlg 259      /* Open... (Standard File dialog) */
 
 #define SAMPLE_PATH ":GSX.OFFICE:SAMPLES:WELCOME"
+#define TPL_DIR "9:"                      /* templates live beside the application */
+#define DEFAULT_TPL "9:NORMAL.TPL"        /* what New starts from, once set */
 #define MAX_FILE    60000L    /* v0 reads the whole file into one buffer */
 #define LINE_H      10
 
@@ -77,6 +81,11 @@ static gx_u32 bodyCaret = 0;
 static int pendFace = -1;               /* style chosen with nothing selected: applies to the next typed character; -1 = none */
 static int pendFont = -1, pendSize = -1; /* same for font (table index) and size (points) */
 static int caretShown = 0;             /* the caret is currently inverted on screen */
+static int extMode = 0, colMode = 0;   /* F8 extend selection; rectangular (column) selection */
+static int colX0 = 0, colX1 = 0;       /* its two edges, document x */
+static int colDrag = 0;                /* the mouse sets colX1 itself */
+static gx_u32 backAt[3]; static int nback = 0, backPos = 0;     /* where the last edits were, for Go Back */
+static gx_u32 docGen = 1;              /* counts documents, so a formatted clip is not used in another one */
 
 #include "gsxtext.h"
 
@@ -93,6 +102,8 @@ static void SetDocText(const char *s, unsigned isMessage) {
 
 static void FreeDocument(void) {
   cellStory = NULL; cellTab = NULL; caret = anchor = 0; caretShown = 0;
+  if (colMode) CheckMItem(0, 632);
+  extMode = colMode = nback = backPos = 0; docGen++;
   DropLayout(); hfPage = hfFoot = 0;
   if (doc) { gx_wdoc_free(doc); doc = NULL; }
   docH = 0;
@@ -600,6 +611,41 @@ static int CaretRect(Rect *r, gx_u32 off) {
   return 1;
 }
 
+/* The selection as ranges: one, or one per line for a column selection. */
+#define MAX_SEGS 40
+static gx_u32 segLo[MAX_SEGS], segHi[MAX_SEGS];
+static gx_u32 ColAt(const gx_line *ln, int x, int ox) {     /* offset in line ln nearest x */
+  gx_u32 i; int acc = ln->x / 8 + ox, w;
+  for (i = ln->start; i < ln->start + ln->len; i++) {
+    if (ES()->text[i] == GM_CR || ES()->text[i] == 0x0B || ES()->text[i] == 0x0C) break;
+    w = ES()->text[i] == 9 ? TabW(acc - ox - ln->x / 8) : CharW(i) + (cellStory ? 0 : GapExtra(ln, i));
+    if (x < acc + w / 2) break;
+    acc += w;
+  }
+  return i;
+}
+static int Segs(void) {
+  gx_u32 lo = anchor < caret ? anchor : caret, hi = anchor < caret ? caret : anchor;
+  int ox, oy, i, a, b, n = 0; const gx_layout *l;
+  if (lo == hi) return 0;
+  segLo[0] = lo; segHi[0] = hi;
+  if (!colMode || cellStory || !(l = Active(&ox, &oy))) return 1;
+  a = LineIn(l, lo); b = LineIn(l, hi);
+  for (i = a; a >= 0 && i <= b && n < MAX_SEGS; i++) {
+    const gx_line *ln = &l->lines[i]; gx_u32 s0, e0;
+    if (ln->table_oid) continue;
+    s0 = ColAt(ln, colX0 < colX1 ? colX0 : colX1, ox); e0 = ColAt(ln, colX0 < colX1 ? colX1 : colX0, ox);
+    if (e0 > s0) { segLo[n] = s0; segHi[n] = e0; n++; }
+  }
+  return n;
+}
+/* gx_story_format over every range of the selection, as one undo step; val NULL removes */
+static int SelFormat(gx_u8 id, const void *val, gx_u32 vlen) {
+  int n = Segs(), k, done1 = 0;
+  for (k = 0; k < n; k++) if (gx_story_format(ES(), segLo[k], segHi[k] - segLo[k], id, val, vlen) == GX_OK) { if (done1) gx_story_undo_join(ES()); done1 = 1; }
+  return done1 ? GX_OK : GX_E_FORMAT;
+}
+
 static void InvertCaret(void) {       /* inverts the caret, or the selection; the port must already be the window */
   Rect r;
   if (!Editable()) return;
@@ -609,7 +655,16 @@ static void InvertCaret(void) {       /* inverts the caret, or the selection; th
     gx_u32 lo = anchor < caret ? anchor : caret, hi = anchor < caret ? caret : anchor, i;
     int ox, oy; const gx_layout *l = Active(&ox, &oy);
     if (!l) return;
-    for (i = 0; i < l->nlines; i++) {
+    if (colMode && !cellStory) {
+      int k, ns = Segs();
+      for (k = 0; k < ns; k++) {
+        int li = LineIn(l, segLo[k]);
+        if (li < 0) continue;
+        LineRect(&l->lines[li], oy, &r);
+        r.h1 = XAt(&l->lines[li], segLo[k], ox); r.h2 = XAt(&l->lines[li], segHi[k], ox);
+        if (r.h2 > r.h1) InvertRect(&r);
+      }
+    } else for (i = 0; i < l->nlines; i++) {
       const gx_line *ln = &l->lines[i];
       gx_u32 s0, e0;
       if (ln->table_oid) continue;
@@ -679,9 +734,21 @@ static void SnapLayout(void) {
 
 /* Relayout, keep the caret in view, and repaint. eoff is where the edit happened, delta the change in length.
  * If the line structure is unchanged only the lines near the edit are repainted; otherwise the whole window. */
+static void RedrawAfterEdit(gx_u32 eoff, int delta);
+/* Edit places for Go Back: older ones move with the text; typing in one spot counts once. */
+static void NoteEdit(gx_u32 eoff, int delta) {
+  int k;
+  for (k = 0; k < nback; k++) if (backAt[k] > eoff) backAt[k] = delta < 0 && backAt[k] < eoff - delta ? eoff : backAt[k] + delta;
+  backPos = 0;
+  if (delta > 0) eoff += delta;
+  if (nback && eoff + 40 > backAt[0] && backAt[0] + 40 > eoff) { backAt[0] = eoff; return; }
+  backAt[2] = backAt[1]; backAt[1] = backAt[0]; backAt[0] = eoff;
+  if (nback < 3) nback++;
+}
 static void RedrawAfterEdit(gx_u32 eoff, int delta) {
   dirty = 1;
   Rect vis; gx_u32 i; int full = 1, scrolled, big = !typing && (delta > 1 || delta < -1);
+  if (!cellStory) NoteEdit(eoff, delta);
   StartDrawing(docWindow);
   if (cellStory) {                       /* cell text changed: relayout, repaint just the cell if nothing else moved */
     int same = 1; Rect b;
@@ -775,6 +842,7 @@ static void SetCaret(gx_u32 off, int extend) {
   caret = off;
   if (!extend) anchor = off;
   StartDrawing(docWindow);
+  if (colMode && !colDrag) { Rect r; if (CaretRect(&r, off)) { colX1 = r.h1; if (!extend) colX0 = r.h1; } }
   EnsureCaretVisible();
   CaretOn();
 }
@@ -782,9 +850,17 @@ static void SetCaret(gx_u32 off, int extend) {
 static gx_u32 SelLo(void) { return anchor < caret ? anchor : caret; }
 static gx_u32 SelHi(void) { return anchor < caret ? caret : anchor; }
 
+static void RefreshAll(void);
 static int DeleteSelection(void) {            /* removes the selected text; returns 1 if there was any */
   gx_u32 lo = SelLo(), hi = SelHi();
   if (lo == hi) return 0;
+  if (colMode && !cellStory) {                 /* a rectangle: each line's piece, from the bottom up */
+    int n = Segs(), k;
+    CaretOff();
+    for (k = n - 1; k >= 0; k--) if (gx_story_delete(ES(), segLo[k], segHi[k] - segLo[k]) == GX_OK && k < n - 1) gx_story_undo_join(ES());
+    caret = anchor = n ? segLo[0] : lo; colMode = 0; RefreshAll();
+    return 1;
+  }
   CaretOff(); SnapLayout();
   if (gx_story_delete(ES(), lo, hi - lo) != GX_OK) return 0;
   caret = anchor = lo;
@@ -802,22 +878,44 @@ static void InsertBytes(const gx_u8 *b, gx_u32 n) {
   if (gx_story_insert(ES(), at, b, n) == GX_OK) { caret = anchor = at + n; RedrawAfterEdit(at, (int)n); }
 }
 
+#define MAX_FRAGS 24
+static struct { gx_u32 at, len; gx_u8 style; gx_props props; } frag[MAX_FRAGS];
+static int nfrag = 0; static gx_u32 fragChars = 0, fragDoc = 0;
+static const gx_u8 runProp[5] = { GP_FONT, GP_SIZE, GP_FACE, GP_COLOR, GP_BG };
+
+static void NoteRun(gx_u32 i, gx_u32 at) {      /* the character at i lands at `at` in the clip */
+  gx_u32 st; const gx_run *r = &ES()->runs[gx_story_run_index(ES(), i, &st)];
+  if (nfrag && frag[nfrag - 1].style == r->style && gx_props_equal(&frag[nfrag - 1].props, &r->props)) { frag[nfrag - 1].len = at + 1 - frag[nfrag - 1].at; return; }
+  if (nfrag == MAX_FRAGS) return;
+  frag[nfrag].at = at; frag[nfrag].len = 1; frag[nfrag].style = r->style;
+  if (gx_props_copy(&frag[nfrag].props, &r->props) == GX_OK) nfrag++;
+}
+
 static void DoCopy(void) {
-  gx_u32 lo = SelLo(), hi = SelHi(), i, n = 0; gx_u8 *buf;
-  if (!Editable() || lo == hi) return;
-  buf = (gx_u8 *)malloc(hi - lo);
+  gx_u32 i, n = 0, max = 0; gx_u8 *buf; int ns, k;
+  if (!Editable() || SelLo() == SelHi()) return;
+  ns = Segs();
+  for (k = 0; k < ns; k++) max += segHi[k] - segLo[k] + 1;
+  buf = (gx_u8 *)malloc(max + 1);
   if (!buf) return;
-  for (i = lo; i < hi; i++) {
-    gx_u8 c = ES()->text[i];
-    if (c >= 32 && c != 127) buf[n++] = c;
-    else if (c == GM_CR || c == 0x0B) buf[n++] = 0x0D;
-    else if (c == 9) buf[n++] = 9;
+  while (nfrag) gx_props_free(&frag[--nfrag].props);
+  for (k = 0; k < ns; k++) {
+    if (k) buf[n++] = 0x0D;                      /* a column selection pastes as lines */
+    for (i = segLo[k]; i < segHi[k]; i++) {
+      gx_u8 c = ES()->text[i];
+      if (c >= 32 && c != 127) { NoteRun(i, n); buf[n++] = c; }
+      else if (c == GM_CR || c == 0x0B) buf[n++] = 0x0D;
+      else if (c == 9) buf[n++] = 9;
+    }
   }
+  fragChars = n; fragDoc = docGen;
   ZeroScrap();
   PutScrap((LongWord)n, 0, (Pointer)buf);
   free(buf);
 }
 
+static gx_u32 pastedAt = 0, pastedLen = 0;
+static int Ask(const char *msg, const char *yes, const char *other);
 static void DoPaste(void) {
   LongWord size; Handle h; gx_u8 *buf, *src; gx_u32 i, n = 0;
   if (!Editable()) return;
@@ -836,8 +934,27 @@ static void DoPaste(void) {
     else if (c == 9 || (c >= 32 && c != 127)) buf[n++] = c;
   }
   HUnlock(h);
+  pastedAt = SelLo(); pastedLen = n;
   InsertBytes(buf, n);
   free(buf);
+}
+
+/* Paste with the fonts and styles it was copied with (kept here: the scrap itself is text only). */
+static void PasteFormatted(void) {
+  int k, i;
+  if (fragDoc != docGen || GetScrapSize(0) != fragChars || !nfrag) { Ask("No formatting was copied from this document.", "OK", NULL); return; }
+  DoPaste();
+  CaretOff();
+  for (k = 0; k < nfrag; k++) {
+    gx_u32 at = pastedAt + frag[k].at, len = frag[k].len, vl; const gx_u8 *v;
+    if (frag[k].at + len > pastedLen) break;
+    if (gx_story_set_run_style(ES(), at, len, frag[k].style) == GX_OK) gx_story_undo_join(ES());
+    for (i = 0; i < 5; i++) {
+      v = gx_props_get(&frag[k].props, runProp[i], &vl);
+      if (gx_story_format(ES(), at, len, runProp[i], v, v ? vl : 0) == GX_OK) gx_story_undo_join(ES());
+    }
+  }
+  RefreshAll(); CaretOn();
 }
 
 static void DoCut(void)   { DoCopy(); if (Editable()) DeleteSelection(); }
@@ -896,9 +1013,21 @@ static int TypeAhead(gx_u8 first, gx_u8 *out) {
 }
 
 static void ClearBlock(void);
+static void PageMove(int dir, int extend);
+static void ClearAllFormatting(void);
+static void MovePar(int dir);
+static void Promote(int dir);
 static void TypeKey(int c, unsigned mods) {
-  gx_u8 b; Rect r; int li, ext = (mods & 0x0200) != 0;
+  gx_u8 b; Rect r; int li, ext = (mods & 0x0200) != 0 || extMode, arrow = c == 0x08 || c == 0x15 || c == 0x0A || c == 0x0B;
   if (!Editable()) return;
+  if (extMode && c == 0x1B) { extMode = 0; SetCaret(caret, 0); return; }
+  if (!arrow) extMode = 0;
+  if (colMode && !arrow && c != 0x7F && c != 0x06) { colMode = 0; CheckMItem(0, 632); if (anchor != caret) SetCaret(caret, 0); ext = (mods & 0x0200) != 0; }
+  if ((mods & 0x1000) && !cellStory && arrow) {          /* Control-arrows: move the paragraph, change its level */
+    if (c == 0x0B) MovePar(-1); else if (c == 0x0A) MovePar(1); else Promote(c == 0x08 ? -1 : 1);
+    return;
+  }
+  if ((mods & 0x0100) && (mods & 0x0800) && (c == 0x0B || c == 0x0A)) { PageMove(c == 0x0B ? -1 : 1, ext); return; }
   if (blk) {                                     /* a selected block of cells: Delete empties it, other keys drop it */
     if (c == 0x7F) { ClearBlock(); return; }
     blk = 0; StartDrawing(docWindow); DrawContents();
@@ -960,8 +1089,9 @@ static void TypeKey(int c, unsigned mods) {
       CaretOff(); SnapLayout();
       if (gx_story_delete(ES(), caret - 1, 1) == GX_OK) { caret--; anchor = caret; RedrawAfterEdit(caret, -1); }
       return;
-    case 0x06:   /* control-F: forward delete */
+    case 0x06:   /* control-F: forward delete; with Option, the next word */
       if (DeleteSelection()) return;
+      if ((mods & 0x0800) && caret < CaretMax()) { anchor = WordRight(caret); DeleteSelection(); return; }
       if (caret >= CaretMax()) return;
       if (!cellStory && caret + 1 < doc->body->tlen && gx_wdoc_table_at(doc, caret + 1)) { SysBeep(); return; }
       CaretOff(); SnapLayout();
@@ -1060,7 +1190,9 @@ static void ClickInContent(void) {
   }
   off = PointOffset(p.h, p.v);
   t = ES()->text;
-  if (lastEvent.modifiers & 0x0200) { SetCaret(off, 1); return; }
+  if ((lastEvent.modifiers & 0x0200) || extMode) { SetCaret(off, 1); colX1 = p.h; return; }
+  if (colMode && anchor != caret) { CaretOff(); anchor = caret; }
+  colX0 = colX1 = p.h;
   if (clicks >= 3) {                     /* paragraph */
     lo = off; hi = off;
     while (lo > 0 && t[lo - 1] != GM_CR) lo--;
@@ -1083,7 +1215,7 @@ static void ClickInContent(void) {
     StartDrawing(docWindow);
     GetMouse(&q);
     off = PointOffset(q.h, q.v);
-    if (off != caret) SetCaret(off, 1);
+    if (colMode ? off != caret || q.h != colX1 : off != caret) { CaretOff(); colX1 = q.h; colDrag = 1; SetCaret(off, 1); colDrag = 0; }
   }
 }
 
@@ -1246,10 +1378,11 @@ static void InitMenus(void) {
                      ".\r"), 0);
   InsertMenu(NewMenu(">> View\\N11\r"
                      "--Ruler\\N380*Rr\r" "--Full Screen\\N381V\r"
-                     "--100%\\N382\r" "--150%\\N383\r" "--200%\\N384\r" "--Page Width\\N385\r"
+                     "--100%\\N382\r" "--150%\\N383\r" "--200%\\N384\r" "--Page Width\\N385V\r"
+                     "--Page Up\\N628\r" "--Page Down\\N629V\r" "--Extend Selection\\N631*Kk\r" "--Column Selection\\N632*Jj\r"
                      ".\r"), 0);
   InsertMenu(NewMenu(">> Insert\\N10\r"
-                     "--Page Break\\N313\r" "--Footnote...\\N390\r" "--Edit Footnote...\\N391V\r" "--Symbol...\\N392V\r"
+                     "--Page Break\\N313\r" "--Footnote...\\N390\r" "--Edit Footnote...\\N391V\r" "--Symbol...\\N392\r" "--Next Footnote\\N627V\r"
                      "--Border\\N393\r" "--Shade Gray\\N394\r" "--Shade Yellow\\N395\r" "--No Shading\\N396\r"
                      ".\r"), 0);
   InsertMenu(NewMenu(">> Table\\N9\r"
@@ -1280,13 +1413,20 @@ static void InitMenus(void) {
                      "--Mark Green\\N357\r"
                      "--Mark Pink\\N358\r"
                      ".\r"), 0);
+  InsertMenu(NewMenu(">> Define\\N15\r"
+                     "--Create a Style...\\N642\r" "--Modify Style...\\N643\r" "--Update to Match\\N644\r" "--Delete Style...\\N645V\r"
+                     "--Manage Styles...\\N646\r" "--Style Inspector...\\N647V\r" "--Use for New Documents\\N648\r"
+                     ".\r"), 0);
   InsertMenu(NewMenu(">> Styles\\N7\r"
+                     "--Styles Gallery...\\N640\r" "--Styles Pane...\\N641\r" "--Apply Styles...\\N649V\r"
                      "--Normal\\N320\r"
                      "--Heading 1\\N321\r"
                      "--Heading 2\\N322\r"
+                     "--Heading 3\\N326\r"
                      "--Title\\N323V\r"
                      "--Strong\\N324\r"
                      "--Emphasis\\N325\r"
+                     "--Character Style...\\N650\r"
                      ".\r"), 0);
   InsertMenu(NewMenu(">> Para\\N6\r"
                      "--Increase Indent\\N300*]}\r"
@@ -1326,6 +1466,7 @@ static void InitMenus(void) {
                      "--Superscript\\N341\r"
                      "--Subscript\\N342\r"
                      "--Plain\\N273*Pp\r"
+                     "--Clear All Formatting\\N626\r"
                      "--Align Left\\N274*Ll\r"
                      "--Align Center\\N275*Ee\r"
                      "--Align Right\\N276\r"
@@ -1339,19 +1480,27 @@ static void InitMenus(void) {
                      "--Cut\\N251*Xx\r"
                      "--Copy\\N252*Cc\r"
                      "--Paste\\N253*Vv\r"
+                     "--Paste Special...\\N620\r"
                      "--Clear\\N254\r"
                      "--Select All\\N260*Aa\r"
                      "--Find...\\N310*Ff\r"
                      "--Find Again\\N311*Gg\r"
+                     "--Find Previous\\N621\r"
+                     "--Replace...\\N622\r"
                      "--Replace All...\\N312*Hh\r"
                      "--Word Count\\N314\r"
+                     "--Go Back\\N623*Dd\r"
                                           ".\r"), 0);
   InsertMenu(NewMenu(">> File\\N2\r"
                      "--New\\N263*Nn\r"
+                     "--New from Template...\\N660\r"
                      "--Open...\\N259*Oo\r"
                      "--Open Sample\\N258\r"
                      "--Save\\N261*Ss\r"
                      "--Save As...\\N262\r"
+                     "--Save as Template...\\N661\r"
+                     "--Personal Templates...\\N662\r"
+                     "--Properties...\\N663\r"
                      "--Close\\N255V\r"
                      "--Quit\\N256*Qq\r"
                      ".\r"), 0);
@@ -1388,7 +1537,7 @@ static void DoFace(int bit) {             /* toggle a face bit on the selection,
   }
   f = EffAt(ES(), lo)->face;
   nf = (f & bit) ? (gx_u8)(f & ~bit) : (gx_u8)((f & ~Other(bit)) | bit);
-  if (gx_story_format(ES(), lo, hi - lo, GP_FACE, &nf, 1) == GX_OK) RefreshAll();
+  if (SelFormat(GP_FACE, &nf, 1) == GX_OK) RefreshAll();
 }
 
 /* Font by family: names go into the document's font table. Entry 0 is what unmarked text uses, so keep it Shaston. */
@@ -1400,7 +1549,7 @@ static void DoFont(int which) {
   if (idx < 0) return;
   if (lo == hi) { pendFont = idx; return; }
   v = (gx_u8)idx;
-  if (gx_story_format(ES(), lo, hi - lo, GP_FONT, &v, 1) == GX_OK) RefreshAll();
+  if (SelFormat(GP_FONT, &v, 1) == GX_OK) RefreshAll();
 }
 
 static void DoSize(int pt) {
@@ -1408,7 +1557,7 @@ static void DoSize(int pt) {
   if (!Editable()) return;
   if (lo == hi) { pendSize = pt; return; }
   v[0] = (gx_u8)(pt * 8); v[1] = (gx_u8)((pt * 8) >> 8);
-  if (gx_story_format(ES(), lo, hi - lo, GP_SIZE, v, 2) == GX_OK) RefreshAll();
+  if (SelFormat(GP_SIZE, v, 2) == GX_OK) RefreshAll();
 }
 
 static const int sizes[6] = { 9, 10, 12, 14, 18, 24 };
@@ -1425,7 +1574,7 @@ static void DoClearFormat(void) {         /* Plain: drop face, font and size */
   static const gx_u8 ids[3] = { GP_FACE, GP_FONT, GP_SIZE };
   if (!Editable()) return;
   if (lo == hi) { pendFace = 0; pendFont = 0; pendSize = 12; return; }
-  for (i = 0; i < 3; i++) if (gx_story_format(ES(), lo, hi - lo, ids[i], NULL, 0) == GX_OK && i) gx_story_undo_join(ES());
+  for (i = 0; i < 3; i++) if (SelFormat(ids[i], NULL, 0) == GX_OK && i) gx_story_undo_join(ES());
   RefreshAll();
 }
 
@@ -1477,11 +1626,11 @@ static void DoStyle(const char *name) {
 static void DoColor(gx_u8 id, int rgb) {
   gx_u32 lo = SelLo(), hi = SelHi(); gx_u8 v; int idx;
   if (!Editable() || lo == hi) { SysBeep(); return; }           /* select the text first */
-  if (rgb < 0) { if (gx_story_format(ES(), lo, hi - lo, id, NULL, 0) == GX_OK) RefreshAll(); return; }
+  if (rgb < 0) { if (SelFormat(id, NULL, 0) == GX_OK) RefreshAll(); return; }
   idx = gx_common_add_color(&doc->c, (gx_u16)rgb);
   if (idx < 0) { SysBeep(); return; }
   v = (gx_u8)idx;
-  if (gx_story_format(ES(), lo, hi - lo, id, &v, 1) == GX_OK) RefreshAll();
+  if (SelFormat(id, &v, 1) == GX_OK) RefreshAll();
 }
 
 static void DoList(int kind) {            /* toggle bullets or numbering on the selected paragraphs */
@@ -1892,7 +2041,9 @@ static void TableCommand(int item) {
 /* ---- save ------------------------------------------------------------------------------- */
 
 static int WriteTo(const char *path) {
-  gx_wbuf w; FILE *f; size_t n, want;
+  gx_wbuf w; FILE *f; size_t n, want; gx_meta m;
+  gx_meta_get(&doc->c, &m);                     /* dates are kept once the document has properties */
+  if (m.created) { m.modified = (gx_u32)time(NULL); gx_meta_put(&doc->c, &m); }
   gx_wb_init(&w);
   if (gx_wdoc_save(doc, &w) != 0 || w.err) { gx_wb_free(&w); return 0; }
   f = fopen(path, "wb");
@@ -2079,10 +2230,23 @@ static void DoReplaceAll(void) {
   else SysBeep();
 }
 
+static gx_wdoc *NewDefault(void) {             /* the user's default template, else the built-in blank */
+  FILE *f; unsigned char *buf; long size; gx_wdoc *d = NULL;
+  f = fopen(DEFAULT_TPL, "rb");
+  if (f) {
+    if (!fseek(f, 0L, SEEK_END) && (size = ftell(f)) > 0 && size <= MAX_FILE && (buf = (unsigned char *)malloc((size_t)size)) != NULL) {
+      rewind(f);
+      if (fread(buf, 1, (size_t)size, f) == (size_t)size && gx_wdoc_load(buf, (gx_u32)size, &d) != 0) d = NULL;
+      free(buf);
+    }
+    fclose(f);
+  }
+  return d ? d : gx_wdoc_new();
+}
 static int DoNew(void) {
   gx_wdoc *d;
   if (!ConfirmClose()) return 0;
-  d = gx_wdoc_new();
+  d = NewDefault();
   if (!d) return 0;
   FreeDocument();
   doc = d; curPath[0] = 0; curIsSample = 0; pendFace = pendFont = pendSize = -1; dirty = 0;
@@ -2333,6 +2497,503 @@ static void PageWidth(void) {
   Rezoom((int)(590L * 100 / pw));
 }
 
+/* ---- list windows ----------------------------------------------------------------------- */
+
+#define PICK_MAX 24
+#define PICK_ROWS 12
+static char pickName[PICK_MAX][64];
+static int pickStyle[PICK_MAX];               /* style id to draw the name in, or -1 for plain */
+static int pickN, pickSel;
+static const char *pickTitle;
+
+static void PickRect(int i, Rect *r) {
+  r->v1 = 16 + (i % PICK_ROWS) * 12; r->v2 = r->v1 + 12;
+  r->h1 = i < PICK_ROWS && pickN <= PICK_ROWS ? 8 : 8 + (i / PICK_ROWS) * 232;
+  r->h2 = pickN <= PICK_ROWS ? 472 : r->h1 + 228;
+}
+static void PickContents(void) {
+  int i; Rect r;
+  curFont = -1;
+  UseFont(0, 0); SetTextFace(0);
+  MoveTo(8, 11); DrawText((Pointer)pickTitle, (int)strlen(pickTitle));
+  for (i = 0; i < pickN; i++) {
+    const gx_style *st = pickStyle[i] >= 0 ? gx_common_style(&doc->c, (gx_u8)pickStyle[i]) : NULL;
+    PickRect(i, &r); EraseRect(&r);
+    if (st) {
+      gx_u8 face = gx_props_u8(&st->props, GP_FACE, 0); int pt = gx_props_u16(&st->props, GP_SIZE, 96) / 8;
+      UseFont(FamOf(gx_props_u8(&st->props, GP_FONT, 0)), pt > 12 ? 12 : pt); SetTextFace(face & 27);
+    }
+    MoveTo(r.h1 + 4, r.v2 - 3); DrawText((Pointer)pickName[i], (int)strlen(pickName[i]));
+    if (st) { UseFont(0, 0); SetTextFace(0); }
+    if (i == pickSel) InvertRect(&r);
+  }
+  curFont = -1;
+}
+static void PickClear(const char *title) { pickTitle = title; pickN = 0; pickSel = 0; }
+static void PickAdd(const char *name, int style) {
+  if (pickN == PICK_MAX) return;
+  strncpy(pickName[pickN], name, 63); pickName[pickN][63] = 0; pickStyle[pickN] = style; pickN++;
+}
+/* A modal list: click a line, or arrows and Return. Returns its index, -1 for Esc. */
+static int Pick(void) {
+  static ParamList wp; static char title[] = "\pGSX-Write";
+  int result = -2, i, rows = pickN > PICK_ROWS ? PICK_ROWS : pickN, high = 20 + rows * 12; GrafPortPtr win;
+  memset(&wp, 0, sizeof wp);
+  wp.paramLength = 78;
+  wp.wFrameBits  = 0xC0E4;
+  wp.wTitle      = (Pointer)title;
+  wp.wDataH = high; wp.wDataW = 480; wp.wMaxH = high; wp.wMaxW = 480;
+  wp.wPosition.v1 = 30; wp.wPosition.h1 = 80; wp.wPosition.v2 = 30 + high; wp.wPosition.h2 = 560;
+  wp.wPlane = (GrafPortPtr)topMost;
+  CaretOff();
+  win = NewWindow(&wp);
+  if (!win) return -1;
+  SetContentDraw((VoidProcPtr)PickContents, win);
+  StartDrawing(win); PickContents();
+  while (result < -1) {
+    int ev = TaskMaster(0x076E, &lastEvent), old = pickSel;
+    if (FrontWindow() != win) SelectWindow(win);
+    if (ev == wInGoAway) result = -1;
+    else if (ev == wInSpecial || ev == wInMenuBar) HiliteMenu(0, (int)(lastEvent.wmTaskData >> 16));
+    else if (ev == keyDownEvt || ev == autoKeyEvt) {
+      int c = (int)(lastEvent.message & 0xFF);
+      if (c == 0x0D) result = pickSel;
+      else if (c == 0x1B) result = -1;
+      else if (c == 0x0B && pickSel > 0) pickSel--;
+      else if (c == 0x0A && pickSel + 1 < pickN) pickSel++;
+    } else if (ev == wInContent) {
+      Point p = lastEvent.where; Rect r;
+      StartDrawing(win); GlobalToLocal(&p);
+      for (i = 0; i < pickN; i++) { PickRect(i, &r); if (p.v >= r.v1 && p.v < r.v2 && p.h >= r.h1 && p.h < r.h2) result = i; }
+    }
+    if (result < -1 && pickSel != old) { StartDrawing(win); PickContents(); }
+  }
+  CloseWindow(win);
+  curFont = -1;
+  if (docWindow) StartDrawing(docWindow);
+  return result;
+}
+
+/* ---- named styles ------------------------------------------------------------------------ */
+
+static int ParStyleAt(gx_u32 off) { gx_u32 st; return ES()->pars[gx_story_par_index(ES(), off, &st)].style; }
+static int CharStyleAt(gx_u32 off) { gx_u32 st; return ES()->runs[gx_story_run_index(ES(), off, &st)].style; }
+
+static void ApplyStyle(int id) {
+  const gx_style *st = gx_common_style(&doc->c, (gx_u8)id);
+  if (st) DoStyle(st->name);
+}
+/* kinds: a bit per GS_PARA, GS_CHAR. custom: leave out the built-in ones. current gets the highlight. */
+static void StyleList(const char *title, int kinds, int custom, int current) {
+  gx_u32 i;
+  gx_style_heading3(doc);
+  PickClear(title);
+  for (i = 0; i < doc->c.nstyles; i++) {
+    const gx_style *st = &doc->c.styles[i];
+    if (st->kind > GS_CHAR || !(kinds & (1 << st->kind)) || (custom && gx_style_builtin(doc, st->id))) continue;
+    if (st->id == current) pickSel = pickN;
+    PickAdd(st->name, st->id);
+  }
+}
+static int PickStyle(const char *title, int kinds, int custom, int current) {
+  int k;
+  StyleList(title, kinds, custom, current);
+  if (!pickN) { Ask("There is no style you made yet.", "OK", NULL); return -1; }
+  k = Pick();
+  return k < 0 ? -1 : pickStyle[k];
+}
+static int StyleReady(void) {                  /* named styles belong to body text */
+  if (!Editable()) return 0;
+  if (cellStory) { Ask("Styles apply to the body text.", "OK", NULL); return 0; }
+  return 1;
+}
+static void StyleGallery(void) {
+  int id;
+  if (!StyleReady()) return;
+  id = PickStyle("Styles Gallery", 3, 0, ParStyleAt(SelLo()));
+  if (id >= 0) ApplyStyle(id);
+  CaretOn();
+}
+static void StylesPane(void) {                 /* stays open, so several styles can be tried or applied */
+  int k, sel = -1;
+  if (!StyleReady()) return;
+  for (;;) {
+    StyleList("Styles: click to apply, Esc closes", 3, 0, ParStyleAt(SelLo()));
+    PickAdd("Clear All", -1);
+    if (sel >= 0) pickSel = sel;
+    k = Pick();
+    if (k < 0) break;
+    sel = k;
+    if (pickStyle[k] < 0) ClearAllFormatting(); else ApplyStyle(pickStyle[k]);
+  }
+  CaretOn();
+}
+static void CharStyleCommand(void) {
+  int k, id;
+  if (!StyleReady()) return;
+  if (SelLo() == SelHi()) { Ask("Select the text first.", "OK", NULL); return; }
+  StyleList("Character Style", 1 << GS_CHAR, 0, CharStyleAt(SelLo()));
+  PickAdd("(none)", -1);
+  k = Pick();
+  if (k >= 0) {
+    id = pickStyle[k] < 0 ? 0 : pickStyle[k];
+    if (gx_story_set_run_style(ES(), SelLo(), SelHi() - SelLo(), (gx_u8)id) == GX_OK) RefreshAll();
+  }
+  CaretOn();
+}
+static void CreateStyle(void) {
+  static char name[FIND_MAX + 1] = ""; int kind, id; gx_u32 off = SelLo();
+  if (!StyleReady()) return;
+  if (!AskText("Name of the new style:", name) || !name[0]) return;
+  kind = Ask("It styles paragraphs or characters?", "Paragraph", "Characters");
+  if (!kind) return;
+  kind = kind == 1 ? GS_PARA : GS_CHAR;
+  id = gx_style_capture(doc, ES(), off, (gx_u8)kind, name);
+  if (id < 0) { Ask("That name is taken.", "OK", NULL); return; }
+  if (kind == GS_PARA) ApplyStyle(id);
+  else if (SelLo() < SelHi() && gx_story_set_run_style(ES(), off, SelHi() - off, (gx_u8)id) == GX_OK) RefreshAll();
+  dirty = 1; CaretOn();
+}
+static void ModifyStyleId(int id) {
+  static char look[FIND_MAX + 1]; char now[80]; int keep = askMax;
+  gx_style_describe(doc, id, now);
+  strncpy(look, now, FIND_MAX); look[FIND_MAX] = 0;
+  if (!AskText("Font size bold italic center red:", look)) return;
+  askMax = keep;
+  if (gx_style_modify(doc, id, look) != GX_OK) { Ask("A word there is not understood.", "OK", NULL); return; }
+  RefreshAll(); CaretOn();
+}
+static void ModifyStyle(void) {
+  int id;
+  if (!StyleReady()) return;
+  id = PickStyle("Modify which style?", 3, 0, ParStyleAt(SelLo()));
+  if (id >= 0) ModifyStyleId(id);
+  CaretOn();
+}
+static void UpdateStyle(void) {                /* the style at the caret takes the look of the text there */
+  int id; gx_u32 off = SelLo();
+  if (!StyleReady()) return;
+  id = SelLo() < SelHi() && CharStyleAt(off) ? CharStyleAt(off) : ParStyleAt(off);
+  CaretOff();
+  if (gx_style_update(doc, ES(), off, id) == GX_OK) RefreshAll(); else SysBeep();
+  CaretOn();
+}
+static void DeleteStyleId(int id) {
+  if (gx_style_delete(doc, id) != GX_OK) { Ask("A built-in style cannot be deleted.", "OK", NULL); return; }
+  RefreshAll(); CaretOn();
+}
+static void DeleteStyle(void) {
+  int id;
+  if (!StyleReady()) return;
+  id = PickStyle("Delete which style?", 3, 1, -1);
+  if (id >= 0) DeleteStyleId(id);
+  CaretOn();
+}
+static void ManageStyles(void) {
+  int k, r;
+  if (!StyleReady()) return;
+  for (;;) {
+    char msg[96]; const gx_style *st;
+    StyleList("Manage Styles", 3, 0, -1);
+    PickAdd("New style...", -1);
+    k = Pick();
+    if (k < 0) break;
+    if (pickStyle[k] < 0) { CreateStyle(); continue; }
+    st = gx_common_style(&doc->c, (gx_u8)pickStyle[k]);
+    sprintf(msg, "Style %.20s:", st->name);
+    r = Ask(msg, "Modify", "Delete");
+    if (r == 1) ModifyStyleId(st->id); else if (r == 2) DeleteStyleId(st->id);
+  }
+  CaretOn();
+}
+static void ApplyStylesCommand(void) {         /* by typed name */
+  static char name[FIND_MAX + 1] = ""; int id; const gx_style *st;
+  if (!StyleReady()) return;
+  st = gx_common_style(&doc->c, (gx_u8)ParStyleAt(SelLo()));
+  if (st) { strncpy(name, st->name, FIND_MAX); name[FIND_MAX] = 0; }
+  if (!AskText("Apply style:", name)) return;
+  gx_style_heading3(doc);
+  id = gx_style_find(doc, name);
+  if (id < 0) Ask("No style of that name.", "OK", NULL); else ApplyStyle(id);
+  CaretOn();
+}
+static void StyleInspector(void) {
+  for (;;) {
+    char line[96], what[80]; gx_u32 off, st, pi, ri; const gx_style *ps, *cs; const gx_eff *e; int k;
+    if (!StyleReady()) return;
+    off = SelLo(); pi = gx_story_par_index(ES(), off, &st); ri = gx_story_run_index(ES(), off, &st);
+    ps = gx_common_style(&doc->c, ES()->pars[pi].style);
+    cs = ES()->runs[ri].style ? gx_common_style(&doc->c, ES()->runs[ri].style) : NULL;
+    e = EffAt(ES(), off);
+    PickClear("Style Inspector");
+    sprintf(line, "Paragraph style: %.30s", ps ? ps->name : "?"); PickAdd(line, -1);
+    sprintf(line, "Added paragraph formatting: %s", ES()->pars[pi].props.len ? "yes" : "none"); PickAdd(line, -1);
+    sprintf(line, "Character style: %.30s", cs ? cs->name : "(none)"); PickAdd(line, -1);
+    sprintf(line, "Added character formatting: %s", ES()->runs[ri].props.len ? "yes" : "none"); PickAdd(line, -1);
+    what[0] = 0;
+    if (e->face & GF_BOLD) strcat(what, " bold");
+    if (e->face & GF_ITALIC) strcat(what, " italic");
+    if (e->face & GF_UNDERLINE) strcat(what, " underline");
+    sprintf(line, "Looks: %.20s %u pt%s", e->font < doc->c.nfonts ? doc->c.fonts[e->font].name : "Shaston", (unsigned)(e->size8 / 8), what); PickAdd(line, -1);
+    PickAdd("Clear paragraph formatting", -1);
+    PickAdd("Clear character formatting", -1);
+    k = Pick();
+    if (k == 5 || k == 6) {
+      CaretOff();
+      if (k == 5) { static const gx_u8 ids[7] = { GP_ALIGN, GP_INDENT_L, GP_INDENT_R, GP_INDENT_FIRST, GP_SPACE_BEFORE, GP_SPACE_AFTER, GP_LINE_SPACING };
+        int i, done1 = 0; for (i = 0; i < 7; i++) if (gx_story_par_prop(ES(), off, ids[i], NULL, 0) == GX_OK) { if (done1) gx_story_undo_join(ES()); done1 = 1; } RefreshAll(); }
+      else {
+        gx_u32 lo = SelLo(), hi = SelHi(); int i;
+        if (lo == hi) { gx_u32 s0; gx_u32 p = gx_story_par_index(ES(), lo, &s0); lo = s0; hi = s0 + ES()->pars[p].len; }
+        for (i = 0; i < 5; i++) if (gx_story_format(ES(), lo, hi - lo, runProp[i], NULL, 0) == GX_OK && i) gx_story_undo_join(ES());
+        RefreshAll();
+      }
+      continue;
+    }
+    if (k < 0) break;
+  }
+  CaretOn();
+}
+static void SetDefaultStyles(void) {           /* new documents take this one's styles and page setup */
+  gx_wdoc *keep = doc, *t = gx_wdoc_blank_like(doc); int ok1;
+  if (!t) { SysBeep(); return; }
+  doc = t; ok1 = WriteTo(DEFAULT_TPL); doc = keep;
+  gx_wdoc_free(t);
+  Ask(ok1 ? "New documents will use these styles." : "Could not write beside the program.", "OK", NULL);
+}
+static void ClearAllFormatting(void) {
+  gx_u32 lo = SelLo(), hi = SelHi(), st, p;
+  if (!Editable()) return;
+  if (lo == hi) { p = gx_story_par_index(ES(), lo, &st); lo = st; hi = st + ES()->pars[p].len; }
+  pendFace = pendFont = pendSize = -1;
+  CaretOff();
+  if (gx_story_clear_format(ES(), lo, hi - lo) == GX_OK) RefreshAll(); else SysBeep();
+  CaretOn();
+}
+
+/* ---- moving about ------------------------------------------------------------------------ */
+
+static void PageMove(int dir, int extend) {
+  Rect vis, c; int high, y;
+  if (!Editable() || cellStory || !CaretRect(&c, caret)) return;
+  StartDrawing(docWindow); GetPortRect(&vis);
+  high = vis.v2 - vis.v1 - topPad - LINE_H;
+  y = c.v1 + dir * high + 2;
+  SetCaret(y < 0 ? 0 : OffsetAtPoint(c.h1, y), extend);
+}
+static void MovePar(int dir) {
+  gx_u32 at;
+  if (!Editable() || cellStory) { SysBeep(); return; }
+  at = caret;
+  CaretOff();
+  if (gx_story_move_par(ES(), at, dir, &at) != GX_OK) { SysBeep(); CaretOn(); return; }
+  caret = anchor = at;
+  RefreshAll(); EnsureCaretVisible(); CaretOn();
+}
+static void Promote(int dir) {
+  if (!Editable() || cellStory) { SysBeep(); return; }
+  CaretOff();
+  if (gx_story_promote(doc, ES(), SelLo(), dir) != GX_OK) { SysBeep(); CaretOn(); return; }
+  RefreshAll(); CaretOn();
+}
+static void NextFootnote(void) {
+  gx_u32 i, n, from;
+  if (!Editable() || cellStory) { SysBeep(); return; }
+  n = doc->body->tlen; from = SelHi();
+  for (i = 0; i < n; i++) {
+    gx_u32 at = (from + i) % n;
+    if (doc->body->text[at] == GM_FOOTREF && at + 1 != caret) { SetCaret(at + 1, 0); return; }
+  }
+  SysBeep();
+}
+static void GoBack(void) {                     /* cycles through the last three places that were edited */
+  if (!Editable() || !nback) { SysBeep(); return; }
+  if (cellStory) ExitCell();
+  if (backPos >= nback) backPos = 0;
+  SetCaret(backAt[backPos] > CaretMax() ? CaretMax() : backAt[backPos], 0);
+  backPos++;
+}
+static void SelectRange(gx_u32 lo, gx_u32 hi) { CaretOff(); anchor = lo; caret = hi; CaretOn(); }
+/* F8: the first press starts extending; each later one takes the word, sentence, paragraph, everything. */
+static void ExtendCommand(void) {
+  static int step = 0; const gx_u8 *t; gx_u32 lo, hi, n;
+  if (!Editable()) return;
+  if (!extMode) { extMode = 1; step = 0; return; }
+  t = ES()->text; n = CaretMax(); lo = SelLo(); hi = SelHi(); step++;
+  if (step == 1) {
+    while (lo > 0 && IsWordByte(t[lo - 1])) lo--;
+    while (hi < n && IsWordByte(t[hi])) hi++;
+  } else if (step == 2) {
+    while (lo > 0 && t[lo - 1] != GM_CR && !(lo > 1 && t[lo - 1] == ' ' && (t[lo - 2] == '.' || t[lo - 2] == '!' || t[lo - 2] == '?'))) lo--;
+    while (hi < n && t[hi] != GM_CR && t[hi] != '.' && t[hi] != '!' && t[hi] != '?') hi++;
+    if (hi < n && t[hi] != GM_CR) hi++;
+  } else if (step == 3) {
+    while (lo > 0 && t[lo - 1] != GM_CR) lo--;
+    while (hi < n && t[hi] != GM_CR) hi++;
+  } else { lo = 0; hi = n; }
+  SelectRange(lo, hi);
+}
+static void ColumnCommand(void) {              /* drag (or Shift-arrows) now marks a rectangle */
+  if (!Editable() || cellStory) { SysBeep(); return; }
+  colMode = !colMode;
+  CheckMItem(colMode, 632);
+  CaretOff(); anchor = caret; CaretOn();
+}
+static void FindPrevious(void) {
+  long at; gx_u32 n;
+  if (!Editable() || cellStory) return;
+  if (!findText[0] && !AskText("Find:", findText)) return;
+  n = (gx_u32)strlen(findText);
+  if (!n) return;
+  at = gx_story_find_back(doc->body, SelLo(), findText, n, 0);
+  if (at < 0) at = gx_story_find_back(doc->body, doc->body->tlen, findText, n, 0);    /* wrap */
+  if (at < 0) { SysBeep(); return; }
+  SetCaret((gx_u32)at, 0); SetCaret((gx_u32)at + n, 1);
+  StartDrawing(docWindow); DrawContents();
+}
+static void DoReplace(void) {                  /* one at a time: replace the found text, show the next */
+  gx_u32 n, m, lo;
+  if (!Editable() || cellStory) return;
+  if (!AskText("Find:", findText) || !findText[0] || !AskText("Replace with:", replText)) return;
+  n = (gx_u32)strlen(findText); m = (gx_u32)strlen(replText);
+  for (;;) {
+    int r;
+    lo = SelLo();
+    if (SelHi() - lo != n || gx_story_find(doc->body, lo, findText, n, 0) != (long)lo) {
+      FindNext();
+      lo = SelLo();
+      if (SelHi() - lo != n || gx_story_find(doc->body, lo, findText, n, 0) != (long)lo) { Ask("No match.", "OK", NULL); break; }
+    }
+    r = Ask("Replace this one?", "Replace", "Skip");
+    if (!r) break;
+    if (r == 1) {
+      CaretOff();
+      if (gx_story_delete(doc->body, lo, n) != GX_OK) break;
+      if (m && gx_story_insert(doc->body, lo, replText, m) == GX_OK) gx_story_undo_join(doc->body);
+      caret = anchor = lo + m; RefreshAll();
+    }
+    FindNext();
+    if (SelLo() == SelHi()) break;
+  }
+  CaretOn();
+}
+static void PasteSpecial(void) {
+  int r;
+  if (!Editable()) return;
+  r = Ask("Paste as:", "Formatted", "Text only");
+  if (r == 1) PasteFormatted(); else if (r == 2) DoPaste();
+}
+
+/* ---- properties and templates ------------------------------------------------------------ */
+
+static void DateLine(char *out, const char *label, gx_u32 t) {
+  time_t tt = (time_t)t; const char *s = t ? ctime(&tt) : NULL;
+  sprintf(out, "%s: %.24s", label, s ? s : "-");
+}
+static void Properties(void) {
+  static const char *label[5] = { "Title", "Author", "Subject", "Keywords", "Comments" };
+  static char buf[FIND_MAX + 1];
+  if (!Editable()) return;
+  for (;;) {
+    gx_meta m; char line[96]; char *field[5]; int size[5], k, keep; gx_u32 words, chars, pars;
+    gx_meta_get(&doc->c, &m);
+    field[0] = m.title; field[1] = m.author; field[2] = m.subject; field[3] = m.keywords; field[4] = m.comments;
+    size[0] = size[1] = size[2] = size[3] = 63; size[4] = 127;
+    PickClear("Properties: click a field to change it");
+    for (k = 0; k < 5; k++) { sprintf(line, "%s: %.50s", label[k], field[k]); PickAdd(line, -1); }
+    gx_wdoc_counts(doc, &words, &chars, &pars);
+    sprintf(line, "Pages %lu   Words %lu   Characters %lu   Paragraphs %lu", (unsigned long)pages.n, (unsigned long)words, (unsigned long)chars, (unsigned long)pars); PickAdd(line, -1);
+    DateLine(line, "Created", m.created); PickAdd(line, -1);
+    DateLine(line, "Saved", m.modified); PickAdd(line, -1);
+    k = Pick();
+    if (k < 0) break;
+    if (k > 4) continue;
+    strncpy(buf, field[k], FIND_MAX); buf[FIND_MAX] = 0;
+    keep = askMax; askMax = size[k] < FIND_MAX ? size[k] : FIND_MAX;
+    if (AskText(label[k], buf)) {
+      strcpy(field[k], buf);
+      if (!m.created) m.created = (gx_u32)time(NULL);
+      if (gx_meta_put(&doc->c, &m) == 0) dirty = 1;
+    }
+    askMax = keep;
+  }
+  CaretOn();
+}
+
+/* a new, untitled document from a built-in (0..2) or from a file */
+static void UseTemplate(gx_wdoc *d) {
+  if (!d) { SysBeep(); return; }
+  FreeDocument();
+  doc = d; curPath[0] = 0; curIsSample = 0; pendFace = pendFont = pendSize = -1; dirty = 0;
+  InvalFace(); SetDocText("", 0);
+  ShowDocument();
+}
+static void OpenTemplate(const char *path) {
+  LoadDocument(path);
+  curPath[0] = 0; curIsSample = 0;
+  ShowDocument();
+}
+/* The files ending .TPL beside the program, except the default one. */
+static void ListTemplates(void) {
+  static OpenRecGS op; static DirEntryRecGS de; static RefNumRecGS cl;
+  static GSString255 dir; static ResultBuf255 name;
+  dir.length = (Word)strlen(TPL_DIR); memcpy(dir.text, TPL_DIR, dir.length);
+  memset(&op, 0, sizeof op); op.pCount = 2; op.pathname = &dir;
+  OpenGS(&op);
+  if (toolerror()) return;
+  name.bufSize = sizeof name;
+  memset(&de, 0, sizeof de); de.pCount = 5; de.refNum = op.refNum; de.base = 1; de.displacement = 1; de.name = &name;
+  for (;;) {
+    char n[20]; int len;
+    GetDirEntryGS(&de);
+    if (toolerror()) break;
+    len = name.bufString.length;
+    if (len < 5 || len > 15) continue;
+    memcpy(n, name.bufString.text, (size_t)len); n[len] = 0;
+    if ((n[len - 4] == '.') && (n[len - 3] | 32) == 't' && (n[len - 2] | 32) == 'p' && (n[len - 1] | 32) == 'l' && strcmp(n, "NORMAL.TPL")) PickAdd(n, -1);
+  }
+  cl.pCount = 1; cl.refNum = op.refNum; CloseGS(&cl);
+}
+static void PersonalTemplates(void) {
+  char path[40]; int k;
+  if (!ConfirmClose()) return;
+  PickClear("Personal Templates");
+  ListTemplates();
+  if (!pickN) { Ask("No personal templates yet.", "OK", NULL); return; }
+  k = Pick();
+  if (k < 0) return;
+  sprintf(path, "%s%.15s", TPL_DIR, pickName[k]);
+  OpenTemplate(path);
+}
+static void NewFromTemplate(void) {
+  static SFReplyRec reply; static char prompt[] = "\pOpen a template:";
+  char path[130]; int k, n;
+  PickClear("New from Template");
+  PickAdd("Letter", -1); PickAdd("Memo", -1); PickAdd("Report", -1); PickAdd("Personal templates...", -1); PickAdd("Another file...", -1);
+  k = Pick();
+  if (k < 0) return;
+  if (k == 3) { PersonalTemplates(); return; }
+  if (!ConfirmClose()) return;
+  if (k < 3) { UseTemplate(gx_wdoc_template(k)); return; }
+  SFGetFile(100, 50, (Pointer)prompt, NULL, NULL, &reply);
+  if (!reply.good) return;
+  n = (unsigned char)reply.fullPathname[0];
+  memcpy(path, reply.fullPathname + 1, (size_t)n); path[n] = 0;
+  OpenTemplate(path);
+}
+static void SaveAsTemplate(void) {
+  static char name[FIND_MAX + 1] = ""; char path[40]; int i, ok1 = 1, keep = askMax;
+  if (!Editable()) return;
+  askMax = 11;
+  ok1 = AskText("Template name:", name);
+  askMax = keep;
+  if (!ok1 || !name[0]) return;
+  for (i = 0; name[i]; i++) if (!((name[i] | 32) >= 'a' && (name[i] | 32) <= 'z') && !(i && ((name[i] >= '0' && name[i] <= '9') || name[i] == '.'))) ok1 = 0;
+  if (!ok1) { Ask("Use letters, digits and periods.", "OK", NULL); return; }
+  sprintf(path, "%s%.11s.TPL", TPL_DIR, name);
+  if (!WriteTo(path)) Ask("Could not write beside the program.", "OK", NULL);
+}
+
 static void HandleMenu(int item) {
   int menu = (int)(lastEvent.wmTaskData >> 16);   /* read now: the save dialog reuses lastEvent */
   if (item >= tab_Insert && item <= tab_AutoFit) { TableCommand(item); HiliteMenu(0, menu); return; }
@@ -2423,6 +3084,31 @@ static void HandleMenu(int item) {
     case 310:        DoFind(); break;
     case 311:        FindNext(); break;
     case 312:        DoReplaceAll(); break;
+    case 620:        PasteSpecial(); break;
+    case 621:        FindPrevious(); break;
+    case 622:        DoReplace(); break;
+    case 623:        GoBack(); break;
+    case 626:        ClearAllFormatting(); break;
+    case 627:        NextFootnote(); break;
+    case 628: case 629: PageMove(item == 628 ? -1 : 1, extMode); break;
+    case 631:        ExtendCommand(); break;
+    case 632:        ColumnCommand(); break;
+    case 640:        StyleGallery(); break;
+    case 641:        StylesPane(); break;
+    case 642:        CreateStyle(); break;
+    case 643:        ModifyStyle(); break;
+    case 644:        UpdateStyle(); break;
+    case 645:        DeleteStyle(); break;
+    case 646:        ManageStyles(); break;
+    case 647:        StyleInspector(); break;
+    case 648:        SetDefaultStyles(); break;
+    case 649:        ApplyStylesCommand(); break;
+    case 650:        CharStyleCommand(); break;
+    case 660:        NewFromTemplate(); break;
+    case 661:        SaveAsTemplate(); break;
+    case 662:        PersonalTemplates(); break;
+    case 663:        Properties(); break;
+    case 326:        if (doc) gx_style_heading3(doc); DoStyle("Heading 3"); break;
     case 320:        DoStyle("Normal"); break;
     case 321:        DoStyle("Heading 1"); break;
     case 322:        DoStyle("Heading 2"); break;
