@@ -386,7 +386,7 @@ static void HandleMenu(int item) {
     case file_Quit:    done = 1; break;
     case apple_About:
       FreeDeck();
-      message = "GSX-Slides 0.2 - part of the GSX Office Suite (MIT).";
+      message = "GSX-Slides 0.3 - part of the GSX Office Suite (MIT).";
       ShowList();
       break;
     default: break;

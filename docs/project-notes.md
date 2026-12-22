@@ -36,7 +36,9 @@ Core files: `gsx_base`, `gsx_story`, `gsx_common`, `gsx_word`, `gsx_layout`, `gs
 
 ## Open items (carry forward)
 
-- 0.2 is tagged `v0.2`. Of 0.3, function set A (`core/gsx_func.c`) and Grids editing (`core/gsx_edit.c`, `platform/gsxgrid.c`) are done; the Write half of 0.3 (style palette, find and replace, justify, indent, spacing, plain-text paste) and 0.4 to 0.7 are open. Releases as in `docs/feature-plan.md`. Carried from 0.2: the on-device command registry is not built; Shift-Return line break is not wired; caret blink is not verified from screenshots.
+- 0.2 and 0.3 are tagged (`v0.2`, `v0.3`). 0.4 to 0.7 are open. Releases as in `docs/feature-plan.md`.
+- Open `[emu]`: characters were lost when the headless driver typed a paragraph of about 200 characters into GSX-Write; not diagnosed (driver speed, or per-key layout and redraw).
+- Not yet driven on screen: Grids sheet menu items and most Format items by mouse; Write Styles menu except Heading 1.
 - Reflow on window resize (width fixed at 600 px).
 - Real-hardware run; Memory Manager measurements; speed.
 - Independent mount of the ProDOS image.

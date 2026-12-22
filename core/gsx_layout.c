@@ -193,6 +193,7 @@ static int layout_range(const gx_common *c, const gx_wdoc *d, const gx_story *s,
           default: ln.x = (gx_s16)xoff;
         }
         ln.justify = (gx_u8)(pe->align == GA_JUSTIFY && lend < pend && !(lend > lstart && (s->text[lend - 1] == 0x0B || s->text[lend - 1] == 0x0C)));
+        if (ln.justify && (gx_u32)avail > lw) ln.slack = (gx_u16)((gx_u32)avail - lw);
         if ((rc = add_line(out, &ln))) break;
         y += lh; first_on_page = 0;
         if (pagebreak && page_h) { page++; y = 0; first_on_page = 1; }

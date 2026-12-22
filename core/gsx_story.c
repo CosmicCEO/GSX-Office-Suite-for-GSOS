@@ -497,3 +497,41 @@ int gx_story_to_utf8(const gx_story *s, gx_wbuf *w) {
   }
   return w->err;
 }
+
+/* ASCII case folding: accented Mac OS Roman letters match only themselves. */
+static gx_u8 fold(gx_u8 c) { return (gx_u8)(c >= 'A' && c <= 'Z' ? c + 32 : c); }
+static int wordy(gx_u8 c) { return (fold(c) >= 'a' && fold(c) <= 'z') || (c >= '0' && c <= '9') || c >= 128; }
+
+long gx_story_find(const gx_story *s, gx_u32 from, const char *what, gx_u32 n, int flags) {
+  gx_u32 i, k;
+  if (!n || n > s->tlen) return -1;
+  for (i = from; i + n <= s->tlen; i++) {
+    for (k = 0; k < n; k++) {
+      gx_u8 a = s->text[i + k], b = (gx_u8)what[k];
+      if (flags & GX_FIND_CASE) { if (a != b) break; } else if (fold(a) != fold(b)) break;
+    }
+    if (k < n) continue;
+    if ((flags & GX_FIND_WORD) && ((i && wordy(s->text[i - 1])) || (i + n < s->tlen && wordy(s->text[i + n])))) continue;
+    return (long)i;
+  }
+  return -1;
+}
+
+long gx_story_replace_all(gx_story *s, const char *what, gx_u32 n, const char *with, gx_u32 m, int flags) {
+  long at, count = 0; gx_u32 from = 0;
+  while ((at = gx_story_find(s, from, what, n, flags)) >= 0) {
+    /* insert first, inside the match, so the new text keeps the old formatting; then drop the old bytes */
+    if (m) {
+      if (gx_story_insert(s, (gx_u32)at + 1, with, m)) break;
+      if (count) gx_story_undo_join(s);
+      if (n > 1) { if (gx_story_delete(s, (gx_u32)at + 1 + m, n - 1)) break; gx_story_undo_join(s); }
+      if (gx_story_delete(s, (gx_u32)at, 1)) break;
+      gx_story_undo_join(s);
+    } else {
+      if (gx_story_delete(s, (gx_u32)at, n)) break;
+      if (count) gx_story_undo_join(s);
+    }
+    from = (gx_u32)at + m; count++;
+  }
+  return count;
+}

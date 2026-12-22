@@ -6,5 +6,5 @@ From the ORCA shell, with the SRC folder as the prefix (e.g. prefix :GSX.SEG7:SR
   execute compall     compiles the core and links gsxsmoke.exe
   gsxsmoke.exe        expect: 37 checks, 0 failed
   execute testall     compiles and links tword, tgrid, tdeck
-  tword.exe tgrid.exe tdeck.exe     expect 373, 849 and 53 checks, 0 failed
+  tword.exe tgrid.exe tdeck.exe     expect 396, 849 and 53 checks, 0 failed
 Run each .exe by name. EXEC is not the command that runs a script.

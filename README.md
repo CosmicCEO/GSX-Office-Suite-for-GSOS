@@ -9,7 +9,7 @@ A concept for a **native office suite for the Apple IIgs** (65816 CPU, GS/OS) bu
 | Piece | Where | Check |
 |---|---|---|
 | Portable C core: GSX container, Word story engine, layout, tables, Grid (formulas, number formats, CSV, sort), Deck (slides, notes, transitions, outline import) | `core/` | `make check`: 4 suites (364 + 279 + 53 + 5 checks) under ASan/UBSan, including random-byte and mutation fuzzing of every loader and the formula parser |
-| Portable core **on the device** (ORCA/C 2.3.0 B1, GS/OS 6.0.1, CiderGS) | `ondevice/`, `tools/mkorca_src.py` | `gsxsmoke.exe` 37/37, `tword.exe` 373/373, `tgrid.exe` 849/849, `tdeck.exe` 53/53 (emulated; real hardware untested) |
+| Portable core **on the device** (ORCA/C 2.3.0 B1, GS/OS 6.0.1, CiderGS) | `ondevice/`, `tools/mkorca_src.py` | `gsxsmoke.exe` 37/37, `tword.exe` 396/396, `tgrid.exe` 849/849, `tdeck.exe` 53/53 (emulated; real hardware untested) |
 | `gsxconv` CLI (GSX <-> `gsxt` text, see `docs/gsxt.md`) | `tools/gsxconv.c` | `make build/gsxconv`, used by the bridge tests |
 | Host bridge: docx/xlsx/pptx/csv/txt <-> GSX with loss report (`xRPT` chunk + `.loss.txt`) | `bridge/gsxbridge.py` (stdlib only) | `tests/test_bridge.py`, cross-checked by reading its output with python-docx, openpyxl and python-pptx |
 | Word processor front end (GSX-Write) | `platform/gsxview.c` | Compiles with ORCA/C and runs in an emulator: menus, Open dialog, styled text via the core layout engine, tables, scrolling, resize, zoom. Editing, selection, clipboard, table cells, fonts and sizes, styles, undo and redo, Save, unsaved-changes prompt (0.2) |

@@ -88,6 +88,28 @@ static void test_undo_join(void) {        /* typing with a pending style is one 
   CHECK_EQ(gx_story_redo(s), 0); CHECK_EQ(s->tlen, n0 + 2); CHECK_EQ(gx_story_check(s), 0);
   gx_wdoc_free(d);
 }
+static void test_find(void) {
+  gx_story *s = gx_story_new(9, 0);
+  gx_story_insert(s, 0, "Cat cathode CAT.", 16);
+  CHECK_EQ(gx_story_find(s, 0, "cat", 3, 0), 0); CHECK_EQ(gx_story_find(s, 1, "cat", 3, 0), 4);
+  CHECK_EQ(gx_story_find(s, 1, "cat", 3, GX_FIND_WORD), 12); CHECK_EQ(gx_story_find(s, 1, "cat", 3, GX_FIND_CASE), 4);
+  CHECK_EQ(gx_story_find(s, 13, "cat", 3, 0), -1); CHECK_EQ(gx_story_find(s, 0, "", 0, 0), -1); CHECK_EQ(gx_story_find(s, 15, "long one", 8, 0), -1);
+  CHECK_EQ(gx_story_replace_all(s, "cat", 3, "catcat", 6, 0), 3);        /* the new text is not searched again */
+  CHECK_EQ(s->tlen, 26); CHECK(!memcmp(s->text, "catcat catcathode catcat.", 25)); CHECK_EQ(gx_story_check(s), 0);
+  CHECK_EQ(gx_story_undo(s), 0); CHECK_EQ(s->tlen, 17);                  /* one step (a new story ends in a paragraph mark) */
+  CHECK_EQ(gx_story_replace_all(s, "zebra", 5, "x", 1, 0), 0);
+  CHECK_EQ(gx_story_replace_all(s, ".", 1, "!", 1, 0), 1); CHECK_EQ(s->tlen, 17); CHECK_EQ(s->text[15], '!');
+  gx_story_free(s);
+}
+static void test_justify_slack(void) {
+  gx_wdoc *d = gx_wdoc_new(); gx_layout l; gx_u8 j = GA_JUSTIFY;
+  gx_story_insert(d->body, 0, "aa bb cc dd ee ff gg hh", 23); gx_story_par_prop(d->body, 0, GP_ALIGN, &j, 1);
+  memset(&l, 0, sizeof l);
+  CHECK_EQ(gx_layout_story(&d->c, d, d->body, 480, 0, fixed, NULL, &l), 0);
+  CHECK(l.nlines > 1);
+  if (l.nlines > 1) { CHECK(l.lines[0].justify); CHECK_EQ(l.lines[0].width + l.lines[0].slack, 480); CHECK(!l.lines[l.nlines - 1].justify); CHECK_EQ(l.lines[l.nlines - 1].slack, 0); }
+  gx_layout_free(&l); gx_wdoc_free(d);
+}
 static void test_serialize_story(void) {
   gx_story *s = gx_story_new(9, 0), *t; int err; gx_node *n; gx_u8 b = 3; gx_wbuf pw; gx_u8 fonts[1] = {2};
   gx_story_insert(s, 0, "bold italic\rsecond", 18); gx_story_format(s, 0, 4, GP_FACE, &b, 1); gx_story_format(s, 5, 6, GP_FONT, fonts, 1);
@@ -161,4 +183,4 @@ static void test_layout(void) {
   gx_wdoc_free(d);
 }
 
-int main(void) { RUN(test_container); RUN(test_worked_example); RUN(test_edit); RUN(test_undo_join); RUN(test_serialize_story); RUN(test_utf8); RUN(test_tables_and_text); RUN(test_layout); DONE(); }
+int main(void) { RUN(test_container); RUN(test_worked_example); RUN(test_edit); RUN(test_undo_join); RUN(test_find); RUN(test_justify_slack); RUN(test_serialize_story); RUN(test_utf8); RUN(test_tables_and_text); RUN(test_layout); DONE(); }

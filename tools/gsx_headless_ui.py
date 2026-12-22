@@ -97,6 +97,15 @@ def main():
             m.hotkey("s", apple=True); m.run(seconds=6)                              # save to RT2, then round-trip it
             m.hotkey("n", apple=True); m.run(seconds=4)
             m.hotkey("o", apple=True); m.run(seconds=5); m.type("RT2"); m.run(seconds=2); m.type("\r"); m.run(seconds=8); shot(m, "7b_reopened")
+            # 0.3: styles, justify, indent, spacing, find and replace
+            m.hotkey("n", apple=True); m.run(seconds=4)
+            m.type("Heading\r"); m.type("the quick brown fox jumps over the lazy dog and then the dog sleeps until the fox comes back again to play\r")
+            m.hotkey("j", apple=True); m.hotkey("a", apple=True); m.hotkey("j", apple=True); m.run(seconds=4); shot(m, "7c_justified")
+            m.hotkey("]", apple=True); m.run(seconds=4); shot(m, "7d_indented")
+            m.hotkey("h", apple=True); m.run(seconds=3); m.type("dog\r"); m.run(seconds=3); m.type("cat\r"); m.run(seconds=5); shot(m, "7e_replaced")
+            m.hotkey("f", apple=True); m.run(seconds=3); shot(m, "7f_find_window"); m.type("fox\r"); m.run(seconds=4); shot(m, "7g_found")
+            m.hotkey("g", apple=True); m.run(seconds=4); shot(m, "7h_found_again")
+            m.hotkey("s", apple=True); m.run(seconds=5); m.type("RT3\r"); m.run(seconds=6)
             m.type("Z"); m.run(seconds=2)                                             # dirty again for the prompt checks
             m.hotkey("n", apple=True); m.run(seconds=3); shot(m, "8_ask_on_new")       # expect the Save changes? window
             m.type("c"); m.run(seconds=3); shot(m, "9_after_cancel")                  # expect the document unchanged

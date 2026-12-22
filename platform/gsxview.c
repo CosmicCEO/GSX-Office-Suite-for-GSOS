@@ -231,7 +231,19 @@ static void DrawRun(const char *buf, int n, gx_u8 face) {
   if (face & GF_UNDERLINE) { GetPen(&b); MoveTo(a.h, a.v + 1); LineTo(b.h, a.v + 1); MoveTo(b.h, b.v); }
 }
 
-static void DrawStoryBytes(const gx_story *s, gx_u32 start, gx_u32 len) {
+/* Extra pixels after the character at off in a justified line: the slack is shared among the spaces. */
+static int GapExtra(const gx_line *ln, gx_u32 off) {
+  const gx_u8 *t = doc->body->text; gx_u32 i, end; int gaps = 0, before = 0, slack;
+  if (!ln || !ln->justify || !ln->slack || t[off] != ' ') return 0;
+  end = ln->start + ln->len;
+  while (end > ln->start && (t[end - 1] == ' ' || t[end - 1] == GM_CR)) end--;
+  if (off >= end) return 0;
+  for (i = ln->start; i < end; i++) if (t[i] == ' ') { gaps++; if (i < off) before++; }
+  slack = ln->slack / 8;
+  return slack / gaps + (before < slack % gaps);
+}
+
+static void DrawStoryBytes(const gx_story *s, gx_u32 start, gx_u32 len, const gx_line *just) {
   char buf[96]; int n = 0; gx_u32 i; gx_u8 face = 0; Word fam = 0; int pt = 0;
   for (i = start; i < start + len && i < s->tlen; i++) {
     unsigned char c = s->text[i]; const gx_eff *e; Word f;
@@ -240,6 +252,7 @@ static void DrawStoryBytes(const gx_story *s, gx_u32 start, gx_u32 len) {
     if (n > 0 && (e->face != face || f != fam || e->size8 / 8 != pt || n >= 95)) { UseFont(fam, pt); DrawRun(buf, n, face); n = 0; }
     face = e->face; fam = f; pt = e->size8 / 8;
     buf[n++] = (char)c;
+    if (just) { int g = GapExtra(just, i); if (g > 0) { UseFont(fam, pt); DrawRun(buf, n, face); n = 0; Move(g, 0); } }
   }
   if (n > 0) { UseFont(fam, pt); DrawRun(buf, n, face); }
   SetTextFace(0);
@@ -264,7 +277,7 @@ static void DrawTableBlock(const gx_line *ln) {
       box.v1 = y; box.h1 = x; box.v2 = y + h + 1; box.h2 = x + w + 1;   /* +1: neighbours share an edge */
       FrameRect(&box);
       cs = gx_common_find_story(&doc->c, cell->story_oid);
-      if (cs) { MoveTo(x + 4, y + h / 2 + 4); DrawStoryBytes(cs, 0, cs->tlen); }
+      if (cs) { MoveTo(x + 4, y + h / 2 + 4); DrawStoryBytes(cs, 0, cs->tlen, NULL); }
       x += w;
     }
     y += h;
@@ -355,7 +368,7 @@ static int FindLine(gx_u32 off) {     /* index of the text line holding off, or 
 
 static int XAt(const gx_line *ln, gx_u32 off) {
   int x = ln->x / 8 + 4; gx_u32 i;
-  for (i = ln->start; i < off && i < ln->start + ln->len; i++) x += CharW(i);
+  for (i = ln->start; i < off && i < ln->start + ln->len; i++) x += CharW(i) + GapExtra(ln, i);
   return x;
 }
 
@@ -429,7 +442,7 @@ static gx_u32 OffsetAtPoint(int x, int y) {   /* document coordinates -> story o
   for (i = ln->start; i < ln->start + ln->len; i++) {
     int w;
     if (ES()->text[i] == GM_CR) break;
-    w = CharW(i);
+    w = CharW(i) + GapExtra(ln, i);
     if (x < acc + w / 2) return i;
     acc += w;
   }
@@ -495,7 +508,7 @@ static void RedrawAfterEdit(gx_u32 eoff, int delta) {
       Rect e; e.v1 = b.v1 + 1; e.h1 = b.h1 + 1; e.v2 = b.v2 - 1; e.h2 = b.h2 - 1;
       EraseRect(&e);
       MoveTo(b.h1 + 4, b.v1 + (b.v2 - b.v1 - 1) / 2 + 4);
-      DrawStoryBytes(cellStory, 0, cellStory->tlen);
+      DrawStoryBytes(cellStory, 0, cellStory->tlen, NULL);
       caretShown = 0; InvertCaret();
     } else DrawContents();
     if (oldLines) { free(oldLines); oldLines = NULL; oldN = 0; }
@@ -822,7 +835,7 @@ static void DrawLine(const gx_line *ln) {
   int top = (int)(ln->y / 8), bot = top + (int)(ln->height / 8) + 1;
   if (ln->table_oid) { DrawTableBlock(ln); return; }
   { int h = (int)(ln->height / 8); MoveTo(ln->x / 8 + 4, bot - (h / 5 > 3 ? h / 5 : 3)); }
-  DrawStoryBytes(doc->body, ln->start, ln->len);
+  DrawStoryBytes(doc->body, ln->start, ln->len, ln);
 }
 
 static void DrawContents(void) {
@@ -868,6 +881,22 @@ static void CloseDocWindow(void) {
 /* ---- menus --------------------------------------------------------------------------------- */
 
 static void InitMenus(void) {
+  InsertMenu(NewMenu(">>  Styles \\N7\r"
+                     "--Normal\\N320\r"
+                     "--Heading 1\\N321\r"
+                     "--Heading 2\\N322\r"
+                     "--Title\\N323V\r"
+                     "--Strong\\N324\r"
+                     "--Emphasis\\N325\r"
+                     ".\r"), 0);
+  InsertMenu(NewMenu(">>  Paragraph \\N6\r"
+                     "--Increase Indent\\N300*]}\r"
+                     "--Decrease Indent\\N301*[{\r"
+                     "--Single Spacing\\N302\r"
+                     "--One and a Half\\N303\r"
+                     "--Double Spacing\\N304V\r"
+                     "--Space After\\N305\r"
+                     ".\r"), 0);
   InsertMenu(NewMenu(">>  Font \\N5\r"
                      "--Shaston\\N280*11\r"
                      "--Geneva\\N281*22\r"
@@ -892,6 +921,7 @@ static void InitMenus(void) {
                      "--Align Left\\N274*Ll\r"
                      "--Align Center\\N275*Ee\r"
                      "--Align Right\\N276*Rr\r"
+                     "--Justify\\N277*Jj\r"
                      ".\r"), 0);
   InsertMenu(NewMenu(">> Edit \\N3\r"
                      "--Undo\\N265*Zz\r"
@@ -901,6 +931,9 @@ static void InitMenus(void) {
                      "--Paste\\N253*Vv\r"
                      "--Clear\\N254\r"
                      "--Select All\\N260*Aa\r"
+                     "--Find...\\N310*Ff\r"
+                     "--Find Again\\N311*Gg\r"
+                     "--Replace All...\\N312*Hh\r"
                      ".\r"), 0);
   InsertMenu(NewMenu(">>  File \\N2\r"
                      "--New\\N263*Nn\r"
@@ -984,16 +1017,48 @@ static void DoClearFormat(void) {         /* Plain: drop face, font and size */
   RefreshAll();
 }
 
-static void DoAlign(int al) {             /* paragraph alignment for every paragraph the selection touches */
-  gx_u32 lo = SelLo(), hi = SelHi(), off, st, pi; gx_u8 v = (gx_u8)al; gx_story *story = ES();
+/* Apply a property (or, with style >= 0, a paragraph style) to every paragraph the selection touches. */
+static void ForPars(gx_u8 id, const void *val, gx_u32 n, int style) {
+  gx_u32 lo = SelLo(), hi = SelHi(), off, st, pi; gx_story *story = ES(); int done1 = 0;
   if (!Editable() || cellStory) return;
   off = lo;
   do {
     pi = gx_story_par_index(story, off, &st);
-    if (gx_story_par_prop(story, off, GP_ALIGN, &v, 1) != GX_OK) break;
+    if (style >= 0 ? gx_story_par_style(story, off, (gx_u8)style) != GX_OK : gx_story_par_prop(story, off, id, val, n) != GX_OK) break;
+    if (done1) gx_story_undo_join(story);
+    done1 = 1;
     off = st + story->pars[pi].len;
   } while (off < hi && off < story->tlen);
   RefreshAll();
+}
+static void DoAlign(int al) { gx_u8 v = (gx_u8)al; ForPars(GP_ALIGN, &v, 1, -1); }
+static void ParWord(gx_u8 id, int value) {
+  gx_u8 v[2]; v[0] = (gx_u8)value; v[1] = (gx_u8)(value >> 8);
+  ForPars(id, v, 2, -1);
+}
+static void DoIndent(int dir) {           /* half an inch, in eighth-points */
+  gx_eff e; int v;
+  if (!Editable() || cellStory) return;
+  gx_eff_par(&doc->c, ES(), SelLo(), &e);
+  v = e.indent_l + dir * 288;
+  if (v < 0) v = 0;
+  if (v > 2304) v = 2304;
+  ParWord(GP_INDENT_L, v);
+}
+static void DoSpaceAfter(void) {          /* 12 points after each paragraph, or none */
+  gx_eff e;
+  if (!Editable() || cellStory) return;
+  gx_eff_par(&doc->c, ES(), SelLo(), &e);
+  ParWord(GP_SPACE_AFTER, e.space_after ? 0 : 96);
+}
+static void DoStyle(const char *name) {
+  gx_u32 i, lo = SelLo(), hi = SelHi();
+  if (!Editable() || cellStory) return;
+  for (i = 0; i < doc->c.nstyles; i++) if (!strcmp(doc->c.styles[i].name, name)) break;
+  if (i == doc->c.nstyles) { SysBeep(); return; }          /* this document has no such style */
+  if (doc->c.styles[i].kind == GS_PARA) ForPars(0, NULL, 0, (int)doc->c.styles[i].id);
+  else if (lo < hi && gx_story_set_run_style(ES(), lo, hi - lo, doc->c.styles[i].id) == GX_OK) RefreshAll();
+  else SysBeep();
 }
 
 /* ---- save ------------------------------------------------------------------------------- */
@@ -1104,6 +1169,82 @@ static int ConfirmClose(void) {            /* 1 = go ahead (saved or discarded),
   return 1;
 }
 
+/* ---- find and replace ------------------------------------------------------------------ */
+
+#define FIND_MAX 40
+static char findText[FIND_MAX + 1], replText[FIND_MAX + 1];
+static const char *textPrompt;
+static char *textBuf;
+
+static void TextContents(void) {
+  MoveTo(14, 16); DrawText((Pointer)textPrompt, (int)strlen(textPrompt));
+  { Rect r; SetRect(&r, 12, 24, 308, 40); EraseRect(&r); FrameRect(&r); }
+  MoveTo(16, 36); DrawText((Pointer)textBuf, (int)strlen(textBuf)); DrawChar('_');
+  MoveTo(14, 58); DrawText((Pointer)"Return: OK    Esc: Cancel", 25);
+}
+
+/* One line of typed text. The old value stays until you type: Delete edits it. Returns 1 for OK. */
+static int AskText(const char *prompt, char *buf) {
+  static ParamList wp; static char title[] = "\pGSX-Write";
+  int result = -1, fresh = 1; GrafPortPtr win;
+  textPrompt = prompt; textBuf = buf;
+  memset(&wp, 0, sizeof wp);
+  wp.paramLength = 78;
+  wp.wFrameBits  = 0xC0E4;
+  wp.wTitle      = (Pointer)title;
+  wp.wDataH = 70; wp.wDataW = 320; wp.wMaxH = 70; wp.wMaxW = 320;
+  wp.wPosition.v1 = 60; wp.wPosition.h1 = 150; wp.wPosition.v2 = 138; wp.wPosition.h2 = 480;
+  wp.wPlane = (GrafPortPtr)topMost;
+  win = NewWindow(&wp);
+  if (!win) return 0;
+  SetContentDraw((VoidProcPtr)TextContents, win);
+  StartDrawing(win); UseFont(0, 0); TextContents();
+  while (result < 0) {
+    int ev = TaskMaster(0x076E, &lastEvent);
+    if (FrontWindow() != win) SelectWindow(win);
+    if (ev == wInGoAway) result = 0;
+    else if (ev == wInSpecial || ev == wInMenuBar) HiliteMenu(0, (int)(lastEvent.wmTaskData >> 16));
+    else if (ev == keyDownEvt || ev == autoKeyEvt) {
+      int c = (int)(lastEvent.message & 0xFF), n = (int)strlen(buf);
+      if (c == 0x0D) result = 1;
+      else if (c == 0x1B) result = 0;
+      else {
+        if (c == 0x7F || c == 0x08) { if (n) buf[n - 1] = 0; }
+        else if (c >= 32 && c < 127) { if (fresh) n = 0; if (n < FIND_MAX) { buf[n] = (char)c; buf[n + 1] = 0; } }
+        fresh = 0;
+        StartDrawing(win); TextContents();
+      }
+    }
+  }
+  CloseWindow(win);
+  curFont = -1;
+  if (docWindow) StartDrawing(docWindow);
+  return result;
+}
+
+static void FindNext(void) {
+  long at; gx_u32 n = (gx_u32)strlen(findText);
+  if (!Editable() || cellStory || !n) return;
+  at = gx_story_find(doc->body, SelHi(), findText, n, 0);
+  if (at < 0) at = gx_story_find(doc->body, 0, findText, n, 0);     /* wrap around */
+  if (at < 0) { SysBeep(); return; }
+  SetCaret((gx_u32)at, 0); SetCaret((gx_u32)at + n, 1);
+  StartDrawing(docWindow); DrawContents();
+}
+
+static void DoFind(void) {
+  if (!Editable()) return;
+  if (AskText("Find:", findText)) FindNext();
+}
+
+static void DoReplaceAll(void) {
+  if (!Editable() || cellStory) return;
+  if (!AskText("Replace every:", findText) || !findText[0] || !AskText("With:", replText)) return;
+  SetCaret(0, 0);
+  if (gx_story_replace_all(doc->body, findText, (gx_u32)strlen(findText), replText, (gx_u32)strlen(replText), 0)) RefreshAll();
+  else SysBeep();
+}
+
 static int DoNew(void) {
   gx_wdoc *d;
   if (!ConfirmClose()) return 0;
@@ -1162,11 +1303,27 @@ static void HandleMenu(int item) {
     case 274:        DoAlign(GA_LEFT); break;
     case 275:        DoAlign(GA_CENTER); break;
     case 276:        DoAlign(GA_RIGHT); break;
+    case 277:        DoAlign(GA_JUSTIFY); break;
+    case 300:        DoIndent(1); break;
+    case 301:        DoIndent(-1); break;
+    case 302:        ParWord(GP_LINE_SPACING, 100); break;
+    case 303:        ParWord(GP_LINE_SPACING, 150); break;
+    case 304:        ParWord(GP_LINE_SPACING, 200); break;
+    case 305:        DoSpaceAfter(); break;
+    case 310:        DoFind(); break;
+    case 311:        FindNext(); break;
+    case 312:        DoReplaceAll(); break;
+    case 320:        DoStyle("Normal"); break;
+    case 321:        DoStyle("Heading 1"); break;
+    case 322:        DoStyle("Heading 2"); break;
+    case 323:        DoStyle("Title"); break;
+    case 324:        DoStyle("Strong"); break;
+    case 325:        DoStyle("Emphasis"); break;
     case file_Close: if (ConfirmClose()) CloseDocWindow(); break;
     case file_Quit:  if (ConfirmClose()) done = 1; break;
     case 264:        DoRedo(); break;
     case apple_About:
-      SetDocText("GSX-Write 0.2 - part of the GSX Office Suite (MIT).", 1);
+      SetDocText("GSX-Write 0.3 - part of the GSX Office Suite (MIT).", 1);
       OpenDocWindow();
       if (docWindow) { StartDrawing(docWindow); DrawContents(); }
       break;

@@ -61,6 +61,9 @@ gx_u32 gx_story_run_index(const gx_story *s, gx_u32 off, gx_u32 *start);
 gx_u32 gx_story_marker_index(const gx_story *s, gx_u32 off);               /* markers strictly before off */
 int  gx_story_undo(gx_story *s);
 int  gx_story_redo(gx_story *s);
+enum { GX_FIND_CASE = 1, GX_FIND_WORD = 2 };
+long gx_story_find(const gx_story *s, gx_u32 from, const char *what, gx_u32 n, int flags);    /* offset, or -1 */
+long gx_story_replace_all(gx_story *s, const char *what, gx_u32 n, const char *with, gx_u32 m, int flags);   /* count; one undo step */
 void gx_story_undo_join(gx_story *s);   /* make the last edit part of the one before it */
 gx_node *gx_story_to_node(const gx_story *s, int *err);
 gx_story *gx_story_from_node(const gx_node *n, int *err);
@@ -137,7 +140,7 @@ typedef struct { gx_u8 font, face, align; gx_u16 size8; gx_s16 indent_l, indent_
 void gx_eff_par(const gx_common *c, const gx_story *s, gx_u32 off, gx_eff *e);   /* paragraph level (align, indents, spacing, and its dominant char attrs) */
 void gx_eff_char(const gx_common *c, const gx_story *s, gx_u32 off, gx_eff *e);  /* char attrs at off, on top of paragraph */
 
-typedef struct { gx_u32 start, len; gx_u32 par; gx_s16 x; gx_u16 width; gx_u16 height; gx_u32 y; gx_u32 page; gx_u8 justify; gx_u32 table_oid; } gx_line;
+typedef struct { gx_u32 start, len; gx_u32 par; gx_s16 x; gx_u16 width; gx_u16 height; gx_u32 y; gx_u32 page; gx_u8 justify; gx_u32 table_oid; gx_u16 slack; } gx_line;
 typedef struct { gx_line *lines; gx_u32 nlines, cap; gx_u32 npages; gx_u32 *pary, *parline, npar; } gx_layout;   /* pary/parline: per paragraph, y at its start and index of its first line */
 void gx_layout_free(gx_layout *l);
 /* Lay out a story into width (eighth-points). line.y is relative to the top of the line's page content area.
