@@ -199,6 +199,8 @@ def defer(row):
             if a == app and g == (group or tab) and re.fullmatch(f, feat, re.I):
                 if new == "0.6" and not stays_06(app, tab, group, feat): new = "0.7"
                 return app, tab, group, feat, cid, new, "not built in " + tier + (": outside what the machine can do well" if new == "out" else "; moved")
+    if cid in ("table.summarizePivot", "table.insertSlicer"):   # approved 2026-12-22: pivots are out of scope
+        return app, tab, group, feat, cid, "out", "charts and pivots are out of scope"
     if tier == "0.6" and not stays_06(app, tab, group, feat): return app, tab, group, feat, cid, "0.7", why
     return row
 

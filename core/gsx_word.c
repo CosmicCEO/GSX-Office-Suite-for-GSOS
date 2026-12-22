@@ -87,7 +87,10 @@ static gx_u32 compute_features(const gx_wdoc *d) {
     const gx_story *s = d->c.stories[i];
     for (k = 0; k < s->tlen; k++) { if (s->text[k] == GM_FOOTREF) f |= GFT_FOOTNOTES; if (s->text[k] == GM_FIELD) f |= GFT_FIELDS; }
   }
-  if (d->sect.present && (d->sect.header_oid || d->sect.footer_oid)) f |= GFT_HEADFOOT;
+  for (k = 0; k < gx_sect_count(d); k++) {
+    gx_sect x; gx_sect_get(d, k, &x);
+    if (x.header_oid || x.footer_oid || x.first_header || x.first_footer || x.even_header || x.even_footer) f |= GFT_HEADFOOT;
+  }
   for (i = 0; i < d->c.nstyles; i++) if (gx_props_get(&d->c.styles[i].props, GP_LIST, NULL)) f |= GFT_LISTS;
   for (i = 0; i < d->c.nstories; i++) for (k = 0; k < d->c.stories[i]->npars; k++) if (gx_props_get(&d->c.stories[i]->pars[k].props, GP_LIST, NULL)) f |= GFT_LISTS;
   for (i = 0; i < d->ntables; i++) for (k = 0; k < d->tables[i]->rows * d->tables[i]->cols; k++) if (d->tables[i]->cells[k].colspan > 1 || d->tables[i]->cells[k].rowspan > 1) f |= GFT_MERGED;
@@ -121,8 +124,7 @@ int gx_wdoc_save(const gx_wdoc *d, gx_wbuf *out) {
   if ((rc = gx_common_emit(&d->c, compute_features(d), &list))) goto done;
   if (d->sect.present) {
     gx_node *n = gx_node_new("SECT", 0); gx_wb_init(&w);
-    gx_wb_u16(&w, d->sect.pagew); gx_wb_u16(&w, d->sect.pageh); gx_wb_u16(&w, d->sect.mt); gx_wb_u16(&w, d->sect.mb); gx_wb_u16(&w, d->sect.ml); gx_wb_u16(&w, d->sect.mr);
-    gx_wb_u8(&w, d->sect.columns); gx_wb_u16(&w, d->sect.gap); gx_wb_u32(&w, d->sect.header_oid); gx_wb_u32(&w, d->sect.footer_oid); gx_wb_u8(&w, d->sect.flags);
+    gx_sect_encode(&d->sect, &w);
     if (!n || w.err || (rc = gx_node_set(n, w.p, w.len))) { rc = rc ? rc : GX_E_NOMEM; gx_node_free_list(n); gx_wb_free(&w); goto done; }
     gx_wb_free(&w); gx_node_append(&list, n);
   }
@@ -190,10 +192,7 @@ int gx_wdoc_load(const void *data, gx_u32 len, gx_wdoc **out) {
     }
     if (consumed) continue;
     if (!memcmp(n->tag, "SECT", 4)) {
-      gx_rbuf r; gx_rb_init(&r, n->data, n->len);
-      d->sect.pagew = gx_rb_u16(&r); d->sect.pageh = gx_rb_u16(&r); d->sect.mt = gx_rb_u16(&r); d->sect.mb = gx_rb_u16(&r); d->sect.ml = gx_rb_u16(&r); d->sect.mr = gx_rb_u16(&r);
-      d->sect.columns = gx_rb_u8(&r); d->sect.gap = gx_rb_u16(&r); d->sect.header_oid = gx_rb_u32(&r); d->sect.footer_oid = gx_rb_u32(&r); d->sect.flags = gx_rb_u8(&r);
-      if (r.err) { rc = GX_E_FORMAT; goto bad; }
+      if ((rc = gx_sect_decode(n->data, n->len, &d->sect))) goto bad;
       d->sect.present = 1;
     } else if (!memcmp(n->tag, "TABL", 4)) {
       gx_table *t = NULL, **nt;

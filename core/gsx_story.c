@@ -153,7 +153,7 @@ int gx_story_insert(gx_story *s, gx_u32 off, const void *textv, gx_u32 n) {
   if (!n) return GX_OK;
   for (i = 0; i < n; i++) {
     if (gx_is_marker(t[i])) return GX_E_FORMAT;
-    if (t[i] < 0x20 && t[i] != 0x09 && t[i] != 0x0B && t[i] != 0x0C && t[i] != GM_CR && t[i] != GM_SOFTHYPHEN) return GX_E_FORMAT;
+    if (t[i] < 0x20 && t[i] != 0x09 && t[i] != 0x0B && t[i] != 0x0C && t[i] != GM_COLBREAK && t[i] != GM_CR && t[i] != GM_SOFTHYPHEN) return GX_E_FORMAT;
     if (t[i] == GM_CR) ncr++;
   }
   if (off > s->tlen - 1) off = s->tlen - 1;
@@ -180,6 +180,7 @@ int gx_story_insert(gx_story *s, gx_u32 off, const void *textv, gx_u32 n) {
           if ((rc = par_insert_slot(s, p + made))) return rc;
           s->pars[p + made].len = plen; s->pars[p + made].style = base.style;
           if ((rc = gx_props_copy(&s->pars[p + made].props, &s->pars[p].props))) return rc;
+          gx_props_del(&s->pars[p + made].props, GP_SECT);      /* a section starts once */
         }
         made++; prev = i + 1; seg_start = prev;
       }
@@ -188,6 +189,7 @@ int gx_story_insert(gx_story *s, gx_u32 off, const void *textv, gx_u32 n) {
     if ((rc = par_insert_slot(s, p + made))) return rc;
     s->pars[p + made].len = (n - seg_start) + tail; s->pars[p + made].style = base.style;
     if ((rc = gx_props_copy(&s->pars[p + made].props, &s->pars[p].props))) return rc;
+    if (made) gx_props_del(&s->pars[p + made].props, GP_SECT);
   }
   return GX_OK;
 }

@@ -785,10 +785,10 @@ GSX-Grids,Developer,Controls,Scroll Bar (Form Control),insert.slider,out,"outsid
 GSX-Grids,Developer,Controls,Properties,control.format,out,"outside the locked scope (charts, pivots, macros, ink, review tools)"
 GSX-Grids,Table Design,Properties,Table Name,table.rename,0.7,"banded rows, header row, total row"
 GSX-Grids,Table Design,Properties,Resize Table,table.resize,0.7,"banded rows, header row, total row"
-GSX-Grids,Table Design,Tools,Summarize with PivotTable,table.summarizePivot,0.7,"banded rows, header row, total row"
+GSX-Grids,Table Design,Tools,Summarize with PivotTable,table.summarizePivot,out,charts and pivots are out of scope
 GSX-Grids,Table Design,Tools,Remove Duplicates,table.removeDuplicates,0.7,"banded rows, header row, total row"
 GSX-Grids,Table Design,Tools,Convert to Range,table.convertToRange,0.7,"banded rows, header row, total row"
-GSX-Grids,Table Design,Tools,Insert Slicer,table.insertSlicer,0.7,"banded rows, header row, total row"
+GSX-Grids,Table Design,Tools,Insert Slicer,table.insertSlicer,out,charts and pivots are out of scope
 GSX-Grids,Table Design,Table Style Options,Header Row,table.headerRow,0.7,"banded rows, header row, total row"
 GSX-Grids,Table Design,Table Style Options,Total Row,table.totalRow,0.7,"banded rows, header row, total row"
 GSX-Grids,Table Design,Table Style Options,Banded Rows,table.bandedRows,0.7,"banded rows, header row, total row"

@@ -8,7 +8,7 @@ enum {
   GP_FONT = 1, GP_SIZE = 2, GP_FACE = 3, GP_COLOR = 4, GP_BG = 5,
   GP_ALIGN = 10, GP_INDENT_L = 11, GP_INDENT_R = 12, GP_INDENT_FIRST = 13,
   GP_SPACE_BEFORE = 14, GP_SPACE_AFTER = 15, GP_LINE_SPACING = 16, GP_TABS = 17,
-  GP_KEEP_NEXT = 18, GP_PAGE_BREAK_BEFORE = 19, GP_LIST = 20, GP_BORDER = 30, GP_SHADING = 32
+  GP_KEEP_NEXT = 18, GP_PAGE_BREAK_BEFORE = 19, GP_LIST = 20, GP_SECT = 21, GP_BORDER = 30, GP_SHADING = 32
 };
 /* face bits = QuickDraw II text face bits */
 enum { GF_BOLD = 1, GF_ITALIC = 2, GF_UNDERLINE = 4, GF_OUTLINE = 8, GF_SHADOW = 16,
@@ -23,6 +23,7 @@ enum { GA_LEFT = 0, GA_CENTER = 1, GA_RIGHT = 2, GA_JUSTIFY = 3 };
 #define GM_FIELD   0x1E
 #define GM_SOFTHYPHEN 0x1F
 #define GM_CR 0x0D
+#define GM_COLBREAK 0x0E
 int gx_is_marker(gx_u8 b);
 
 /* feature bits */
@@ -132,8 +133,15 @@ typedef struct {
 } gx_table;
 typedef struct {
   int present; gx_u16 pagew, pageh, mt, mb, ml, mr, gap; gx_u8 columns, flags;
-  gx_u32 header_oid, footer_oid;
+  gx_u32 header_oid, footer_oid;                 /* 0: same as the section before */
+  gx_u32 first_header, first_footer, even_header, even_footer;
+  gx_u16 head_top, foot_bottom;                  /* distance of header and footer from the page edge; 0 = 36 pt */
+  gx_u8 num_format; gx_u16 num_start;            /* page numbers; start 0 = continue */
 } gx_sect;
+enum { GSF_FIRST_DIFFERENT = 1, GSF_ODD_EVEN = 2 };              /* gx_sect.flags */
+enum { GN_ARABIC = 0, GN_LOWER = 1, GN_UPPER = 2, GN_ROMAN_LOWER = 3, GN_ROMAN_UPPER = 4 };
+enum { GH_MAIN = 0, GH_FIRST = 1, GH_EVEN = 2 };
+enum { GFD_PAGE = 1, GFD_PAGES = 2 };                            /* GM_FIELD type byte */
 typedef struct {
   gx_common c;
   gx_story *body;
@@ -190,5 +198,29 @@ int  gx_layout_doc(const gx_wdoc *d, gx_measure_fn m, void *ctx, gx_layout *out)
  * layout when it cannot tell. `out` must be uninitialised; free it with gx_layout_free. */
 int  gx_layout_update(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx_u16 width, gx_measure_fn m, void *ctx,
                       const gx_layout *old, gx_u32 eoff, long delta, gx_layout *out);
+/* ---------- sections and pages ---------- */
+/* Section 0 is d->sect; each later one is a GP_SECT property on the body paragraph that starts it (on a new page). */
+gx_u32 gx_sect_count(const gx_wdoc *d);
+gx_u32 gx_sect_of_par(const gx_wdoc *d, gx_u32 par);
+int  gx_sect_get(const gx_wdoc *d, gx_u32 index, gx_sect *out);
+int  gx_sect_put(gx_wdoc *d, gx_u32 index, const gx_sect *s);
+int  gx_sect_break(gx_wdoc *d, gx_u32 off);                      /* end the paragraph at off and start a section there */
+gx_u16 gx_sect_colwidth(const gx_sect *s);                       /* text width of one column, eighth-points */
+void gx_sect_encode(const gx_sect *s, gx_wbuf *w);
+int  gx_sect_decode(const gx_u8 *p, gx_u32 n, gx_sect *s);
+/* The header (footer = 0) or footer story in force for a section, following links to earlier sections; 0 if none. */
+gx_u32 gx_sect_story(const gx_wdoc *d, gx_u32 index, int footer, int variant);
+gx_story *gx_sect_make_story(gx_wdoc *d, gx_u32 index, int footer, int variant);    /* create it if absent */
+int  gx_sect_drop_story(gx_wdoc *d, gx_u32 index, int footer, int variant);         /* unlink and empty it */
+int  gx_sect_unlink(gx_wdoc *d, gx_u32 index, int footer, int variant);             /* copy the inherited story */
+void gx_page_label(gx_u32 n, int format, char *out);             /* out: 16 bytes */
+
+typedef struct { gx_u32 y, sect, number; gx_u16 w, h; gx_u8 first; } gx_page;   /* y, w, h in scaled eighth-points */
+typedef struct { gx_page *p; gx_u32 n, cap; } gx_pages;
+void gx_pages_free(gx_pages *pg);
+int  gx_page_variant(const gx_sect *s, const gx_page *pg);       /* which header the page takes */
+/* Flow a galley layout (gx_layout_story of the body with width 0 and page_h 0) into pages and columns. out has the
+ * same lines with x and y in page coordinates, pages stacked gap apart. Sizes follow gx_layout_zoom. */
+int  gx_paginate(const gx_wdoc *d, const gx_layout *galley, gx_u32 gap, gx_layout *out, gx_pages *pg);
 gx_u32 gx_layout_story_height(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx_u16 width, gx_measure_fn m, void *ctx);
 #endif

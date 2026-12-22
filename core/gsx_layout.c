@@ -82,7 +82,7 @@ static gx_u16 adv(LCtx *L, const gx_eff *pe, const gx_ovr *o, gx_u8 ch, gx_u32 x
   if (o->has_size) { size = o->size; }
   if (o->has_face) { face = o->face; }
   if (ch == 0x09) { gx_u32 nx = ((xnow / TAB_STOP) + 1) * TAB_STOP; return (gx_u16)(nx - xnow); }
-  if (ch == GM_SOFTHYPHEN || ch == GM_OBJECT || ch == 0x0B || ch == 0x0C || ch == GM_CR) return 0;
+  if (ch == GM_SOFTHYPHEN || ch == GM_OBJECT || ch == 0x0B || ch == 0x0C || ch == GM_COLBREAK || ch == GM_CR) return 0;
   if (ch == GM_FOREIGN) ch = '?';
   if (ch == GM_FIELD) ch = '#';
   if (ch == GM_FOOTREF) { ch = '8'; face |= GF_SUPER; }          /* drawn as the note's number */
@@ -116,19 +116,22 @@ int gx_table_row_heights(const gx_common *c, const gx_wdoc *d, const gx_table *t
  * receive, for each laid-out paragraph, its starting y and the index of its first line in out. *yend is the y after the last. */
 static int layout_range(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx_u16 width, gx_u16 page_h, gx_measure_fn m, void *ctx, gx_layout *out, int depth,
                         gx_u32 p0, gx_u32 p1, gx_u32 y_start, gx_u32 *pary, gx_u32 *parline, gx_u32 *yend) {
-  LCtx L; gx_u32 p, pos = 0, y = y_start, page = 0, mi = 0, rc = GX_OK, first_on_page = (p0 == 0); gx_u32 r;
+  LCtx L; gx_u32 p, pos = 0, y = y_start, page = 0, mi = 0, rc = GX_OK, first_on_page = (p0 == 0); gx_u32 r; int autow = 0;
   L.c = c; L.d = d; L.s = s; L.m = m; L.ctx = ctx; L.depth = depth;
   L.ovr = (gx_ovr *)gx_alloc(s->nruns * (gx_u32)sizeof(gx_ovr)); L.pareff = (gx_eff *)gx_alloc(s->npars * (gx_u32)sizeof(gx_eff));
   if (!L.ovr || !L.pareff) { gx_free(L.ovr); gx_free(L.pareff); return GX_E_NOMEM; }
   for (r = 0; r < s->nruns; r++) run_ovr(c, &s->runs[r], &L.ovr[r]);
   { gx_u32 q, pp = 0; for (q = 0; q < p1; q++) { if (q >= p0) gx_eff_par(c, s, pp, &L.pareff[q]); pp += s->pars[q].len; if (q + 1 == p0) pos = pp; } if (p0 == 0) pos = 0; }
   if (p0 > 0) mi = gx_story_marker_index(s, pos);
+  if (!width && d) { gx_sect sx; gx_sect_get(d, p0 ? gx_sect_of_par(d, p0 - 1) : 0, &sx); width = (gx_u16)((gx_u32)gx_sect_colwidth(&sx) * gx_layout_zoom / 100u); autow = 1; }
   for (p = p0; p < p1 && !rc; p++) {
     if (pary) pary[p - p0] = y;
     if (parline) parline[p - p0] = out->nlines;
     gx_u32 pstart = pos, pend = pos + s->pars[p].len, i = pos, ri; gx_u32 rs = 0, run = 0;
     const gx_eff *pe = &L.pareff[p]; int firstline = 1;
     gx_u32 nmark_before = mi;
+    if (autow && p) { gx_u32 n; const gx_u8 *v = gx_props_get(&s->pars[p].props, GP_SECT, &n); gx_sect sx;
+      if (v && !gx_sect_decode(v, n, &sx)) width = (gx_u16)((gx_u32)gx_sect_colwidth(&sx) * gx_layout_zoom / 100u); }
     /* locate run containing pstart */
     { gx_u32 acc = 0; for (run = 0; run < s->nruns; run++) { if (pstart < acc + s->runs[run].len) { rs = acc; break; } acc += s->runs[run].len; } }
     /* table block paragraph? */
@@ -165,7 +168,7 @@ static int layout_range(const gx_common *c, const gx_wdoc *d, const gx_story *s,
         while (rr + 1 < s->nruns && k >= rrs + s->runs[rr].len) { rrs += s->runs[rr].len; rr++; }
         cw = adv(&L, pe, &L.ovr[rr], ch, w);
         if (ch == GM_CR) { lend = k + 1; forced = 1; break; }
-        if (ch == 0x0B) { lend = k + 1; forced = 1; break; }
+        if (ch == 0x0B || ch == GM_COLBREAK) { lend = k + 1; forced = 1; break; }
         if (ch == 0x0C) { lend = k + 1; forced = 1; pagebreak = 1; break; }
         if ((gx_s32)(w + cw) > avail && k > lstart && ch != ' ') {
           if (lastbrk > lstart) { lend = lastbrk; w = wbrk; } else lend = k;
@@ -185,7 +188,7 @@ static int layout_range(const gx_common *c, const gx_wdoc *d, const gx_story *s,
           sz = L.ovr[rq].has_size ? L.ovr[rq].size : pe->size8;
           if (sz > maxsize) maxsize = sz;
           widthsofar += cw;
-          if (ch != ' ' && ch != GM_CR && ch != 0x0B && ch != 0x0C) last_nonspace_w = widthsofar;
+          if (ch != ' ' && ch != GM_CR && ch != 0x0B && ch != 0x0C && ch != GM_COLBREAK) last_nonspace_w = widthsofar;
           (void)tw;
         }
         lw = last_nonspace_w;
@@ -201,7 +204,7 @@ static int layout_range(const gx_common *c, const gx_wdoc *d, const gx_story *s,
           case GA_RIGHT: ln.x = (gx_s16)(xoff + ((gx_u32)avail > lw ? ((gx_u32)avail - lw) : 0)); break;
           default: ln.x = (gx_s16)xoff;
         }
-        ln.justify = (gx_u8)(pe->align == GA_JUSTIFY && lend < pend && !(lend > lstart && (s->text[lend - 1] == 0x0B || s->text[lend - 1] == 0x0C)));
+        ln.justify = (gx_u8)(pe->align == GA_JUSTIFY && lend < pend && !(lend > lstart && (s->text[lend - 1] == 0x0B || s->text[lend - 1] == 0x0C || s->text[lend - 1] == GM_COLBREAK)));
         if (ln.justify && (gx_u32)avail > lw) ln.slack = (gx_u16)((gx_u32)avail - lw);
         if ((rc = add_line(out, &ln))) break;
         y += lh; first_on_page = 0;

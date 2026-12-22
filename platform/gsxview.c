@@ -53,11 +53,17 @@ static char winTitle[] = "\pGSX-Write";
 static int zoom = 100;        /* percent */
 static int topPad = 0;        /* RULER_H when the ruler is shown; the text starts below it */
 static int orgX = 0, orgY = 0; /* scroll position at the last draw: the ruler moves with it */
-#define DOCW ((int)((long)VIEW_W * zoom / 100))
+static int docW = 620;        /* widest page, in pixels */
+#define DOCW docW
+#define PAGE_GAP 6            /* pixels between pages */
 #define COLPX(w) ((int)((long)(w) * zoom / 800))   /* table column width, eighth-points to pixels */
 
 static gx_wdoc *doc = NULL;            /* the open document, or NULL */
-static gx_layout lay;                  /* layout of doc->body, valid when haveLay */
+static gx_layout lay;                  /* doc->body flowed into pages, valid when haveLay */
+static gx_layout glay; static int haveGal = 0;   /* the same lines before pagination, for incremental relayout */
+static gx_pages pages;
+static int hfPage = 0, hfFoot = 0;     /* header or footer being edited: cellStory set, cellTab NULL */
+static gx_u32 fieldPage = 1; static int fieldFmt = 0;     /* what a page number field shows now */
 static int haveLay = 0;
 static int docH = 0;                   /* laid-out height in pixels */
 static gx_u32 caret = 0;               /* caret offset in the body story */
@@ -74,6 +80,8 @@ static int caretShown = 0;             /* the caret is currently inverted on scr
 
 static void InvalFace(void);
 
+static void DropLayout(void);
+static void Repaint(void);
 static void SetDocText(const char *s, unsigned isMessage) {
   if (docText) free(docText);
   docText = (char *)malloc(strlen(s) + 1);
@@ -83,7 +91,7 @@ static void SetDocText(const char *s, unsigned isMessage) {
 
 static void FreeDocument(void) {
   cellStory = NULL; cellTab = NULL; caret = anchor = 0; caretShown = 0;
-  if (haveLay) { gx_layout_free(&lay); haveLay = 0; }
+  DropLayout(); hfPage = hfFoot = 0;
   if (doc) { gx_wdoc_free(doc); doc = NULL; }
   docH = 0;
 }
@@ -145,26 +153,35 @@ static const gx_eff *EffAt(const gx_story *st, gx_u32 off) {
 
 static int Notes(int draw, int y);
 static void DrawRuler(void);
+static int CellBox(const gx_table *t, gx_u32 idx, Rect *box);
 
-/* Record the laid-out height and tell the window about it. */
+/* Flow the lines into pages and tell the window the size. */
 static void FinishLayout(void) {
-  gx_u32 i, bottom = 0;
+  gx_layout nl; gx_pages np; gx_u32 i; int w = 0, h;
   SetTextFace(0);
-  for (i = 0; i < lay.nlines; i++) {
-    gx_u32 e = lay.lines[i].y + lay.lines[i].height;
-    if (e > bottom) bottom = e;
-  }
-  { int h = (int)(bottom / 8) + 12 + topPad + Notes(0, 0);
-    if (h != docH) { docH = h; if (docWindow) SetDataSize(DOCW, docH, docWindow); } }
+  if (haveLay) { gx_layout_free(&lay); haveLay = 0; }
+  gx_pages_free(&pages);
+  if (gx_paginate(doc, &glay, PAGE_GAP * 8, &nl, &np) != 0) return;
+  lay = nl; pages = np; haveLay = 1;
+  for (i = 0; i < pages.n; i++) if ((int)(pages.p[i].w / 8) > w) w = (int)(pages.p[i].w / 8);
+  w += 8;
+  h = (int)((pages.p[pages.n - 1].y + pages.p[pages.n - 1].h) / 8) + 4 + topPad + Notes(0, 0);
+  if (h != docH || w != docW) { docH = h; docW = w; if (docWindow) SetDataSize(DOCW, docH, docWindow); }
+}
+
+static void DropLayout(void) {
+  if (haveGal) { gx_layout_free(&glay); haveGal = 0; }
+  if (haveLay) { gx_layout_free(&lay); haveLay = 0; }
+  gx_pages_free(&pages);
 }
 
 /* Lay the whole document out. Must be called with the window as the port. */
 static void LayoutDocument(void) {
   InvalFace();
-  if (haveLay) { gx_layout_free(&lay); haveLay = 0; }
+  DropLayout();
   if (!doc) return;
-  if (gx_layout_story(&doc->c, doc, doc->body, (gx_u16)(DOCW * 8), 0, Measure, NULL, &lay) != 0) return;
-  haveLay = 1;
+  if (gx_layout_story(&doc->c, doc, doc->body, 0, 0, Measure, NULL, &glay) != 0) return;
+  haveGal = 1;
   FinishLayout();
 }
 
@@ -172,12 +189,81 @@ static void LayoutDocument(void) {
 static void LayoutAfterEdit(gx_u32 eoff, int delta) {
   gx_layout nl;
   InvalFace();
-  if (haveLay && doc && gx_layout_update(&doc->c, doc, doc->body, (gx_u16)(DOCW * 8), Measure, NULL, &lay, eoff, (long)delta, &nl) == 0) {
-    gx_layout_free(&lay); lay = nl; haveLay = 1;
+  if (haveGal && doc && gx_layout_update(&doc->c, doc, doc->body, 0, Measure, NULL, &glay, eoff, (long)delta, &nl) == 0) {
+    gx_layout_free(&glay); glay = nl;
     FinishLayout();
   } else {
     LayoutDocument();
   }
+}
+
+/* ---- pages --------------------------------------------------------------------------------- */
+
+static int Px(gx_u32 eighths) { return (int)(eighths * (gx_u32)zoom / 800UL); }
+
+/* The section of a page, and its settings. */
+static void PageSect(gx_u32 page, gx_sect *s) { gx_sect_get(doc, page < pages.n ? pages.p[page].sect : 0, s); }
+
+/* Page holding the caret (or the header being edited). */
+static gx_u32 CurPage(void) {
+  gx_u32 i, at = cellStory ? bodyCaret : caret;
+  if (cellStory && !cellTab) return (gx_u32)hfPage;
+  if (cellTab) { for (i = 0; i < lay.nlines; i++) if (lay.lines[i].table_oid == cellTab->oid) return lay.lines[i].page; }
+  for (i = 0; i < lay.nlines; i++) if (at >= lay.lines[i].start && at < lay.lines[i].start + lay.lines[i].len) return lay.lines[i].page;
+  return 0;
+}
+
+/* Left and right edge (window pixels) of the column a body line sits in. */
+static void ColSpan(const gx_line *ln, int *l, int *r) {
+  gx_sect s; int colw, pitch, left, col = 0, x = ln->x / 8;
+  PageSect(ln->page, &s);
+  colw = Px(gx_sect_colwidth(&s)); pitch = colw + Px(s.gap); left = Px(s.ml);
+  if (s.columns > 1 && pitch > 0 && x > left) col = (x - left) / pitch;
+  *l = 4 + left + col * pitch; *r = *l + colw;
+}
+
+static gx_u32 HFStory(gx_u32 page, int footer) {
+  gx_sect s; PageSect(page, &s);
+  return gx_sect_story(doc, pages.p[page].sect, footer, gx_page_variant(&s, &pages.p[page]));
+}
+
+static void SetField(gx_u32 page) {
+  gx_sect s; if (!doc || page >= pages.n) return;
+  PageSect(page, &s); fieldPage = pages.p[page].number; fieldFmt = s.num_format;
+}
+
+static int LayCell(const gx_story *cs, const Rect *box, gx_layout *out);
+/* Where the header or footer of a page is written, as a box like a table cell's. */
+static int HFBox(gx_u32 page, int footer, Rect *box) {
+  gx_sect s; gx_story *st; gx_layout l; int x, y, w, h = 12; gx_u32 i, bottom = 0;
+  if (!haveLay || page >= pages.n) return 0;
+  PageSect(page, &s);
+  x = 4 + Px(s.ml); w = Px((gx_u32)(s.pagew > s.ml + s.mr ? s.pagew - s.ml - s.mr : 16));
+  y = (int)(pages.p[page].y / 8) + topPad;
+  box->h1 = x - 4; box->h2 = x + w + 3;
+  st = gx_common_find_story(&doc->c, HFStory(page, footer));
+  SetField(page);
+  if (st && LayCell(st, box, &l) == 0) {
+    for (i = 0; i < l.nlines; i++) if (l.lines[i].y + l.lines[i].height > bottom) bottom = l.lines[i].y + l.lines[i].height;
+    gx_layout_free(&l);
+    if ((int)(bottom / 8) + 2 > h) h = (int)(bottom / 8) + 2;
+  }
+  if (footer) box->v1 = y + (int)(pages.p[page].h / 8) - Px(s.foot_bottom ? s.foot_bottom : 288) - h;
+  else box->v1 = y + Px(s.head_top ? s.head_top : 288);
+  box->v2 = box->v1 + h;
+  return 1;
+}
+
+static int CellBox(const gx_table *t, gx_u32 idx, Rect *box);
+static int EditBox(Rect *b) {          /* the table cell, header or footer being edited */
+  return cellTab ? CellBox(cellTab, cellIdx, b) : HFBox((gx_u32)hfPage, hfFoot, b);
+}
+
+/* The text a field marker stands for. */
+static void FieldText(const gx_story *s, gx_u32 off, char *buf) {
+  const gx_mark *m = &s->marks[gx_story_marker_index(s, off)];
+  if (m->len && m->data[0] == GFD_PAGES) gx_page_label((gx_u32)pages.n, fieldFmt, buf);
+  else gx_page_label(fieldPage, fieldFmt, buf);
 }
 
 /* ---- drawing ------------------------------------------------------------------------------- */
@@ -216,6 +302,7 @@ static int GapExtra(const gx_line *ln, gx_u32 off) {
 #define TAB_PX 36
 static int TabW(int fromLineStart) { return TAB_PX - fromLineStart % TAB_PX; }
 
+static void FieldText(const gx_story *s, gx_u32 off, char *buf);
 static void DrawStoryBytes(const gx_story *s, gx_u32 start, gx_u32 len, const gx_line *just) {
   char buf[96]; int n = 0; gx_u32 i; gx_u8 face = 0; Word fam = 0; int pt = 0, fg = 0, bg = 15;
   Point p0, p1;
@@ -235,6 +322,15 @@ static void DrawStoryBytes(const gx_story *s, gx_u32 start, gx_u32 len, const gx
       k = sprintf(num, "%d", no);
       UseFont(FamOf(e->font), FacePt(e->size8, e->face | GF_SUPER));
       DrawRun(num, k, (gx_u8)(e->face | GF_SUPER), 0, 15);
+      continue;
+    }
+    if (c == GM_FIELD) {
+      char num[20];
+      if (n > 0) { UseFont(fam, pt); DrawRun(buf, n, face, fg, bg); n = 0; }
+      FieldText(s, i, num);
+      e = EffAt(s, i);
+      UseFont(FamOf(e->font), FacePt(e->size8, e->face));
+      DrawRun(num, (int)strlen(num), e->face, QDColor(e->color, 0), QDColor(e->back, 15));
       continue;
     }
     if (c < 32 || c == 127) continue;
@@ -386,6 +482,7 @@ static void RulerClick(int x, unsigned mods);
 static void SnapLayout(void);
 static int AskText(const char *prompt, char *buf);
 static void DrawContents(void);
+static int EnsureCaretVisible(void);
 static void RefreshAll(void);
 static void DrawLine(const gx_line *ln);
 
@@ -421,6 +518,12 @@ static gx_u32 CaretMax(void) {        /* the final paragraph end cannot be passe
 static int CharW(gx_u32 off) {
   unsigned char c = ES()->text[off];
   if (c == GM_FOOTREF) { const gx_eff *e = EffAt(ES(), off); return PxWidth(e->font, e->size8, e->face | GF_SUPER, '8'); }
+  if (c == GM_FIELD) {
+    char num[20]; int i, w = 0; const gx_eff *e = EffAt(ES(), off);
+    FieldText(ES(), off, num);
+    for (i = 0; num[i]; i++) w += PxWidth(e->font, e->size8, e->face, (unsigned char)num[i]);
+    return w;
+  }
   if (c < 32 || c == 127) return 0;
   { const gx_eff *e = EffAt(ES(), off); return PxWidth(e->font, e->size8, e->face, c); }
 }
@@ -432,7 +535,8 @@ static const gx_layout *Active(int *ox, int *oy) {
   *ox = 4; *oy = topPad;
   if (!cellStory) return &lay;
   if (haveCellLay) { gx_layout_free(&cellLay); haveCellLay = 0; }
-  if (!CellBox(cellTab, cellIdx, &b) || LayCell(cellStory, &b, &cellLay) != 0) return NULL;
+  if (!cellTab) SetField((gx_u32)hfPage);
+  if (!EditBox(&b) || LayCell(cellStory, &b, &cellLay) != 0) return NULL;
   haveCellLay = 1; *ox = b.h1 + 4; *oy = b.v1 + 1;
   return &cellLay;
 }
@@ -561,7 +665,7 @@ static void RedrawAfterEdit(gx_u32 eoff, int delta) {
     }
     scrolled = EnsureCaretVisible();
     StartDrawing(docWindow);
-    if (same && !scrolled && CellBox(cellTab, cellIdx, &b)) {
+    if (same && !scrolled && cellTab && CellBox(cellTab, cellIdx, &b)) {
       Rect e; e.v1 = b.v1 + 1; e.h1 = b.h1 + 1; e.v2 = b.v2 - 1; e.h2 = b.h2 - 1;
       EraseRect(&e);
       DrawCell(cellStory, &b);
@@ -575,7 +679,7 @@ static void RedrawAfterEdit(gx_u32 eoff, int delta) {
   if (anchor > CaretMax()) anchor = CaretMax();
   scrolled = EnsureCaretVisible();
   StartDrawing(docWindow);
-  if (!scrolled && !big && oldLines && oldN == lay.nlines) {
+  if (!scrolled && !big && oldLines && oldN == lay.nlines && doc->sect.columns <= 1 && gx_sect_count(doc) == 1) {
     full = 0;
     for (i = 0; i < lay.nlines; i++) {
       const gx_line *n = &lay.lines[i], *o = &oldLines[i];
@@ -592,8 +696,9 @@ static void RedrawAfterEdit(gx_u32 eoff, int delta) {
         if (dirty && !n->table_oid) {
           Rect band; band.v1 = (int)(n->y / 8) + topPad; band.v2 = band.v1 + (int)(n->height / 8) + 1;
           if (band.v2 < vis.v1 || band.v1 > vis.v2) continue;
-          band.h1 = vis.h1; band.h2 = vis.h2;
+          band.h1 = 5; band.h2 = 3 + (int)(pages.p[n->page].w / 8);        /* leave the page's edges */
           EraseRect(&band);
+          SetField(n->page);
           DrawLine(n);
         }
       }
@@ -629,6 +734,7 @@ static void ExitCell(void) {
   CaretOn();
 }
 
+static void DrawContents(void);
 static void SetCaret(gx_u32 off, int extend) {
   pendFace = pendFont = pendSize = -1;
   CaretOff();
@@ -696,7 +802,7 @@ static void DoPaste(void) {
   for (i = 0; i < (gx_u32)size && n < CLIP_MAX; i++) {
     gx_u8 c = src[i];
     if (c == 0x0A) { if (i > 0 && src[i - 1] == 0x0D) continue; c = 0x0D; }
-    if (c == 0x0D) buf[n++] = cellStory ? ' ' : GM_CR;
+    if (c == 0x0D) buf[n++] = cellStory && cellTab ? ' ' : GM_CR;
     else if (c == 9 || (c >= 32 && c != 127)) buf[n++] = c;
   }
   HUnlock(h);
@@ -762,7 +868,8 @@ static int TypeAhead(gx_u8 first, gx_u8 *out) {
 static void TypeKey(int c, unsigned mods) {
   gx_u8 b; Rect r; int li, ext = (mods & 0x0200) != 0;
   if (!Editable()) return;
-  if (cellStory) {
+  if (cellStory && !cellTab && c == 0x1B) { ExitCell(); StartDrawing(docWindow); DrawContents(); return; }
+  if (cellStory && cellTab) {
     gx_u32 ncell = cellTab->rows * cellTab->cols;
     if (c == 0x09) {                               /* Tab: next cell (shift-Tab: previous) */
       int back = ext || (mods & 0x0900);                      /* Shift, Option or Apple + Tab: previous */
@@ -883,6 +990,7 @@ static int ClickCount(void) {            /* own multi-click detection: 1, 2, 3, 
   return cnt;
 }
 
+static void EditHF(gx_u32 page, int footer);
 static void ClickInContent(void) {
   Point p; gx_u32 off, lo, hi; int clicks;
   const gx_u8 *t;
@@ -893,10 +1001,24 @@ static void ClickInContent(void) {
   if (topPad && p.v < orgY + RULER_H) { RulerClick(p.h, lastEvent.modifiers); return; }
   clicks = ClickCount();
   {
-    gx_table *ht; gx_u32 hidx;
-    if (CellHit(p.h, p.v, &ht, &hidx)) {
+    gx_table *ht; gx_u32 hidx; Rect hb;
+    if (cellStory && !cellTab && EditBox(&hb) && p.h >= hb.h1 && p.h < hb.h2 && p.v >= hb.v1 && p.v < hb.v2) ;
+    else if (CellHit(p.h, p.v, &ht, &hidx)) {
+      if (cellStory && !cellTab) ExitCell();
       if (!(cellStory && cellTab == ht && cellIdx == hidx)) { EnterCell(ht, hidx, 0); }
-    } else if (cellStory) ExitCell();
+    } else {
+      if (cellStory) { int was = !cellTab; ExitCell(); if (was) { StartDrawing(docWindow); DrawContents(); } }
+      if (clicks == 2) {                  /* a double click in a top or bottom margin opens the header or footer */
+        gx_u32 k;
+        for (k = 0; k < pages.n; k++) {
+          gx_sect s; int top = (int)(pages.p[k].y / 8) + topPad, bot = top + (int)(pages.p[k].h / 8);
+          if (p.v < top || p.v >= bot) continue;
+          PageSect(k, &s);
+          if (p.v < top + Px(s.mt)) { EditHF(k, 0); return; }
+          if (p.v >= bot - Px(s.mb)) { EditHF(k, 1); return; }
+        }
+      }
+    }
   }
   off = PointOffset(p.h, p.v);
   t = ES()->text;
@@ -942,8 +1064,9 @@ static void DrawLine(const gx_line *ln) {
     }
   }
   if (ln->len && b->text[ln->start + ln->len - 1] == 0x0C) {       /* page break: a dashed rule */
-    int x, v = (int)(ln->y / 8) + topPad + (int)(ln->height / 16);    /* mid-line: the next line erases its own top */
-    for (x = 4; x < DOCW - 12; x += 12) { MoveTo(x, v); LineTo(x + 6, v); }
+    int x, cl, cr, v = (int)(ln->y / 8) + topPad + (int)(ln->height / 16);    /* mid-line: the next line erases its own top */
+    ColSpan(ln, &cl, &cr);
+    for (x = cl; x + 6 <= cr; x += 12) { MoveTo(x, v); LineTo(x + 6, v); }
   }
   if (b->npars) {                                            /* paragraph shading and border */
     gx_u32 ps, pi = gx_story_par_index(b, ln->start, &ps);
@@ -951,7 +1074,9 @@ static void DrawLine(const gx_line *ln) {
     int framed = gx_props_u8(&b->pars[pi].props, GP_BORDER, 0) != 0;
     if (sh != 255 || framed) {
       Rect r;
-      r.v1 = (int)(ln->y / 8) + topPad; r.v2 = r.v1 + (int)(ln->height / 8) + 1; r.h1 = 2; r.h2 = DOCW - 8;
+      int cl, cr;
+      ColSpan(ln, &cl, &cr);
+      r.v1 = (int)(ln->y / 8) + topPad; r.v2 = r.v1 + (int)(ln->height / 8) + 1; r.h1 = cl - 2; r.h2 = cr + 2;
       Shade(&r, sh);
       if (framed) {
         MoveTo(r.h1, r.v1); LineTo(r.h1, r.v2 - 1); MoveTo(r.h2, r.v1); LineTo(r.h2, r.v2 - 1);
@@ -966,23 +1091,48 @@ static void DrawLine(const gx_line *ln) {
  * first line at the top, left and right below. Click sets the left indent, Shift-click the right, Option-click the first line. */
 static void Tri(int x, int v) { MoveTo(x - 3, v); LineTo(x + 3, v); MoveTo(x - 2, v + 1); LineTo(x + 2, v + 1); MoveTo(x, v + 2); LineTo(x, v + 2); }
 
+/* Window x of the left and right edge of the caret's text column. */
+static void CaretColumn(int *l, int *r) {
+  int i = cellStory ? -1 : FindLine(caret);
+  if (i >= 0) ColSpan(&lay.lines[i], l, r);
+  else { gx_sect s; PageSect(CurPage(), &s); *l = 4 + Px(s.ml); *r = *l + Px(gx_sect_colwidth(&s)); }
+}
+
 static void DrawRuler(void) {
-  Rect r; int k; char t[8]; const gx_eff *e;
+  Rect r; int k, tl, tr; char t[8]; const gx_eff *e;
   if (!topPad || !Editable()) return;
+  CaretColumn(&tl, &tr);
   SetRect(&r, orgX, orgY, orgX + 640, orgY + RULER_H); EraseRect(&r);
   MoveTo(orgX, orgY + RULER_H - 1); LineTo(orgX + 640, orgY + RULER_H - 1);
   UseFont(0, 0); SetTextFace(0);
   for (k = 0; ; k++) {
-    int x = 4 + (int)((long)k * 9 * zoom / 100);
-    if (x > DOCW - 8) break;
+    int x = tl + (int)((long)k * 9 * zoom / 100);
+    if (x > tr) break;
     MoveTo(x, orgY + RULER_H - 2); LineTo(x, orgY + RULER_H - (k % 8 == 0 ? 7 : k % 4 == 0 ? 5 : 3));
     if (k && k % 8 == 0) { int n = sprintf(t, "%d", k / 8); MoveTo(x - 3, orgY + 8); DrawText((Pointer)t, n); }
   }
   e = EffAt(ES(), caret);
   if (!cellStory) {
-    Tri(4 + (e->indent_l + e->indent_first) / 8, orgY + 1);
-    Tri(4 + e->indent_l / 8, orgY + RULER_H - 5);
-    Tri(DOCW - 8 - e->indent_r / 8, orgY + RULER_H - 5);
+    Tri(tl + (e->indent_l + e->indent_first) / 8, orgY + 1);
+    Tri(tl + e->indent_l / 8, orgY + RULER_H - 5);
+    Tri(tr - e->indent_r / 8, orgY + RULER_H - 5);
+  }
+}
+
+static void DrawPage(gx_u32 k, const Rect *vis) {
+  Rect pr, box; int f;
+  pr.v1 = (int)(pages.p[k].y / 8) + topPad; pr.v2 = pr.v1 + (int)(pages.p[k].h / 8);
+  pr.h1 = 3; pr.h2 = 5 + (int)(pages.p[k].w / 8);
+  if (pr.v2 < vis->v1 || pr.v1 > vis->v2) return;
+  FrameRect(&pr);
+  for (f = 0; f < 2; f++) {
+    gx_story *st = gx_common_find_story(&doc->c, HFStory(k, f));
+    int editing = cellStory && !cellTab && (gx_u32)hfPage == k && hfFoot == f;
+    if (!st && !editing) continue;
+    if (!HFBox(k, f, &box)) continue;
+    SetField(k);
+    if (st) DrawCell(st, &box);
+    if (editing) { int x; for (x = box.h1; x < box.h2; x += 8) { MoveTo(x, f ? box.v1 - 1 : box.v2); Line(4, 0); } }
   }
 }
 
@@ -993,11 +1143,12 @@ static void DrawContents(void) {
   caretShown = 0; curFont = -1;
   orgX = r.h1; orgY = r.v1;
   if (!doc || !haveLay || docTextIsMessage) { DrawMessage(&r); return; }
+  for (i = 0; i < pages.n; i++) DrawPage(i, &r);
   for (i = 0; i < lay.nlines; i++) {
     const gx_line *ln = &lay.lines[i];
     int top = (int)(ln->y / 8) + topPad, bot = top + (int)(ln->height / 8) + 1;
-    if (bot < r.v1) continue;
-    if (top > r.v2) break;
+    if (bot < r.v1 || top > r.v2) continue;          /* columns: a later line can be higher up */
+    SetField(ln->page);
     DrawLine(ln);
   }
   if (lay.nlines) {
@@ -1035,15 +1186,28 @@ static void CloseDocWindow(void) {
 /* ---- menus --------------------------------------------------------------------------------- */
 
 static void InitMenus(void) {
-  InsertMenu(NewMenu(">> View \\N11\r"
-                     "--Ruler\\N380*Rr\r" "--Full Screen\\N381V\r"
-                     "--100%\\N382\r" "--150%\\N383\r" "--200%\\N384\r"
+  InsertMenu(NewMenu(">> Head\\N13\r"
+                     "--Edit Header\\N400\r" "--Edit Footer\\N401\r" "--Close Header/Footer\\N402V\r"
+                     "--Page Number\\N403\r" "--Number Format...\\N412\r" "--Position...\\N411V\r"
+                     "--Remove Header\\N404\r" "--Remove Footer\\N405V\r"
+                     "--Different First Page\\N406\r" "--Different Odd & Even\\N407\r" "--Link to Previous\\N408\r"
+                     "--Previous Section\\N409\r" "--Next Section\\N410\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">> Insert \\N10\r"
+  InsertMenu(NewMenu(">> Page\\N12\r"
+                     "--Margins...\\N420V\r" "--Portrait\\N421\r" "--Landscape\\N422V\r"
+                     "--Letter\\N423\r" "--Legal\\N424\r" "--A4\\N425V\r"
+                     "--One Column\\N426\r" "--Two Columns\\N427\r" "--Three Columns\\N428V\r"
+                     "--Section Break\\N429\r" "--Column Break\\N430\r"
+                     ".\r"), 0);
+  InsertMenu(NewMenu(">> View\\N11\r"
+                     "--Ruler\\N380*Rr\r" "--Full Screen\\N381V\r"
+                     "--100%\\N382\r" "--150%\\N383\r" "--200%\\N384\r" "--Page Width\\N385\r"
+                     ".\r"), 0);
+  InsertMenu(NewMenu(">> Insert\\N10\r"
                      "--Page Break\\N313\r" "--Footnote...\\N390\r" "--Edit Footnote...\\N391V\r" "--Symbol...\\N392V\r"
                      "--Border\\N393\r" "--Shade Gray\\N394\r" "--Shade Yellow\\N395\r" "--No Shading\\N396\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">>  Table \\N9\r"
+  InsertMenu(NewMenu(">> Table\\N9\r"
                      "--Insert Table...\\N360V\r"
                      "--Row Above\\N361\r"
                      "--Row Below\\N362\r"
@@ -1060,7 +1224,7 @@ static void InitMenus(void) {
                      "--Shorter Row\\N373\r"
                      "--AutoFit Columns\\N374\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">>  Color \\N8\r"
+  InsertMenu(NewMenu(">> Color\\N8\r"
                      "--Black\\N350\r"
                      "--Red\\N351\r"
                      "--Blue\\N352\r"
@@ -1071,7 +1235,7 @@ static void InitMenus(void) {
                      "--Mark Green\\N357\r"
                      "--Mark Pink\\N358\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">>  Styles \\N7\r"
+  InsertMenu(NewMenu(">> Styles\\N7\r"
                      "--Normal\\N320\r"
                      "--Heading 1\\N321\r"
                      "--Heading 2\\N322\r"
@@ -1079,7 +1243,7 @@ static void InitMenus(void) {
                      "--Strong\\N324\r"
                      "--Emphasis\\N325\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">>  Paragraph \\N6\r"
+  InsertMenu(NewMenu(">> Para\\N6\r"
                      "--Increase Indent\\N300*]}\r"
                      "--Decrease Indent\\N301*[{\r"
                      "--Single Spacing\\N302\r"
@@ -1092,7 +1256,7 @@ static void InitMenus(void) {
                      "--lowercase\\N316\r"
                      "--Title Case\\N317\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">>  Font \\N5\r"
+  InsertMenu(NewMenu(">> Font\\N5\r"
                      "--Shaston\\N280*11\r"
                      "--Geneva\\N281*22\r"
                      "--Helvetica\\N282*33\r"
@@ -1108,7 +1272,7 @@ static void InitMenus(void) {
                      "--Bigger\\N296*+=\r"
                      "--Smaller\\N297*-_\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">>  Style \\N4\r"
+  InsertMenu(NewMenu(">> Style\\N4\r"
                      "--Bold\\N270*Bb\r"
                      "--Italic\\N271*Ii\r"
                      "--Underline\\N272*Uu\r"
@@ -1123,7 +1287,7 @@ static void InitMenus(void) {
                      "--Copy Format\\N318\r"
                      "--Paste Format\\N319\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">> Edit \\N3\r"
+  InsertMenu(NewMenu(">> Edit\\N3\r"
                      "--Undo\\N265*Zz\r"
                      "--Redo\\N264V*Yy\r"
                      "--Cut\\N251*Xx\r"
@@ -1136,7 +1300,7 @@ static void InitMenus(void) {
                      "--Replace All...\\N312*Hh\r"
                      "--Word Count\\N314\r"
                                           ".\r"), 0);
-  InsertMenu(NewMenu(">>  File \\N2\r"
+  InsertMenu(NewMenu(">> File\\N2\r"
                      "--New\\N263*Nn\r"
                      "--Open...\\N259*Oo\r"
                      "--Open Sample\\N258\r"
@@ -1222,7 +1386,7 @@ static void DoClearFormat(void) {         /* Plain: drop face, font and size */
 /* Apply a property (or, with style >= 0, a paragraph style) to every paragraph the selection touches. */
 static void ForPars(gx_u8 id, const void *val, gx_u32 n, int style) {
   gx_u32 lo = SelLo(), hi = SelHi(), off, st, pi; gx_story *story = ES(); int done1 = 0;
-  if (!Editable() || cellStory) return;
+  if (!Editable() || (cellStory && cellTab)) return;
   off = lo;
   do {
     pi = gx_story_par_index(story, off, &st);
@@ -1284,14 +1448,16 @@ static void DoList(int kind) {            /* toggle bullets or numbering on the 
 
 static int askMax = FIND_MAX;
 
+static void CaretColumn(int *l, int *r);
 static void RulerClick(int x, unsigned mods) {
   const gx_eff *e; long eighths;
   if (cellStory) { SysBeep(); return; }
   e = EffAt(ES(), caret);
-  eighths = (long)((x - 4) / 9) * 72;                        /* to the nearest mark: nine points */
+  { int tl, tr; CaretColumn(&tl, &tr); eighths = (long)((x - tl) / 9) * 72; }                        /* to the nearest mark: nine points */
   if (eighths < 0) eighths = 0;
   if (mods & 0x0200) {                                       /* shift: right indent, measured from the right */
-    long right = (long)((DOCW - 8 - x) / 9) * 72;
+    int tl, tr; long right;
+    CaretColumn(&tl, &tr); right = (long)((tr - x) / 9) * 72;
     ParWord(GP_INDENT_R, right > 0 ? (int)right : 0);
   } else if (mods & 0x0800) ParWord(GP_INDENT_FIRST, (int)(eighths - e->indent_l));
   else ParWord(GP_INDENT_L, (int)eighths);
@@ -1475,7 +1641,7 @@ static void InsertTable(void) {
 
 /* keep a table inside the page after a column was added */
 static void FitColumns(gx_table *t) {
-  gx_u32 k, sum = 0, avail = (gx_u32)(doc->sect.pagew - doc->sect.ml - doc->sect.mr);
+  gx_u32 k, sum = 0, avail = (gx_u32)gx_sect_colwidth(&doc->sect);
   for (k = 0; k < t->cols; k++) sum += t->colw[k];
   if (sum > avail) for (k = 0; k < t->cols; k++) t->colw[k] = (gx_u16)((gx_u32)t->colw[k] * avail / sum);
 }
@@ -1763,6 +1929,227 @@ static void ShowDocument(void) {            /* a fresh window each time, so scro
   if (docWindow) { StartDrawing(docWindow); DrawContents(); }
 }
 
+/* ---- page setup, sections, headers and footers ------------------------------------------- */
+
+static void Repaint(void) { StartDrawing(docWindow); DrawContents(); }
+
+/* Open the header (or footer) of a page for typing, making it if there is none yet. */
+static void EditHF(gx_u32 page, int footer) {
+  gx_sect s; gx_u32 oid; gx_story *st; int v; Rect b;
+  if (!Editable() || page >= pages.n) return;
+  if (cellStory) ExitCell();
+  CaretOff();
+  PageSect(page, &s); v = gx_page_variant(&s, &pages.p[page]);
+  oid = gx_sect_story(doc, pages.p[page].sect, footer, v);
+  st = oid ? gx_common_find_story(&doc->c, oid) : gx_sect_make_story(doc, pages.p[page].sect, footer, v);
+  if (!st) { SysBeep(); return; }
+  bodyCaret = caret;
+  cellStory = st; cellTab = NULL; hfPage = (int)page; hfFoot = footer;
+  anchor = caret = CaretMax();
+  InvalFace();
+  StartDrawing(docWindow);
+  if (EditBox(&b)) {                               /* bring it into view */
+    Rect vis; GetPortRect(&vis);
+    if (b.v1 < vis.v1 + topPad || b.v2 > vis.v2) {
+      int y = b.v1 - topPad - (footer ? vis.v2 - vis.v1 - 30 : 4);
+      SetContentOrigin(vis.h1, y < 0 ? 0 : y, docWindow);
+    }
+  }
+  Repaint();
+}
+
+static void CloseHF(void) {
+  if (!cellStory || cellTab) { SysBeep(); return; }
+  ExitCell(); EnsureCaretVisible(); Repaint();
+}
+
+/* The section the caret (or the header being edited) belongs to. */
+static gx_u32 CurSect(void) { return pages.n ? pages.p[CurPage()].sect : 0; }
+
+static void PageNumber(void) {
+  static const gx_u8 field[3] = { GFD_PAGE, 0, 0 };
+  int was = cellStory && !cellTab;
+  if (!Editable()) return;
+  if (!was) EditHF(CurPage(), 1);                  /* from the body it goes into the footer */
+  if (!cellStory) return;
+  CaretOff();
+  if (gx_story_insert_marker(cellStory, caret, GM_FIELD, field, 3) == GX_OK) { caret++; anchor = caret; }
+  RefreshAll();
+  if (!was) CloseHF();
+}
+
+static void RemoveHF(int footer) {
+  int v; gx_u32 k; gx_sect s;
+  if (!Editable()) return;
+  if (cellStory && !cellTab) ExitCell();
+  for (v = GH_MAIN; v <= GH_EVEN; v++) {
+    for (k = CurSect(); ; k--) {                   /* a linked header is removed where it is defined */
+      gx_u32 own;
+      gx_sect_get(doc, k, &s);
+      own = v == GH_FIRST ? (footer ? s.first_footer : s.first_header) : v == GH_EVEN ? (footer ? s.even_footer : s.even_header) : (footer ? s.footer_oid : s.header_oid);
+      if (own) { gx_sect_drop_story(doc, k, footer, v); break; }
+      if (!k) break;
+    }
+  }
+  RefreshAll();
+}
+
+/* Different first page, different odd and even pages: for the whole document. */
+static void ToggleSectFlag(int flag) {
+  gx_u32 k, n; gx_sect s; int on;
+  if (!Editable()) return;
+  if (cellStory && !cellTab) ExitCell();
+  gx_sect_get(doc, 0, &s); on = !(s.flags & flag);
+  n = gx_sect_count(doc);
+  for (k = 0; k < n; k++) {
+    gx_sect_get(doc, k, &s);
+    s.flags = (gx_u8)(on ? s.flags | flag : s.flags & ~flag);
+    gx_sect_put(doc, k, &s);
+  }
+  RefreshAll();
+}
+
+/* Link to previous: a section either shows the header before it or has its own copy. */
+static void LinkPrevious(void) {
+  gx_u32 sect; gx_sect s; int footer, v; gx_u32 own, page;
+  if (!cellStory || cellTab) { Ask("Edit a header or footer first.", "OK", NULL); return; }
+  page = (gx_u32)hfPage; footer = hfFoot; sect = pages.p[page].sect;
+  if (!sect) { Ask("The first section has nothing to link to.", "OK", NULL); return; }
+  PageSect(page, &s); v = gx_page_variant(&s, &pages.p[page]);
+  own = v == GH_FIRST ? (footer ? s.first_footer : s.first_header) : v == GH_EVEN ? (footer ? s.even_footer : s.even_header) : (footer ? s.footer_oid : s.header_oid);
+  if (own) {
+    if (Ask("Link to the previous section? This section's text is dropped.", "Link", "Cancel") != 1) return;
+    ExitCell(); gx_sect_drop_story(doc, sect, footer, v);
+  } else {
+    ExitCell(); gx_sect_unlink(doc, sect, footer, v);
+  }
+  RefreshAll(); EditHF(page, footer);
+}
+
+static void GoSection(int dir) {
+  gx_u32 k, sect = CurSect(); int foot = hfFoot, hf = cellStory && !cellTab;
+  if (!Editable() || (dir < 0 ? sect == 0 : sect + 1 >= gx_sect_count(doc))) { SysBeep(); return; }
+  sect += dir;
+  for (k = 0; k < pages.n; k++) if (pages.p[k].sect == sect) break;
+  if (k >= pages.n) return;
+  if (hf) { EditHF(k, foot); return; }
+  if (cellStory) ExitCell();
+  { gx_u32 i; for (i = 0; i < lay.nlines; i++) if (lay.lines[i].page == k) { SetCaret(lay.lines[i].start, 0); break; } }
+  EnsureCaretVisible(); Repaint();
+}
+
+/* Numbers typed as inches ("1", "0.75", ".5"), returned in eighth-points. Returns how many were read. */
+static int ReadInches(const char *p, gx_u16 *out, int max) {
+  int n = 0;
+  while (n < max) {
+    long whole = 0, frac = 0, scale = 1; int any = 0;
+    while (*p == ' ' || *p == ',') p++;
+    while (*p >= '0' && *p <= '9' && whole < 1000) { whole = whole * 10 + (*p++ - '0'); any = 1; }
+    if (*p == '.') for (p++; *p >= '0' && *p <= '9'; p++) { if (scale < 1000) { frac = frac * 10 + (*p - '0'); scale *= 10; } any = 1; }
+    if (!any || whole > 22) break;
+    out[n++] = (gx_u16)(whole * 576 + frac * 576 / scale);
+  }
+  return n;
+}
+static void WriteInches(char *out, gx_u16 v) {
+  sprintf(out, "%u.%02u", (unsigned)(v / 576), (unsigned)(((long)(v % 576) * 100 + 288) / 576));
+}
+
+static int PutPageSetup(gx_u32 sect, gx_sect *s) {   /* keep some room for text */
+  if ((gx_u32)s->ml + s->mr + 576 > s->pagew || (gx_u32)s->mt + s->mb + 576 > s->pageh) { Ask("Those margins leave no room for text.", "OK", NULL); return 0; }
+  gx_sect_put(doc, sect, s);
+  if (cellStory) ExitCell();
+  RefreshAll();
+  return 1;
+}
+
+static void DoMargins(void) {
+  static char t[FIND_MAX + 1]; gx_sect s; gx_u16 v[4]; char a[12], b[12], c[12], d[12]; gx_u32 sect = CurSect();
+  if (!Editable()) return;
+  gx_sect_get(doc, sect, &s);
+  WriteInches(a, s.mt); WriteInches(b, s.mb); WriteInches(c, s.ml); WriteInches(d, s.mr);
+  sprintf(t, "%s %s %s %s", a, b, c, d);
+  if (!AskText("Margins (in): top bottom left right", t)) return;
+  if (ReadInches(t, v, 4) != 4) { SysBeep(); return; }
+  s.mt = v[0]; s.mb = v[1]; s.ml = v[2]; s.mr = v[3];
+  PutPageSetup(sect, &s);
+}
+
+static void DoOrientation(int landscape) {
+  gx_sect s; gx_u32 sect = CurSect(); gx_u16 t;
+  if (!Editable()) return;
+  gx_sect_get(doc, sect, &s);
+  if ((s.pagew > s.pageh) == landscape) return;
+  t = s.pagew; s.pagew = s.pageh; s.pageh = t;
+  PutPageSetup(sect, &s);
+}
+
+static void DoPaper(int which) {                     /* Letter, Legal, A4 in eighth-points */
+  static const gx_u16 pw[3] = { 4896, 4896, 4762 }, ph[3] = { 6336, 8064, 6735 };
+  gx_sect s; gx_u32 sect = CurSect(); int wide;
+  if (!Editable()) return;
+  gx_sect_get(doc, sect, &s);
+  wide = s.pagew > s.pageh;
+  s.pagew = wide ? ph[which] : pw[which]; s.pageh = wide ? pw[which] : ph[which];
+  PutPageSetup(sect, &s);
+}
+
+static void DoColumns(int n) {
+  gx_sect s; gx_u32 sect = CurSect();
+  if (!Editable()) return;
+  gx_sect_get(doc, sect, &s);
+  s.columns = (gx_u8)n; if (!s.gap) s.gap = 288;
+  PutPageSetup(sect, &s);
+}
+
+static void DoSectionBreak(void) {
+  gx_u32 at;
+  if (!Editable() || cellStory) { SysBeep(); return; }
+  DeleteSelection();
+  CaretOff(); at = caret;
+  if (gx_sect_break(doc, at) == GX_OK) { caret = anchor = at + 1; RefreshAll(); EnsureCaretVisible(); Repaint(); }
+  else SysBeep();
+}
+
+static void DoColumnBreak(void) { gx_u8 b = GM_COLBREAK; if (Editable() && !cellStory) InsertBytes(&b, 1); else SysBeep(); }
+
+static void DoHFPosition(void) {
+  static char t[FIND_MAX + 1]; gx_sect s; gx_u16 v[2]; char a[12], b[12]; gx_u32 sect = CurSect();
+  if (!Editable()) return;
+  gx_sect_get(doc, sect, &s);
+  WriteInches(a, s.head_top ? s.head_top : 288); WriteInches(b, s.foot_bottom ? s.foot_bottom : 288);
+  sprintf(t, "%s %s", a, b);
+  if (!AskText("From edge (in): header footer", t)) return;
+  if (ReadInches(t, v, 2) != 2) { SysBeep(); return; }
+  s.head_top = v[0]; s.foot_bottom = v[1];
+  gx_sect_put(doc, sect, &s);
+  RefreshAll();
+}
+
+static void DoNumberFormat(void) {
+  static const char codes[] = "1aAiI";
+  static char t[FIND_MAX + 1]; gx_sect s; gx_u32 sect = CurSect(); const char *p, *f; unsigned start = 0;
+  if (!Editable()) return;
+  gx_sect_get(doc, sect, &s);
+  sprintf(t, "%c %u", codes[s.num_format <= 4 ? s.num_format : 0], (unsigned)s.num_start);
+  if (!AskText("Format 1 a A i I, start (0: go on)", t)) return;
+  f = t[0] ? strchr(codes, t[0]) : NULL;
+  if (!f) { SysBeep(); return; }
+  for (p = t + 1; *p == ' '; p++) ;
+  while (*p >= '0' && *p <= '9' && start < 3000) start = start * 10 + (*p++ - '0');
+  s.num_format = (gx_u8)(f - codes); s.num_start = (gx_u16)start;
+  gx_sect_put(doc, sect, &s);
+  RefreshAll();
+}
+
+static void PageWidth(void) {
+  gx_sect s; int pw;
+  if (!Editable()) return;
+  PageSect(CurPage(), &s);
+  pw = s.pagew / 8 + 8;
+  Rezoom((int)(590L * 100 / pw));
+}
+
 static void HandleMenu(int item) {
   int menu = (int)(lastEvent.wmTaskData >> 16);   /* read now: the save dialog reuses lastEvent */
   if (item >= tab_Insert && item <= tab_AutoFit) { TableCommand(item); HiliteMenu(0, menu); return; }
@@ -1770,6 +2157,26 @@ static void HandleMenu(int item) {
     case 306:        DoList(GL_BULLET); break;
     case 307:        DoList(GL_NUMBER); break;
     case 313:        DoPageBreak(); break;
+    case 385:        PageWidth(); break;
+    case 400:        EditHF(CurPage(), 0); break;
+    case 401:        EditHF(CurPage(), 1); break;
+    case 402:        CloseHF(); break;
+    case 403:        PageNumber(); break;
+    case 404:        RemoveHF(0); break;
+    case 405:        RemoveHF(1); break;
+    case 406:        ToggleSectFlag(GSF_FIRST_DIFFERENT); break;
+    case 407:        ToggleSectFlag(GSF_ODD_EVEN); break;
+    case 408:        LinkPrevious(); break;
+    case 409:        GoSection(-1); break;
+    case 410:        GoSection(1); break;
+    case 411:        DoHFPosition(); break;
+    case 412:        DoNumberFormat(); break;
+    case 420:        DoMargins(); break;
+    case 421: case 422: DoOrientation(item - 421); break;
+    case 423: case 424: case 425: DoPaper(item - 423); break;
+    case 426: case 427: case 428: DoColumns(item - 425); break;
+    case 429:        DoSectionBreak(); break;
+    case 430:        DoColumnBreak(); break;
     case 314:        DoWordCount(); break;
     case 315: case 316: case 317: DoCase(item - 315); break;
     case 318:        CopyFormat(); break;
