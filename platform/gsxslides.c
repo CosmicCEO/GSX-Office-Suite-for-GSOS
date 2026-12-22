@@ -3069,7 +3069,7 @@ static void Undo(int redo) {
 }
 
 static void InitMenus(void) {
-  InsertMenu(NewMenu(">>Transitions\\N10\r"
+  InsertMenu(NewMenu(">> Transitions\\N10\r"
                      "--None\\N310\r"
                      "--Cut\\N311\r"
                      "--Fade\\N312\r"
