@@ -327,6 +327,7 @@ static void Mix(int a, int b) {
   SetPenPat((Pointer)pat);
 }
 
+static int plainCell = 0;                   /* text in a filled table cell goes straight on the fill */
 static int onBg = 0, onDark = 0;            /* what is behind the slide being drawn: not white; dark */
 
 static int DarkIndex(int c) {
@@ -369,16 +370,16 @@ static void PaintBackground(const gx_slide *s, const Rect *dst) {
 static void SRun(const char *buf, int n, gx_u8 face, int fg, int bg) {
   Point a, b; Rect r; static FontInfoRecord fi;
   if (!onBg) { DrawRun(buf, n, face, fg, bg); return; }
-  if ((fg != 0 && !onDark) || bg != 15) {          /* a coloured run on a tinted slide: on its own white patch */
+  if ((!onDark && !plainCell) || bg != 15) {        /* black text is unreadable on a dither: a light tinted slide gives each run a white patch */
     GetPen(&a); GetFontInfo(&fi);
     SetRect(&r, a.h, a.v - fi.ascent, a.h + TextW(buf, n), a.v + fi.descent);
     SetSolidPenPat(15); PaintRect(&r); SetSolidPenPat(0);
     DrawRun(buf, n, face, fg, bg);
     return;
   }
-  SetTextMode(modeForeCopy); SetForeColor(onDark ? 3 : 0);
+  SetTextMode(modeForeCopy);
+  SetForeColor(onDark ? 3 : 0);
   SetSolidPenPat(onDark ? 15 : 0);                 /* underline and strike */
-  GetPen(&a);
   DrawRun(buf, n, face, 0, 15);
   if (onDark && fg != 0 && fg != 15) {
     GetPen(&b); GetFontInfo(&fi);
@@ -439,7 +440,7 @@ static void DrawTable(const gx_box *b, const gx_story *st, const Rect *r) {
     if (ln->covered) continue;
     gx_dtab_look(&dt, ln->row, ln->col, &fill, &bold);
     f = QDColor(fill, -1);
-    if (f >= 0) { PenColor(f); PaintRect(&ln->r); SetSolidPenPat(0); onDark = DarkIndex(f); onBg = f != 15; } else { onDark = wasDark; onBg = wasBg; }
+    if (f >= 0) { PenColor(f); PaintRect(&ln->r); SetSolidPenPat(0); onDark = DarkIndex(f); onBg = f != 15; plainCell = 1; } else { onDark = wasDark; onBg = wasBg; }
     UseFont(0, 0); SetTextFace(bold ? GF_BOLD : 0);
     for (i = ln->start, n = 0, w = ln->x; i < ln->end && n < 127; i++) {          /* what fits in the cell */
       gx_u8 c = st->text[i];
@@ -449,6 +450,7 @@ static void DrawTable(const gx_box *b, const gx_story *st, const Rect *r) {
     }
     if (n) { MoveTo(ln->x, ln->y); SRun(buf, n, bold ? GF_BOLD : 0, 0, 15); }
     SetTextFace(0);
+    plainCell = 0;
     SetSolidPenPat(wasDark ? 15 : 0);
     if (x->borders & GX_EDGE_TOP) { MoveTo(ln->r.h1, ln->r.v1); LineTo(ln->r.h2, ln->r.v1); }
     if (x->borders & GX_EDGE_BOTTOM) { MoveTo(ln->r.h1, ln->r.v2); LineTo(ln->r.h2, ln->r.v2); }
@@ -614,6 +616,7 @@ static void DrawBoxAt(const gx_box *b, const Rect *dst, int mini) {
   if (!GX_BOX_HAS_STORY(b->kind)) { if (b->kind != GB_IMAGE) DrawShape(b, &r); return; }
   if (!(st = gx_deck_box_story(deck, b))) return;
   if (!mini) { DrawBoxText(b, st, &r); return; }
+  if (b->kind == GB_TABLE) { SetSolidPenPat(onDark ? 15 : 0); FrameRect(&r); MoveTo(r.h1, (r.v1 + r.v2) / 2); LineTo(r.h2 - 1, (r.v1 + r.v2) / 2); MoveTo((r.h1 + r.h2) / 2, r.v1); LineTo((r.h1 + r.h2) / 2, r.v2 - 1); SetSolidPenPat(0); return; }
   if (b->role == GR_TITLE) {                  /* a thumbnail: the title in the system font, the rest as rules */
     static char t[40]; int n = 0, w = 0; gx_u32 i;
     UseFont(0, 0);
@@ -2590,7 +2593,7 @@ static const char *const faces[] = { ":-)", ":-(", ";-)", ":-D", ":-P", ":-O", "
 #define SYM_COLS 16
 static void SymbolContents(void) {
   int i; char c;
-  for (i = 0; i < 128; i++) { c = (char)(128 + i); MoveTo(12 + (i % SYM_COLS) * 22, 14 + (i / SYM_COLS) * 12); DrawChar(c); }
+  for (i = 0; i <= 0xD8 - 128; i++) { c = (char)(128 + i);          /* Geneva has no glyphs past here */ MoveTo(12 + (i % SYM_COLS) * 22, 14 + (i / SYM_COLS) * 12); DrawChar(c); }
   for (i = 0; i < 8; i++) { MoveTo(12 + i * 44, 114); DrawText((Pointer)faces[i], (int)strlen(faces[i])); }
 }
 static void Symbol(void) {
@@ -2610,7 +2613,7 @@ static void Symbol(void) {
   }
   PopClose(win);
   RedrawWindow();
-  if (got >= 0 && got < 256) { one = (gx_u8)got; InsertHere(&one, 1); }
+  if (got >= 0 && got <= 0xD8) { one = (gx_u8)got; InsertHere(&one, 1); }
   else if (face >= 0) InsertHere((const gx_u8 *)faces[face], (gx_u32)strlen(faces[face]));
 }
 
@@ -2709,7 +2712,7 @@ static void TableCommand(int item) {
       w = (long)b->w * dt.colw[c0] / sum;
       nfld = 0;
       FormField("Column width (inches)", NULL, 0, 0, NULL); ShowInches(w, fld[0].s);
-      FormField("Row height (inches, 0: one line)", NULL, 0, 0, NULL); ShowInches(dt.rowh[r0], fld[1].s);
+      FormField("Row height (inches)", NULL, 0, 0, NULL); ShowInches(dt.rowh[r0], fld[1].s);
       if (!RunForm()) return;
       Mark(); b = TableBox(0, 0, 0, 0); gx_dtab_get(deck, b, &dt);
       { long nw = Inches(fld[0].s), total;
@@ -2818,7 +2821,7 @@ static void Timing(void) {
   s = &deck->slides[cur]; t = s->tran;
   nfld = 0;
   FormField("Duration (seconds)", NULL, 0, 0, NULL); ShowHundredths((t.duration_ms ? t.duration_ms : 500) / 10, fld[0].s);
-  FormField("Advance on mouse click", noYes, 2, !gx_props_u8(&s->p, SL_NOCLICK, 0), NULL);
+  FormField("Advance on click", noYes, 2, !gx_props_u8(&s->p, SL_NOCLICK, 0), NULL);
   FormField("Advance after a time", noYes, 2, t.advance, NULL);
   FormField("  seconds", NULL, 0, 0, NULL); ShowHundredths(t.delay_ms / 10, fld[3].s);
   if (!RunForm()) return;
