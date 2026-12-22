@@ -1745,11 +1745,11 @@ static void MoveLine(int delta, const gx_story *st) {
     viewPct = ZoomFor(&stage);
     WrapTable(b, st, &r);
     k = CellOf(caret);
-    want = lines[k].x + SpanW(st->text, lines[k].start, caret);
+    want = lines[k].x + CellSpan(st, lines[k].start, caret, lines[k].bold);
     do k += delta * ncols; while (k >= 0 && k < nlines && lines[k].covered);     /* up and down stay in the column */
     if (k < 0 || k >= nlines) return;
     x = lines[k].x;
-    for (off = lines[k].start; off < lines[k].end; off++) { int w = ByteW(st->text[off]); if (want < x + (w + 1) / 2) break; x += w; }
+    for (off = lines[k].start; off < lines[k].end; off++) { int w = CellCharW(st, off, lines[k].bold); if (want < x + (w + 1) / 2) break; x += w; }
     caret = off;
     return;
   }
@@ -2138,9 +2138,9 @@ static long Hundredths(const char *s) {
   while (places < 2) { v *= 10; places++; }
   return neg ? -v : v;
 }
-static void ShowHundredths(long h, char *out) { sprintf(out, "%ld.%02ld", h / 100, h % 100); }
+static void ShowHundredths(long h, char *out) { if (h < 0) { *out++ = '-'; h = -h; } sprintf(out, "%ld.%02ld", h / 100, h % 100); }
 /* inches <-> deck units (576 to the inch) */
-static void ShowInches(long u, char *out) { ShowHundredths((u * 100L + 288L) / 576L, out); }
+static void ShowInches(long u, char *out) { ShowHundredths((u * 100L + (u < 0 ? -288L : 288L)) / 576L, out); }
 static long Inches(const char *s) { long u = Hundredths(s) * 576L / 100L; return u < 0 ? 0 : u > 30000L ? 30000L : u; }
 
 static const char *const *pickItems;
@@ -2522,10 +2522,6 @@ static void Level(int dir) {
   TextChanged(); RedrawWindow();
 }
 
-static void PutInches(char *out, long v) {      /* eighth-points as inches with two places */
-  long a = v < 0 ? -v : v, h = (a * 100 + 288) / 576;
-  sprintf(out, "%s%ld.%02ld", v < 0 ? "-" : "", h / 100, h % 100);
-}
 static void ParWordAll(gx_u8 id, long v) { gx_u8 b[2]; b[0] = (gx_u8)v; b[1] = (gx_u8)(v >> 8); ParFormat(id, b, 2); }
 static void Paragraph(void) {
   static const char *const align[] = { "Left", "Center", "Right", "Justify" };
@@ -2539,11 +2535,11 @@ static void Paragraph(void) {
   for (i = 4; i > 0 && pct[i] > (int)e.line_pct; i--) ;
   nfld = 0;
   FormField("Alignment", align, 4, e.align, NULL);
-  FormField("Left indent (inches)", NULL, 0, 0, NULL); PutInches(fld[1].s, li);
-  FormField("Right indent (inches)", NULL, 0, 0, NULL); PutInches(fld[2].s, e.indent_r);
-  FormField("First line (inches)", NULL, 0, 0, NULL); PutInches(fld[3].s, e.indent_first);
-  FormField("Space before (inches)", NULL, 0, 0, NULL); PutInches(fld[4].s, e.space_before);
-  FormField("Space after (inches)", NULL, 0, 0, NULL); PutInches(fld[5].s, e.space_after);
+  FormField("Left indent (inches)", NULL, 0, 0, NULL); ShowInches(li, fld[1].s);
+  FormField("Right indent (inches)", NULL, 0, 0, NULL); ShowInches(e.indent_r, fld[2].s);
+  FormField("First line (inches)", NULL, 0, 0, NULL); ShowInches(e.indent_first, fld[3].s);
+  FormField("Space before (inches)", NULL, 0, 0, NULL); ShowInches(e.space_before, fld[4].s);
+  FormField("Space after (inches)", NULL, 0, 0, NULL); ShowInches(e.space_after, fld[5].s);
   FormField("Line spacing", space, 5, i, NULL);
   if (!RunForm()) return;
   { gx_u8 v = (gx_u8)fld[0].v; ParFormat(GP_ALIGN, &v, 1); }
@@ -2568,7 +2564,7 @@ static void Tabs(void) {
   for (i = 0; i < 4; i++) {
     int has = i < (int)e.tabn;
     FormField(names[i * 2], NULL, 0, 0, NULL);
-    if (has) PutInches(fld[i * 2].s, (long)(unsigned)(e.tabs[i * 3] | (e.tabs[i * 3 + 1] << 8)));
+    if (has) ShowInches((long)(unsigned)(e.tabs[i * 3] | (e.tabs[i * 3 + 1] << 8)), fld[i * 2].s);
     FormField(names[i * 2 + 1], kinds, 4, has ? e.tabs[i * 3 + 2] : 0, NULL);
   }
   if (!RunForm()) return;
