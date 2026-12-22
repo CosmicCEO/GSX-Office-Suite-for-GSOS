@@ -8,7 +8,8 @@
  * Sort, find, go to, function menu, manual calculation, show formulas, fonts and sizes.
  * Several sheets, frozen panes, hidden and auto-fitted rows and columns, wrapped text, paste values.
  * Undo and redo of every change (saved copies of the whole document).
- * Not yet: merges.
+ * Merged cells, tables, defined names, validation, advanced filter, remove duplicates, text to columns, the function
+ * library, header and footer text, document properties and options.
  *
  * Written against the ORCA/C 2.3 Toolbox headers; same program shape as gsxview.c. Untested on a device until
  * run in an emulator (see docs/on-device-notes.md for the results so far). */
@@ -107,6 +108,23 @@ static char findText[FIND_MAX + 1], gotoText[FIND_MAX + 1], replText[FIND_MAX + 
 static const char *textPrompt; static char *textBuf;
 
 static gx_hist hist;                   /* undo and redo */
+static int showLines = 1, enterDown = 1;    /* File > Options */
+#define NRECENT 8
+static char recent[NRECENT][14];            /* function names, newest first */
+
+/* Table styles as dithered screen colours: heading row and banded rows or columns. */
+#define NSTYLES 6
+static char *styleName[NSTYLES] = { "Green", "Rose", "Gold", "Blue", "Gray", "Plain" };   /* the first is the default */
+static const int styleHead[NSTYLES] = { 11, 7, 14, 13, 3, 15 }, styleBand[NSTYLES] = { 14, 14, 14, 13, 3, 15 };
+
+/* What a table adds to a cell's own look. */
+static void TableLook(const gx_tbl *t, gx_u32 r, gx_u16 c, int *face, int *bg, int *border) {
+  int s = t->style < NSTYLES ? t->style : 0, f = t->flags;
+  if (r == t->r1) { if (f & GX_TB_HEADER) { *face |= GF_BOLD; *bg = styleHead[s]; *border = 2; } return; }
+  if ((f & GX_TB_TOTAL) && r == t->r2) { *face |= GF_BOLD; *border = 2; return; }
+  if (((f & GX_TB_BANDR) && !((r - t->r1 - 1) & 1)) || ((f & GX_TB_BANDC) && !((c - t->c1) & 1))) *bg = styleBand[s];
+  if (((f & GX_TB_FIRST) && c == t->c1) || ((f & GX_TB_LAST) && c == t->c2)) *face |= GF_BOLD;
+}
 
 /* ---- document ----------------------------------------------------------------------------- */
 
@@ -299,34 +317,38 @@ static void Borders(const Rect *b, int kind) {          /* 1: all round, 2: heav
 }
 
 /* The cell's background: the white inside it takes the colour. */
-static void Fill(const Rect *b, const gx_gcell *cell) {
-  Rect in = *b; int bg;
-  if (!cell || !cell->xf || cell->xf >= grid->nxfs || grid->xfs[cell->xf].bg == GX_NOCOLOR) return;
-  bg = QDColorIn(&grid->c, grid->xfs[cell->xf].bg, 15);
+static void Fill(const Rect *b, int bg) {
+  Rect in = *b;
   if (bg == 15) return;
   InsetRect(&in, 1, 1);
   SetPenMode(modeBIC); Dither(15 - bg); PaintRect(&in); SetPenMode(modeCopy); SetSolidPenPat(0);
 }
 
 static void DrawCell(gx_u32 r, gx_u16 c) {
-  Rect b; char buf[ENTRY_MAX + 2]; int n, w, i, x, face = 0, align = 0; const gx_gcell *cell;
+  Rect b; char buf[ENTRY_MAX + 2]; int n, w, i, x, face, align = 0, bg = 15, border; const gx_gcell *cell; const gx_xf *xf; const gx_tbl *t;
   if (!ColW((int)c) || !RowH((int)r) || Covered(r, c)) return;
   CellRect(r, c, &b);
   EraseRect(&b);
-  FrameRect(&b);
+  if (showLines) FrameRect(&b);
   cell = gx_sheet_cell(sheet, r, c);
-  if (cell && cell->xf && cell->xf < grid->nxfs && grid->xfs[cell->xf].borders) Borders(&b, grid->xfs[cell->xf].borders);
+  xf = &grid->xfs[cell && cell->xf < grid->nxfs ? cell->xf : 0];
+  face = xf->face; border = xf->borders;
+  if (xf->bg != GX_NOCOLOR) bg = QDColorIn(&grid->c, xf->bg, 15);
+  if (sheet->ntables && (t = gx_sheet_table_at(sheet, r, c)) != NULL) {
+    int tb = 15; TableLook(t, r, c, &face, &tb, &border); if (bg == 15) bg = tb;
+  }
+  if (border) Borders(&b, border);
   if (showFormulas && cell && cell->type == GC_FORMULA) { n = EditText(r, c, buf, ENTRY_MAX); align = 1; }
   else n = CellText(r, c, buf, ENTRY_MAX);
-  if (n <= 0) { Fill(&b, cell); return; }
-  if (cell && cell->xf < grid->nxfs) { face = grid->xfs[cell->xf].face; if (!align) align = grid->xfs[cell->xf].halign; }
+  if (n <= 0) { Fill(&b, bg); return; }
+  if (!align) align = xf->halign;
   if (!align) align = IsNumeric(cell) ? 3 : 1;
   CellFont(cell && cell->xf < grid->nxfs ? &grid->xfs[cell->xf] : NULL);
   SetTextFace(face & ~GF_UNDERLINE);
   if (cell && cell->xf < grid->nxfs && (grid->xfs[cell->xf].valign & GX_WRAP) && !IsNumeric(cell)) {
     WrapCell(&b, buf, n, LineH(cell));
     SetTextFace(0); UseFont(0, 0);
-    Fill(&b, cell);
+    Fill(&b, bg);
     return;
   }
   w = 0;
@@ -356,7 +378,7 @@ static void DrawCell(gx_u32 r, gx_u16 c) {
     int fg = QDColorIn(&grid->c, grid->xfs[cell->xf].fg, 0);
     if (fg) { Rect t; SetRect(&t, x, b.v1 + 1, x + w, b.v2 - 1); SetPenMode(modeOR); Dither(fg); PaintRect(&t); SetPenMode(modeCopy); SetSolidPenPat(0); }
   }
-  Fill(&b, cell);
+  Fill(&b, bg);
 }
 
 static void DrawHeaders(void) {
@@ -455,6 +477,14 @@ static void DrawBar(const Rect *vis) {
     char buf[ENTRY_MAX + 2]; int k = EditText(selR, selC, buf, ENTRY_MAX);
     DrawText((Pointer)buf, k);
   }
+  if (!editing && sheet->ndvals) {
+    const gx_dval *v = gx_sheet_dval_at(sheet, selR, selC);
+    const char *p = v ? strstr(v->rule, " ? ") : NULL, *q;
+    if (p) {
+      p += 3; q = strstr(p, " ! ");
+      MoveTo(bar.h1 + 300, bar.v2 - 4); DrawText((Pointer)p, q ? (int)(q - p) : (int)strlen(p));
+    }
+  }
 }
 
 static void DrawContents(void) {
@@ -514,6 +544,13 @@ static void EnsureSelVisible(void) {
   if (nx != vis.h1 || ny != vis.v1) SetContentOrigin(nx, ny, docWindow);
 }
 
+/* Check marks of Table > Header Row .. Banded Columns follow the table under the cursor. */
+static void TableChecks(void) {
+  static const int bit[6] = { GX_TB_HEADER, GX_TB_TOTAL, GX_TB_BANDR, GX_TB_FIRST, GX_TB_LAST, GX_TB_BANDC };
+  const gx_tbl *t = sheet ? gx_sheet_table_at(sheet, selR, selC) : NULL; int i;
+  for (i = 0; i < 6; i++) CheckMItem(t && (t->flags & bit[i]), 555 + i);
+}
+
 static void Select(gx_u32 r, gx_u16 c, int extend) {
   if (!grid) return;
   if (r >= NROWS) r = NROWS - 1;
@@ -525,6 +562,7 @@ static void Select(gx_u32 r, gx_u16 c, int extend) {
   if (!extend) { ancR = r; ancC = c; }
   StartDrawing(docWindow);
   EnsureSelVisible();
+  TableChecks();
   RedrawAll();
 }
 
@@ -540,6 +578,7 @@ static void Changed(void) {
   dirty = 1; editing = 0; entryLen = 0; entry[0] = 0;
   Layout();
   if (docWindow) SetDataSize(DataW(), DataH(), docWindow);
+  TableChecks();
   RedrawAll();
 }
 
@@ -572,14 +611,38 @@ static void Undo(int redo) {
   EnsureSelVisible();
 }
 
+static void Used(const char *name) {
+  int i;
+  for (i = 0; i < NRECENT - 1 && strcmp(recent[i], name); i++) ;
+  for (; i > 0; i--) strcpy(recent[i], recent[i - 1]);
+  strncpy(recent[0], name, sizeof recent[0] - 1);
+}
+/* remember every known function a typed formula calls */
+static void NoteUsed(const char *s) {
+  char name[14]; int n = 0;
+  if (*s != '=') return;
+  for (s++; *s; s++) {
+    if (isalnum((unsigned char)*s)) { if (n < 13) name[n++] = (char)toupper((unsigned char)*s); continue; }
+    name[n] = 0;
+    if (*s == '(' && n && gx_func_known(name)) Used(name);
+    n = 0;
+  }
+}
+static int Notice(const char *msg);
 static void Commit(void) {
+  const gx_dval *v; int good = 1;
   Mark();
   entry[entryLen] = 0;
-  if (gx_grid_set_input(grid, sheet, selR, selC, entry) == 0) dirty = 1;
+  if (gx_grid_set_input(grid, sheet, selR, selC, entry) == 0) { dirty = 1; NoteUsed(entry); }
   else SysBeep();
   Recalc();
+  v = sheet->ndvals ? gx_sheet_dval_at(sheet, selR, selC) : NULL;
+  if (v) { if (manualCalc) gx_grid_recalc(grid); good = gx_grid_dval_ok(grid, sheet, selR, selC); }
   editing = 0; entryLen = 0; entry[0] = 0;
-  RedrawAll();
+  if (good) { RedrawAll(); return; }
+  { static char why[80]; const char *p = strstr(v->rule, " ! ");       /* refused: put the old value back */
+    strcpy(why, p ? p + 3 : "That value is not allowed here.");
+    SysBeep(); Notice(why); Undo(0); Mark(); }
 }
 
 static void BeginEdit(int fromCell) {
@@ -780,17 +843,16 @@ static void DoGrow(int dir) {
   else { for (i = 5; i >= 0 && sizes[i] >= pt; i--) ; if (i >= 0) DoSize(sizes[i]); }
 }
 
-/* Starts (or extends) a formula with "NAME(". */
-static const char *funcName[12] = { "SUM", "AVERAGE", "MIN", "MAX", "COUNT", "IF", "ROUND", "ABS", "VLOOKUP", "LEFT", "LEN", "TODAY" };
-static void InsertFunction(int which) {
-  const char *n = funcName[which];
+/* Puts text at the caret of a formula, starting one if nothing is being typed. */
+static void InsertInFormula(const char *n, int paren) {
+  int k = (int)strlen(n);
   if (!grid || message) return;
   if (!editing) { BeginEdit(0); entry[entryLen++] = '='; entry[entryLen] = 0; entryAt = entryLen; }
-  if (entryLen + (int)strlen(n) + 2 >= ENTRY_MAX) { SysBeep(); return; }
-  { int k = (int)strlen(n);                        /* at the caret */
-    memmove(entry + entryAt + k + 1, entry + entryAt, (size_t)(entryLen - entryAt + 1));
-    memcpy(entry + entryAt, n, (size_t)k); entry[entryAt + k] = '(';
-    entryAt += k + 1; entryLen += k + 1; }
+  if (entryLen + k + 2 >= ENTRY_MAX) { SysBeep(); return; }
+  memmove(entry + entryAt + k + paren, entry + entryAt, (size_t)(entryLen - entryAt + 1));
+  memcpy(entry + entryAt, n, (size_t)k);
+  if (paren) entry[entryAt + k] = '(';
+  entryAt += k + paren; entryLen += k + paren;
   RefreshBar();
 }
 
@@ -798,13 +860,13 @@ static void InsertFunction(int which) {
 
 static void TextContents(void) {
   MoveTo(14, 16); DrawText((Pointer)textPrompt, (int)strlen(textPrompt));
-  { Rect r; SetRect(&r, 12, 24, 308, 40); EraseRect(&r); FrameRect(&r); }
-  MoveTo(16, 36); DrawText((Pointer)textBuf, (int)strlen(textBuf)); DrawChar('_');
+  { Rect r; SetRect(&r, 8, 24, 592, 40); EraseRect(&r); FrameRect(&r); }
+  MoveTo(12, 36); DrawText((Pointer)textBuf, (int)strlen(textBuf)); DrawChar('_');
   MoveTo(14, 58); DrawText((Pointer)"Return: OK    Esc: Cancel", 25);
 }
 
 /* One line of typed text. The old value stays until you type: Delete edits it. Returns 1 for OK. */
-static int AskText(const char *prompt, char *buf) {
+static int AskLine(const char *prompt, char *buf, int max) {
   static ParamList wp; static char title[] = "\pGSX-Grids";
   int result = -1, fresh = 1; GrafPortPtr win;
   textPrompt = prompt; textBuf = buf;
@@ -812,8 +874,8 @@ static int AskText(const char *prompt, char *buf) {
   wp.paramLength = 78;
   wp.wFrameBits  = 0xC0E4;
   wp.wTitle      = (Pointer)title;
-  wp.wDataH = 70; wp.wDataW = 320; wp.wMaxH = 70; wp.wMaxW = 320;
-  wp.wPosition.v1 = 60; wp.wPosition.h1 = 150; wp.wPosition.v2 = 138; wp.wPosition.h2 = 480;
+  wp.wDataH = 70; wp.wDataW = 600; wp.wMaxH = 70; wp.wMaxW = 600;
+  wp.wPosition.v1 = 60; wp.wPosition.h1 = 20; wp.wPosition.v2 = 138; wp.wPosition.h2 = 620;
   wp.wPlane = (GrafPortPtr)topMost;
   win = NewWindow(&wp);
   if (!win) return 0;
@@ -830,7 +892,7 @@ static int AskText(const char *prompt, char *buf) {
       else if (c == 0x1B) result = 0;
       else {
         if (c == 0x7F || c == 0x08) { if (n) buf[n - 1] = 0; }
-        else if (c >= 32 && c < 127) { if (fresh) n = 0; if (n < FIND_MAX) { buf[n] = (char)c; buf[n + 1] = 0; } }
+        else if (c >= 32 && c < 127) { if (fresh) n = 0; if (n < max) { buf[n] = (char)c; buf[n + 1] = 0; } }
         fresh = 0;
         StartDrawing(win); TextContents();
       }
@@ -840,6 +902,8 @@ static int AskText(const char *prompt, char *buf) {
   if (docWindow) StartDrawing(docWindow);
   return result;
 }
+
+static int AskText(const char *prompt, char *buf) { return AskLine(prompt, buf, FIND_MAX); }
 
 /* case-blind "is needle inside hay" */
 static int Holds(const char *hay, const char *needle) {
@@ -1200,11 +1264,576 @@ static void ToggleStrip(int *flag, int item) {  /* formula bar, ruler */
   RedrawAll();
 }
 
+/* ---- choosing from a list --------------------------------------------------------------------- */
+
+#define PICK_MAX 64
+#define PICK_ROWS 12
+static char *pickItem[PICK_MAX];
+static const char *pickTitle;
+static int pickN = 0, pickAt = 0, pickCols = 1, pickRows = 1, pickW = 590;
+
+static void PickCell(int i, Rect *r) {
+  SetRect(r, 5 + (i / pickRows) * pickW, 16 + (i % pickRows) * 11, 5 + (i / pickRows + 1) * pickW, 27 + (i % pickRows) * 11);
+}
+static void PickContents(void) {
+  int i; Rect r;
+  curFont = -1; UseFont(0, 0);
+  MoveTo(8, 11); DrawText((Pointer)pickTitle, (int)strlen(pickTitle));
+  for (i = 0; i < pickN; i++) {
+    int n = (int)strlen(pickItem[i]), room = pickW / 8;
+    PickCell(i, &r); EraseRect(&r);
+    MoveTo(r.h1 + 3, r.v2 - 2); DrawText((Pointer)pickItem[i], n < room ? n : room);
+    if (i == pickAt) InvertRect(&r);
+  }
+}
+/* A list to choose from by arrows, first letter, Return or a click. -1: Esc or the close box. pickItem[] holds it. */
+static int Pick(const char *title, int n) {
+  static ParamList wp; static char name[] = "\pGSX-Grids";
+  int result = -2, i, h; GrafPortPtr win; Rect r;
+  pickTitle = title; pickN = n; pickAt = 0;
+  pickCols = n ? (n + PICK_ROWS - 1) / PICK_ROWS : 1;
+  pickRows = n ? (n + pickCols - 1) / pickCols : 1;
+  pickW = 590 / pickCols;
+  h = 22 + pickRows * 11;
+  memset(&wp, 0, sizeof wp);
+  wp.paramLength = 78;
+  wp.wFrameBits  = 0xC0E4;
+  wp.wTitle      = (Pointer)name;
+  wp.wDataH = h; wp.wDataW = 600; wp.wMaxH = h; wp.wMaxW = 600;
+  wp.wPosition.v1 = 40; wp.wPosition.h1 = 20; wp.wPosition.v2 = 40 + h; wp.wPosition.h2 = 620;
+  wp.wPlane = (GrafPortPtr)topMost;
+  win = NewWindow(&wp);
+  if (!win) return -1;
+  SetContentDraw((VoidProcPtr)PickContents, win);
+  StartDrawing(win); PickContents();
+  while (result == -2) {
+    int ev = TaskMaster(0x076E, &lastEvent), was = pickAt;
+    if (FrontWindow() != win) SelectWindow(win);
+    if (ev == wInGoAway) result = -1;
+    else if (ev == wInSpecial || ev == wInMenuBar) HiliteMenu(0, (int)(lastEvent.wmTaskData >> 16));
+    else if (ev == keyDownEvt || ev == autoKeyEvt) {
+      int c = (int)(lastEvent.message & 0xFF);
+      if (c == 0x0D) result = pickAt;
+      else if (c == 0x1B) result = -1;
+      else if (c == 0x0A && pickAt + 1 < n) pickAt++;
+      else if (c == 0x0B && pickAt > 0) pickAt--;
+      else if (c == 0x15 && pickAt + pickRows < n) pickAt += pickRows;
+      else if (c == 0x08 && pickAt - pickRows >= 0) pickAt -= pickRows;
+      else if (isalpha(c)) for (i = 1; i <= n; i++) if (toupper(pickItem[(was + i) % n][0]) == toupper(c)) { pickAt = (was + i) % n; break; }
+    } else if (ev == wInContent) {
+      Point p = lastEvent.where;
+      StartDrawing(win); GlobalToLocal(&p);
+      for (i = 0; i < n; i++) { PickCell(i, &r); if (p.h >= r.h1 && p.h < r.h2 && p.v >= r.v1 && p.v < r.v2) result = pickAt = i; }
+    }
+    if (pickAt != was && result == -2) { StartDrawing(win); PickCell(was, &r); InvertRect(&r); PickCell(pickAt, &r); InvertRect(&r); }
+  }
+  CloseWindow(win);
+  if (docWindow) StartDrawing(docWindow);
+  return result;
+}
+static int Notice(const char *msg) {
+  static char fine[] = "OK";
+  pickItem[0] = fine;
+  return Pick(msg, 1);
+}
+
+/* ---- function library ------------------------------------------------------------------------- */
+
+static void PickFunction(int cat) {             /* -1: recently used */
+  static char buf[420]; int n = 0, i;
+  static char *title[GX_NCATS] = { "Financial", "Logical", "Text", "Date & Time", "Lookup & Reference", "Math & Trig", "More Functions" };
+  if (!grid || message) return;
+  if (cat < 0) { for (i = 0; i < NRECENT && recent[i][0]; i++) pickItem[n++] = recent[i]; }
+  else {
+    char *p = buf; strncpy(buf, gx_func_category(cat), sizeof buf - 1);
+    while (p && *p && n < PICK_MAX) { pickItem[n++] = p; p = strchr(p, ','); if (p) *p++ = 0; }
+  }
+  if (!n) { Notice("No functions used yet."); return; }
+  i = Pick(cat < 0 ? "Recently Used" : title[cat], n);
+  if (i < 0) return;
+  { static char chosen[16]; strncpy(chosen, pickItem[i], 15); Used(chosen); InsertInFormula(chosen, 1); }
+}
+
+/* ---- blocks ------------------------------------------------------------------------------------ */
+
+typedef struct { gx_u32 r1, r2; gx_u16 c1, c2; } Block;
+static int Filled(int r, int c) {
+  const gx_gcell *x;
+  if (r < 0 || r >= NROWS || c < 0 || c >= NCOLS) return 0;
+  x = gx_sheet_cell(sheet, (gx_u32)r, (gx_u16)c);
+  return x && x->type != GC_BLANK;
+}
+/* The selection, or for a single cell the table it is in (without its total row), or the data around it. */
+static Block DataBlock(void) {
+  Block b; int grow = 1, r, c; const gx_tbl *t;
+  b.r1 = R1(); b.r2 = R2(); b.c1 = C1(); b.c2 = C2();
+  if (b.r1 != b.r2 || b.c1 != b.c2) return b;
+  if ((t = gx_sheet_table_at(sheet, selR, selC)) != NULL) {
+    b.r1 = t->r1; b.c1 = t->c1; b.c2 = t->c2; b.r2 = t->r2 - ((t->flags & GX_TB_TOTAL) ? 1 : 0);
+    return b;
+  }
+  while (grow) {
+    grow = 0;
+    for (r = (int)b.r1; r <= (int)b.r2; r++) {
+      if (b.c1 && Filled(r, b.c1 - 1)) { b.c1--; grow = 1; }
+      if (b.c2 + 1 < NCOLS && Filled(r, b.c2 + 1)) { b.c2++; grow = 1; }
+    }
+    for (c = (int)b.c1; c <= (int)b.c2; c++) {
+      if (b.r1 && Filled((int)b.r1 - 1, c)) { b.r1--; grow = 1; }
+      if (b.r2 + 1 < NROWS && Filled((int)b.r2 + 1, c)) { b.r2++; grow = 1; }
+    }
+  }
+  return b;
+}
+static void BlockText(char *out, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2) {
+  gx_wbuf w;
+  gx_wb_init(&w);
+  gx_grid_cell_ref(&w, r1, c1); gx_wb_u8(&w, ':'); gx_grid_cell_ref(&w, r2, c2);
+  FromWbuf(&w, out, 16);
+  gx_wb_free(&w);
+}
+/* "A1" or "A1:C9" on the sheet shown */
+static int BlockParse(const char *s, Block *b) {
+  char one[12]; const char *colon = strchr(s, ':'); int n;
+  n = colon ? (int)(colon - s) : (int)strlen(s);
+  if (n <= 0 || n > 10) return 0;
+  memcpy(one, s, (size_t)n); one[n] = 0;
+  if (gx_grid_parse_ref(one, &b->r1, &b->c1)) return 0;
+  if (gx_grid_parse_ref(colon ? colon + 1 : one, &b->r2, &b->c2)) return 0;
+  return b->r1 <= b->r2 && b->c1 <= b->c2 && b->r2 < NROWS && b->c2 < NCOLS;
+}
+
+/* ---- defined names ----------------------------------------------------------------------------- */
+
+static char nameBuf[GX_NAME_LEN];
+static void DefineName(void) {
+  static char prompt[64], where[16];
+  if (!grid || message) return;
+  if (editing) Commit();
+  BlockText(where, R1(), C1(), R2(), C2());
+  sprintf(prompt, "Name for %s:", where);
+  nameBuf[0] = 0;
+  if (!AskLine(prompt, nameBuf, GX_NAME_LEN - 1) || !nameBuf[0]) return;
+  Mark();
+  if (gx_grid_define_name(grid, nameBuf, cur, R1(), C1(), R2(), C2())) { Notice("A name starts with a letter and is not a cell address."); return; }
+  dirty = 1; Changed();
+}
+static void NameManager(void) {
+  static char line[24][72], where[16]; static char a0[] = "Go to", a1[] = "Set to selection", a2[] = "Rename...", a3[] = "Delete", done_[] = "Close";
+  int i, k, n; gx_name *m;
+  if (!grid || message) return;
+  if (editing) Commit();
+  for (;;) {
+    n = grid->nnames > 23 ? 23 : (int)grid->nnames;      /* shortcut: the first 23 names are listed; scroll the list if more are used */
+    for (i = 0; i < n; i++) {
+      m = &grid->names[i];
+      BlockText(where, m->r1, m->c1, m->r2, m->c2);
+      sprintf(line[i], "%.20s = %.12s!%s", m->name, grid->sheets[m->sheet]->name, where);
+      pickItem[i] = line[i];
+    }
+    pickItem[n] = done_;
+    k = Pick("Name Manager", n + 1);
+    if (k < 0 || k >= n) return;
+    pickItem[0] = a0; pickItem[1] = a1; pickItem[2] = a2; pickItem[3] = a3; pickItem[4] = done_;
+    i = Pick(line[k], 5);
+    m = &grid->names[k];
+    if (i == 0) {
+      gx_u32 r = m->r1, r2 = m->r2; gx_u16 c = m->c1, c2 = m->c2;
+      if (m->sheet != cur) ShowSheet(m->sheet);
+      if (r < NROWS && c < NCOLS) { SelectCell(r, c); Select(r2, c2, 1); }
+      return;
+    }
+    if (i == 1) { Mark(); gx_grid_define_name(grid, m->name, cur, R1(), C1(), R2(), C2()); dirty = 1; Changed(); }
+    if (i == 2) {
+      strcpy(nameBuf, m->name);
+      if (AskLine("New name:", nameBuf, GX_NAME_LEN - 1)) {
+        static char old[GX_NAME_LEN]; strcpy(old, m->name);
+        Mark();
+        if (gx_grid_rename_name(grid, old, nameBuf)) Notice("That name cannot be used."); else { dirty = 1; Changed(); }
+      }
+    }
+    if (i == 3) { Mark(); gx_grid_delete_name(grid, (gx_u32)k); dirty = 1; Changed(); }
+  }
+}
+static void UseName(void) {
+  static char chosen[GX_NAME_LEN]; int n = 0, i; gx_u32 s;
+  if (!grid || message) return;
+  for (i = 0; i < (int)grid->nnames && n < PICK_MAX; i++) pickItem[n++] = grid->names[i].name;
+  for (s = 0; s < grid->nsheets; s++) for (i = 0; i < (int)grid->sheets[s]->ntables && n < PICK_MAX; i++) pickItem[n++] = grid->sheets[s]->tables[i].name;
+  if (!n) { Notice("No names defined yet."); return; }
+  i = Pick("Use in Formula", n);
+  if (i < 0) return;
+  strncpy(chosen, pickItem[i], GX_NAME_LEN - 1);
+  InsertInFormula(chosen, 0);
+}
+/* a heading as a name: spaces become "_", and what would still not do gets one in front */
+static void NameFrom(gx_u32 r, gx_u16 c, char *out) {
+  char t[ENTRY_MAX + 2]; int i, n = CellText(r, c, t, ENTRY_MAX), k = 0;
+  for (i = 0; i < n && k < GX_NAME_LEN - 2; i++) out[k++] = isalnum((unsigned char)t[i]) || t[i] == '.' ? t[i] : '_';
+  out[k] = 0;
+  if (k && !gx_name_valid(out)) { memmove(out + 1, out, (size_t)k + 1); out[0] = '_'; }
+}
+static void NamesFromSelection(void) {
+  static char from[8]; Block b; int top, left, bottom, right, made = 0; gx_u32 r, r1, r2; gx_u16 c, c1, c2; const char *p;
+  static char msg[48];
+  if (!grid || message) return;
+  if (editing) Commit();
+  b = DataBlock();
+  if (b.r1 == b.r2 && b.c1 == b.c2) { Notice("Select the headings together with their values."); return; }
+  strcpy(from, IsNumeric(gx_sheet_cell(sheet, b.r1, b.c2)) || b.r1 == b.r2 ? "l" : "t");
+  if (!AskLine("Names from the (t)op, (l)eft, (b)ottom, (r)ight:", from, 4)) return;
+  top = left = bottom = right = 0;
+  for (p = from; *p; p++) { int c0 = tolower((unsigned char)*p); if (c0 == 't') top = 1; if (c0 == 'l') left = 1; if (c0 == 'b') bottom = 1; if (c0 == 'r') right = 1; }
+  r1 = b.r1 + top; r2 = b.r2 - bottom; c1 = (gx_u16)(b.c1 + left); c2 = (gx_u16)(b.c2 - right);
+  if (r1 > r2 || c1 > c2) { SysBeep(); return; }
+  Mark();
+  if (top || bottom) for (c = c1; c <= c2; c++) {
+    NameFrom(top ? b.r1 : b.r2, c, nameBuf);
+    if (nameBuf[0] && !gx_grid_define_name(grid, nameBuf, cur, r1, c, r2, c)) made++;
+  }
+  if (left || right) for (r = r1; r <= r2; r++) {
+    NameFrom(r, left ? b.c1 : b.c2, nameBuf);
+    if (nameBuf[0] && !gx_grid_define_name(grid, nameBuf, cur, r, c1, r, c2)) made++;
+  }
+  if (made) { dirty = 1; Changed(); }
+  sprintf(msg, "%d names created.", made); Notice(msg);
+}
+
+/* ---- tables ------------------------------------------------------------------------------------ */
+
+static gx_tbl *CurTable(void) {
+  gx_tbl *t;
+  if (!grid || message) return NULL;
+  if (editing) Commit();
+  t = gx_sheet_table_at(sheet, selR, selC);
+  if (!t) Notice("Put the cursor in a table first (Table > Insert Table).");
+  return t;
+}
+static void InsertTable(void) {
+  static char yes[8]; Block b;
+  if (!grid || message) return;
+  if (editing) Commit();
+  b = DataBlock();
+  strcpy(yes, "y");
+  { static char prompt[64], where[16]; BlockText(where, b.r1, b.c1, b.r2, b.c2);
+    sprintf(prompt, "Table %s. First row holds headings? (y/n)", where);
+    if (!AskLine(prompt, yes, 4)) return; }
+  Mark();
+  if (b.r2 + 2 >= NROWS || !gx_grid_add_table(grid, sheet, b.r1, b.c1, b.r2, b.c2, tolower((unsigned char)yes[0]) == 'y')) {
+    Notice("A table needs headings and data, clear of merged cells and tables."); return;
+  }
+  dirty = 1; Changed();
+}
+static void TableName(void) {
+  gx_tbl *t = CurTable(); static char old[GX_NAME_LEN];
+  if (!t) return;
+  strcpy(old, t->name); strcpy(nameBuf, t->name);
+  if (!AskLine("Table name:", nameBuf, GX_NAME_LEN - 1) || !strcmp(old, nameBuf)) return;
+  Mark();
+  if (gx_grid_rename_name(grid, old, nameBuf)) { Notice("That name cannot be used."); return; }
+  dirty = 1; Changed();
+}
+static void ResizeTable(void) {
+  gx_tbl *t = CurTable(); static char text[16]; Block b;
+  if (!t) return;
+  BlockText(text, t->r1, t->c1, t->r2 - ((t->flags & GX_TB_TOTAL) ? 1 : 0), t->c2);
+  if (!AskLine("Table range (headings and data):", text, 12)) return;
+  if (!BlockParse(text, &b) || b.r1 != t->r1) { Notice("The range must start on the same heading row."); return; }
+  Mark();
+  if (b.r2 + 1 >= NROWS || gx_grid_table_resize(grid, sheet, t, b.r2, b.c1, b.c2)) { Notice("The table cannot take that range."); return; }
+  dirty = 1; Changed();
+}
+/* the table's look becomes ordinary cell formats */
+static void ConvertTable(void) {
+  gx_tbl *t = CurTable(); gx_u32 r; gx_u16 c;
+  if (!t) return;
+  Mark();
+  for (r = t->r1; r <= t->r2; r++) for (c = t->c1; c <= t->c2; c++) {
+    gx_gcell *x = gx_sheet_touch(sheet, r, c); gx_xf xf; int face, bg = 15, border, id; gx_u32 pal;
+    if (!x) break;
+    xf = grid->xfs[x->xf]; face = xf.face; border = xf.borders;
+    TableLook(t, r, c, &face, &bg, &border);
+    pal = bg != 15 && xf.bg == GX_NOCOLOR ? Color((int)qdRgb[bg]) : xf.bg;
+    xf.face = (gx_u8)face; xf.borders = (gx_u8)border; xf.bg = (gx_u8)pal;
+    if ((id = gx_grid_xf_add(grid, &xf)) >= 0) x->xf = (gx_u32)id;
+  }
+  gx_sheet_remove_table(sheet, t);                      /* formulas that used its name now show #NAME? */
+  dirty = 1; Changed();
+}
+static void TableOption(int which) {                    /* Header, Total, Banded Rows, First, Last, Banded Columns */
+  static const int bit[6] = { GX_TB_HEADER, GX_TB_TOTAL, GX_TB_BANDR, GX_TB_FIRST, GX_TB_LAST, GX_TB_BANDC };
+  gx_tbl *t = CurTable();
+  if (!t) return;
+  Mark();
+  if (which == 1) {
+    if (!(t->flags & GX_TB_TOTAL) && t->r2 + 1 >= NROWS) { SysBeep(); return; }
+    if (gx_grid_table_total(grid, sheet, t, !(t->flags & GX_TB_TOTAL))) { Notice("No room for a total row."); return; }
+  } else t->flags ^= (gx_u8)bit[which];
+  dirty = 1; Changed();
+}
+static void TableStyle(void) {
+  gx_tbl *t = CurTable(); int i;
+  if (!t) return;
+  for (i = 0; i < NSTYLES; i++) pickItem[i] = styleName[i];
+  i = Pick("Table Styles", NSTYLES);
+  if (i < 0) return;
+  Mark(); t->style = (gx_u8)i; dirty = 1; Changed();
+}
+
+/* ---- data tools -------------------------------------------------------------------------------- */
+
+static void RemoveDups(void) {
+  static char cols[64], msg[48]; static gx_u8 key[NCOLS]; Block b; int head, any = 0; const char *p; long n; const gx_tbl *t;
+  if (!grid || message) return;
+  if (editing) Commit();
+  b = DataBlock();
+  t = gx_sheet_table_at(sheet, b.r1, b.c1);
+  if (t && (t->flags & GX_TB_TOTAL) && b.r2 == t->r2) b.r2--;
+  { int k = 0, c; cols[k++] = 'h'; for (c = b.c1; c <= (int)b.c2 && k < 56; c++) { cols[k++] = ' '; cols[k++] = (char)('A' + c); } cols[k] = 0; }
+  if (!AskLine("Compare columns (h: first row is headings):", cols, 60)) return;
+  memset(key, 0, sizeof key);
+  p = cols; while (*p == ' ') p++;
+  head = (*p == 'h' || *p == 'H') && (p[1] == ' ' || !p[1]); if (head) p++;
+  for (; *p; p++) {
+    int c = toupper((unsigned char)*p) - 'A';
+    if (*p == ' ' || *p == ',') continue;
+    if (c < (int)b.c1 || c > (int)b.c2) { Notice("Those columns are outside the data."); return; }
+    key[c - b.c1] = 1; any = 1;
+  }
+  if (t && b.r1 == t->r1) head = 1;
+  if (!any || b.r1 + head > b.r2) { SysBeep(); return; }
+  Mark();
+  n = gx_grid_remove_dups(grid, sheet, b.r1 + head, b.c1, b.r2, b.c2, key);
+  if (n < 0) { Notice("Duplicates could not be removed."); return; }
+  if (n) { dirty = 1; Changed(); }
+  sprintf(msg, "%ld duplicate rows removed.", n); Notice(msg);
+}
+static void AdvancedFilter(void) {
+  static char text[48], tok[3][16]; static gx_u8 keep[NROWS];
+  Block b, cb, to; gx_merge crit; int n = 0, unique = 0, hasCrit = 0, copy = 0, i, k; gx_u32 r, out; gx_u16 c; const char *p;
+  if (!grid || message) return;
+  if (editing) Commit();
+  b = DataBlock();
+  if (b.r2 <= b.r1) { Notice("Select a list with a heading row."); return; }
+  if (!AskLine("Criteria range, u = unique, >cell = copy to (empty: show all):", text, 40)) return;
+  for (p = text; *p && n < 3; ) {
+    while (*p == ' ') p++;
+    for (k = 0; *p && *p != ' '; p++) if (k < 15) tok[n][k++] = *p;
+    tok[n][k] = 0; if (k) n++;
+  }
+  for (i = 0; i < n; i++) {
+    if (!strcmp(tok[i], "u") || !strcmp(tok[i], "U")) unique = 1;
+    else if (tok[i][0] == '>') { if (!BlockParse(tok[i] + 1, &to)) { SysBeep(); return; } copy = 1; }
+    else if (BlockParse(tok[i], &cb) && cb.r2 > cb.r1) { crit.r1 = cb.r1; crit.c1 = cb.c1; crit.r2 = cb.r2; crit.c2 = cb.c2; hasCrit = 1; }
+    else { Notice("Criteria: a heading row and at least one condition row, such as E1:F2."); return; }
+  }
+  if (gx_grid_filter(grid, sheet, b.r1, b.c1, b.r2, b.c2, hasCrit ? &crit : NULL, unique, keep)) { SysBeep(); return; }
+  Mark();
+  if (copy) {
+    if (to.r1 + (b.r2 - b.r1) >= NROWS || to.c1 + (b.c2 - b.c1) >= NCOLS) { Notice("The copy would run off the sheet."); return; }
+    for (r = b.r1, out = to.r1; r <= b.r2; r++) {
+      if (r > b.r1 && !keep[r - b.r1 - 1]) continue;
+      for (c = b.c1; c <= b.c2; c++) gx_grid_copy_cell(grid, sheet, r, c, out, (gx_u16)(to.c1 + c - b.c1));
+      out++;
+    }
+  } else {
+    if (!RoomForRows((int)b.r2)) return;
+    for (r = b.r1 + 1; r <= b.r2; r++) if (keep[r - b.r1 - 1]) sheet->rowh[r] &= (gx_u16)~GX_HIDDEN; else sheet->rowh[r] |= GX_HIDDEN;
+    selR = ancR = b.r1; selC = ancC = b.c1;
+  }
+  dirty = 1; Changed();
+}
+static void TextToColumns(void) {
+  static char how[24], delims[24], yes[8]; static int widths[8]; int nw = 0, wide, fixed; gx_u32 r, r2; const char *p; int nd = 0, c;
+  if (!grid || message) return;
+  if (editing) Commit();
+  r2 = R2();
+  if (C1() != C2()) { Notice("Select one column of text."); return; }
+  if (R1() == r2) while (r2 + 1 < NROWS && Filled((int)r2 + 1, C1())) r2++;
+  if (!how[0]) strcpy(how, ",");
+  if (!AskLine("Split at , ; space tab - or at widths, such as w 3 7:", how, 20)) return;
+  fixed = (how[0] == 'w' || how[0] == 'W') && how[1] == ' ';
+  if (fixed) {
+    for (p = how + 2; *p && nw < 8; ) { while (*p == ' ' || *p == ',') p++; if (!isdigit((unsigned char)*p)) break; widths[nw++] = atoi(p); while (isdigit((unsigned char)*p)) p++; }
+    if (!nw) { SysBeep(); return; }
+  } else {
+    for (p = how; *p && nd < 20; ) {
+      if (!strncmp(p, "space", 5)) { delims[nd++] = ' '; p += 5; }
+      else if (!strncmp(p, "tab", 3)) { delims[nd++] = 9; p += 3; }
+      else delims[nd++] = *p++;
+    }
+    delims[nd] = 0;
+    if (!nd) { SysBeep(); return; }
+  }
+  wide = gx_grid_split(grid, sheet, R1(), r2, C1(), fixed ? NULL : delims, widths, nw, 1);
+  if (wide < 2) { Notice("Nothing to split there."); return; }
+  if (C1() + wide > NCOLS) { Notice("The columns would run off the sheet."); return; }
+  for (r = R1(); r <= r2; r++) for (c = C1() + 1; c < (int)C1() + wide; c++) if (Filled((int)r, c)) {
+    strcpy(yes, "n");
+    if (!AskLine("Overwrite the cells to the right? (y/n)", yes, 4) || tolower((unsigned char)yes[0]) != 'y') return;
+    r = r2; break;
+  }
+  Mark();
+  if (gx_grid_split(grid, sheet, R1(), r2, C1(), fixed ? NULL : delims, widths, nw, 0) < 0) SysBeep();
+  dirty = 1; Changed();
+}
+static void Validation(void) {
+  static char *kind[8] = { "Any value", "Whole number", "Decimal", "List", "Date", "Time", "Text length", "Custom formula" };
+  static const char *word[8] = { "any", "whole", "decimal", "list", "date", "time", "length", "custom" };
+  static const char *ask[8] = { "", "Whole number (1..10, >=0, not 1..9):", "Decimal (0..1, >0):", "Items (red,green) or a range (=A1:A5):",
+    "Date (>=2026-01-01, 1/1/26..12/31/26):", "Time (9:00..17:00, <12:00):", "Characters allowed (<=10):", "Formula for the first cell (=A1>0):" };
+  static char cond[80], hint[64], why[64], rule[220]; const gx_dval *v; int i, k; size_t n;
+  if (!grid || message) return;
+  if (editing) Commit();
+  for (i = 0; i < 8; i++) pickItem[i] = kind[i];
+  v = gx_sheet_dval_at(sheet, R1(), C1());
+  i = Pick(v ? v->rule : "Data Validation: allow", 8);
+  if (i < 0) return;
+  cond[0] = hint[0] = why[0] = 0;
+  if (i) {
+    n = strlen(word[i]);
+    if (v && !strncmp(v->rule, word[i], n) && v->rule[n] == ' ') {          /* start from the present rule */
+      const char *p = v->rule + n + 1, *q = strstr(p, " ? "), *w = strstr(p, " ! ");
+      k = (int)((q ? q : w ? w : p + strlen(p)) - p); memcpy(cond, p, (size_t)k); cond[k] = 0;
+      if (q) { q += 3; k = (int)((w && w > q ? w : q + strlen(q)) - q); if (k > 63) k = 63; memcpy(hint, q, (size_t)k); hint[k] = 0; }
+      if (w) strncpy(why, w + 3, 63);
+    }
+    if (!AskLine(ask[i], cond, 60) || !cond[0]) return;
+    if (!AskLine("Message while the cell is selected (may be empty):", hint, 40)) return;
+    if (!AskLine("Message when a value is refused (may be empty):", why, 40)) return;
+    sprintf(rule, "%s %s%s%s%s%s", word[i], cond, hint[0] ? " ? " : "", hint, why[0] ? " ! " : "", why);
+  } else strcpy(rule, "any");
+  if (strlen(rule) >= sizeof v->rule) { Notice("Rule and messages are too long together."); return; }
+  Mark();
+  if (gx_grid_set_dval(sheet, R1(), C1(), R2(), C2(), rule)) { Notice("That condition is not understood."); return; }
+  dirty = 1; Changed();
+}
+/* a double-click on a cell with a list rule offers the list */
+static int DropList(void) {
+  static char item[24][32], rule[80]; const gx_dval *v; char *p, *q; int n = 0, i; Block b;
+  if (!grid || !(v = gx_sheet_dval_at(sheet, selR, selC)) || strncmp(v->rule, "list ", 5)) return 0;
+  strcpy(rule, v->rule + 5);
+  if ((p = strstr(rule, " ? ")) != NULL) *p = 0;
+  if ((p = strstr(rule, " ! ")) != NULL) *p = 0;
+  if (rule[0] == '=') {
+    const gx_name *m = gx_grid_name(grid, rule + 1); const gx_sheet *from = sheet; gx_u32 r; gx_u16 c;
+    if (m) { b.r1 = m->r1; b.r2 = m->r2; b.c1 = m->c1; b.c2 = m->c2; from = grid->sheets[m->sheet]; }
+    else {
+      for (p = q = rule + 1; *p; p++) if (*p != '$') *q++ = *p;
+      *q = 0;
+      if (!BlockParse(rule + 1, &b)) return 0;
+    }
+    for (r = b.r1; r <= b.r2 && n < 24; r++) for (c = b.c1; c <= b.c2 && n < 24; c++) {
+      const gx_gcell *x = gx_sheet_cell(from, r, c); gx_wbuf w;
+      if (!x || x->type == GC_BLANK) continue;
+      gx_wb_init(&w);
+      if (!gx_grid_display(grid, from, x, &w) && !w.err) { FromWbuf(&w, item[n], 32); n++; }
+      gx_wb_free(&w);
+    }
+  } else for (p = rule; p && n < 24; p = q) {
+    q = strchr(p, ','); if (q) *q++ = 0;
+    while (*p == ' ') p++;
+    strncpy(item[n], p, 31); item[n][31] = 0; n++;
+  }
+  if (!n) return 0;
+  for (i = 0; i < n; i++) pickItem[i] = item[i];
+  i = Pick("Choose a value", n);
+  if (i >= 0) {
+    BeginEdit(0); strcpy(entry, item[i]); entryLen = entryAt = (int)strlen(entry); Commit();
+  }
+  return 1;
+}
+
+/* ---- properties, header and footer, options ---------------------------------------------------- */
+
+static void Properties(void) {
+  static char title[64], author[64], line[6][80]; static char done_[] = "Close"; int i, k; gx_u32 s, cells;
+  if (!grid || message) return;
+  if (editing) Commit();
+  for (;;) {
+    gx_grid_get_meta(grid, title, author);
+    for (s = 0, cells = 0; s < grid->nsheets; s++) cells += grid->sheets[s]->ncells;
+    sprintf(line[0], "Title: %.60s", title);
+    sprintf(line[1], "Author: %.60s", author);
+    sprintf(line[2], "Sheets: %u", (unsigned)grid->nsheets);
+    sprintf(line[3], "Cells used: %lu", (unsigned long)cells);
+    sprintf(line[4], "Names: %u", (unsigned)grid->nnames);
+    k = (int)strlen(curPath);
+    sprintf(line[5], "File: %.62s", curPath[0] ? curPath + (k > 62 ? k - 62 : 0) : "(not saved)");
+    for (i = 0; i < 6; i++) pickItem[i] = line[i];
+    pickItem[6] = done_;
+    i = Pick("Properties (choose Title or Author to change it)", 7);
+    if (i != 0 && i != 1) return;
+    if (!AskLine(i ? "Author:" : "Title:", i ? author : title, 60)) continue;
+    Mark();
+    if (gx_grid_set_meta(grid, title, author)) SysBeep(); else dirty = 1;
+  }
+}
+static void HeaderFooter(void) {
+  static char line[2][80], text[64]; static char done_[] = "Close"; int i;
+  if (!grid || message) return;
+  if (editing) Commit();
+  for (;;) {
+    sprintf(line[0], "Header: %.63s", sheet->header);
+    sprintf(line[1], "Footer: %.63s", sheet->footer);
+    pickItem[0] = line[0]; pickItem[1] = line[1]; pickItem[2] = done_;
+    i = Pick("Header & Footer of this sheet (printed from 1.0)", 3);
+    if (i != 0 && i != 1) return;
+    strcpy(text, i ? sheet->footer : sheet->header);
+    if (!AskLine("left|center|right - &P page, &N pages, &D date, &A sheet:", text, 63)) continue;
+    Mark(); strcpy(i ? sheet->footer : sheet->header, text); dirty = 1;
+  }
+}
+
+#define PREFS "9:GridPrefs"
+static void SavePrefs(void) {
+  FILE *f = fopen(PREFS, "w"); int i;
+  if (!f) return;
+  fprintf(f, "%d %d %d %d %d %d\n", manualCalc, showFormulas, showBar, showRul, showLines, enterDown);
+  for (i = 0; i < NRECENT && recent[i][0]; i++) fprintf(f, "%s\n", recent[i]);
+  fclose(f);
+}
+static void OptionChecks(void) {
+  CheckMItem(manualCalc, 403); CheckMItem(showFormulas, 404); CheckMItem(showRul, 521); CheckMItem(showBar, 522);
+}
+static void LoadPrefs(void) {
+  FILE *f = fopen(PREFS, "r"); char line[40]; int i = 0, n;
+  if (!f) return;
+  if (fgets(line, sizeof line, f) && sscanf(line, "%d %d %d %d %d %d", &manualCalc, &showFormulas, &showBar, &showRul, &showLines, &enterDown) == 6)
+    while (i < NRECENT && fgets(line, sizeof line, f)) {
+      n = (int)strcspn(line, "\r\n"); line[n] = 0;
+      if (n && n < 14 && gx_func_known(line)) strcpy(recent[i++], line);
+    }
+  fclose(f);
+  OptionChecks();
+}
+static void Options(void) {
+  static char line[6][48]; static char done_[] = "Close"; int i, at = 0;
+  static const char *label[6] = { "Manual calculation", "Show formulas", "Formula bar", "Ruler", "Gridlines", "Return moves down" };
+  int *value[6];
+  if (editing) Commit();
+  value[0] = &manualCalc; value[1] = &showFormulas; value[2] = &showBar; value[3] = &showRul; value[4] = &showLines; value[5] = &enterDown;
+  for (;;) {
+    for (i = 0; i < 6; i++) { sprintf(line[i], "%s: %s", label[i], *value[i] ? "on" : "off"); pickItem[i] = line[i]; }
+    pickItem[6] = done_;
+    i = Pick("Options", 7);
+    if (i < 0 || i > 5) break;
+    *value[i] = !*value[i];
+  }
+  OptionChecks(); SavePrefs();
+  if (grid && !message) {
+    if (!manualCalc) Recalc();
+    Layout();
+    if (docWindow) SetDataSize(DataW(), DataH(), docWindow);
+    RedrawAll();
+  }
+}
+
 static void TypeKey(int c, unsigned mods) {
   int ext = (mods & 0x0200) != 0;                  /* Shift */
   if (!grid || message) return;
   if (editing) {
-    if (c == 0x0D) { Commit(); SelectCell(selR + 1, selC); return; }
+    if (c == 0x0D) { Commit(); if (enterDown) SelectCell(selR + 1, selC); return; }
     if (c == 0x1B) { editing = 0; entryLen = 0; entry[0] = 0; RedrawAll(); return; }
     if (c == 0x08) { if (mods & 0x0100) entryAt = 0; else if (entryAt > 0) entryAt--; RefreshBar(); return; }       /* left arrow */
     if (c == 0x15) { if (mods & 0x0100) entryAt = entryLen; else if (entryAt < entryLen) entryAt++; RefreshBar(); return; }
@@ -1259,7 +1888,7 @@ static void ClickInContent(void) {
   for (c = 0; c < NCOLS && p.h >= colX[c + 1]; c++) ;
   for (r = 0; r < NROWS && p.v >= rowY[r + 1]; r++) ;
   if (c >= NCOLS || r >= NROWS) return;
-  if (twice && (gx_u32)r == selR && (gx_u16)c == selC) { BeginEdit(1); return; }
+  if (twice && (gx_u32)r == selR && (gx_u16)c == selC) { if (!DropList()) BeginEdit(1); return; }
   if (editing) Commit();
   Select((gx_u32)r, (gx_u16)c, (lastEvent.modifiers & 0x0200) != 0);
 }
@@ -1412,43 +2041,53 @@ static void ShowGrid(void) {
 }
 
 static void InitMenus(void) {
-  InsertMenu(NewMenu(">> Styles \\N12\r"
+  InsertMenu(NewMenu(">> Table\\N13\r"
+                     "--Insert Table...\\N550V\r" "--Table Name...\\N551\r" "--Resize Table...\\N552\r" "--Remove Duplicates...\\N553\r" "--Convert to Range\\N554V\r"
+                     "--Header Row\\N555\r" "--Total Row\\N556\r" "--Banded Rows\\N557\r" "--First Column\\N558\r" "--Last Column\\N559\r" "--Banded Columns\\N560V\r"
+                     "--Table Styles...\\N561\r"
+                     ".\r"), 0);
+  InsertMenu(NewMenu(">> Styles\\N12\r"
                      "--Normal\\N530\r" "--Title\\N531\r" "--Heading\\N532\r" "--Good\\N533\r" "--Bad\\N534\r"
                      "--Neutral\\N535\r" "--Input\\N536\r" "--Total\\N537V\r" "--Format as Table\\N505\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">> Cells \\N11\r"
+  InsertMenu(NewMenu(">> Cells\\N11\r"
                      "--Indent More\\N500\r" "--Indent Less\\N501V\r"
                      "--Merge & Center\\N502\r" "--Merge Cells\\N503\r" "--Unmerge Cells\\N504V\r"
                      "--Insert, Shift Down\\N506\r" "--Insert, Shift Right\\N507\r" "--Delete, Shift Up\\N508\r" "--Delete, Shift Left\\N509V\r"
                      "--Fill Up\\N510\r" "--Fill Left\\N511\r" "--Fill Series\\N512V\r"
                      "--Clear All\\N513\r" "--Clear Formats\\N514\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">> View \\N10\r"
+  InsertMenu(NewMenu(">> View\\N10\r"
                      "--Formula Bar\\N522\r" "--Ruler\\N521V\r" "--Zoom...\\N523\r" "--100%\\N524\r" "--Zoom to Selection\\N525V\r"
                      "--Freeze at Cell\\N490\r" "--Freeze Top Row\\N491\r" "--Freeze First Column\\N492\r" "--Unfreeze\\N493\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">> Tabs \\N9\r"
+  InsertMenu(NewMenu(">> Tabs\\N9\r"
                      "--Next Sheet\\N480\r" "--Previous Sheet\\N481V\r" "--New Sheet\\N482\r" "--Delete Sheet\\N483\r"
                      "--Rename Sheet...\\N484V\r" "--Move Left\\N485\r" "--Move Right\\N486\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">> Function \\N8\r"
-                     "--SUM\\N420\r" "--AVERAGE\\N421\r" "--MIN\\N422\r" "--MAX\\N423\r" "--COUNT\\N424\r" "--IF\\N425\r"
-                     "--ROUND\\N426\r" "--ABS\\N427\r" "--VLOOKUP\\N428\r" "--LEFT\\N429\r" "--LEN\\N430\r" "--TODAY\\N431\r"
+  InsertMenu(NewMenu(">> Formulas\\N8\r"
+                     "--Recently Used...\\N420V\r" "--Financial...\\N421\r" "--Logical...\\N422\r" "--Text...\\N423\r" "--Date & Time...\\N424\r"
+                     "--Lookup & Reference...\\N425\r" "--Math & Trig...\\N426\r" "--More Functions...\\N427V\r"
+                     "--Define Name...\\N432\r" "--Name Manager...\\N433\r" "--Use in Formula...\\N434\r" "--Create from Selection...\\N435\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">> Font \\N7\r"
+  InsertMenu(NewMenu(">> Font\\N7\r"
                      "--Default\\N440\r" "--Geneva\\N442\r" "--Times\\N443\r" "--Courier\\N444\r" "--Venice\\N445V\r"
                      "--9 Point\\N450\r" "--10 Point\\N451\r" "--12 Point\\N452\r" "--14 Point\\N453\r" "--18 Point\\N454\r" "--24 Point\\N455V\r"
                      "--Larger\\N456\r" "--Smaller\\N457\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">> Data \\N6\r"
+  InsertMenu(NewMenu(">> Data\\N6\r"
                      "--Sort A to Z\\N400\r"
                      "--Sort Z to A\\N401\r"
-                     "--Custom Sort...\\N520V\r"
+                     "--Custom Sort...\\N520\r"
+                     "--Advanced Filter...\\N405V\r"
+                     "--Remove Duplicates...\\N406\r"
+                     "--Text to Columns...\\N407\r"
+                     "--Data Validation...\\N408V\r"
                      "--Calculate Now\\N402*Kk\r"
                      "--Manual Calculation\\N403\r"
                      "--Show Formulas\\N404\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">> Sheet \\N5\r"
+  InsertMenu(NewMenu(">> Sheet\\N5\r"
                      "--Insert Rows\\N300\r"
                      "--Insert Columns\\N301\r"
                      "--Delete Rows\\N302\r"
@@ -1465,7 +2104,7 @@ static void InitMenus(void) {
                      "--AutoFit Row Height\\N313\r"
                      "--AutoFit Column Width\\N314\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">> Format \\N4\r"
+  InsertMenu(NewMenu(">> Format\\N4\r"
                      "--Bold\\N270*Bb\r"
                      "--Italic\\N271*Ii\r"
                      "--Underline\\N272*Uu\r"
@@ -1482,7 +2121,7 @@ static void InitMenus(void) {
                      "--More Decimals\\N285\r"
                      "--Fewer Decimals\\N286\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">> Edit \\N3\r"
+  InsertMenu(NewMenu(">> Edit\\N3\r"
                      "--Undo\\N250*Zz\r"
                      "--Redo\\N266V*Yy\r"
                      "--Cut\\N251*Xx\r"
@@ -1497,12 +2136,15 @@ static void InitMenus(void) {
                      "--Replace All...\\N413*Hh\r"
                      "--Go To...\\N412\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">>  File \\N2\r"
+  InsertMenu(NewMenu(">>  File\\N2\r"
                      "--New\\N263*Nn\r"
                      "--Open...\\N259*Oo\r"
                      "--Open Sample\\N258\r"
                      "--Save\\N261*Ss\r"
-                     "--Save As...\\N262\r"
+                     "--Save As...\\N262V\r"
+                     "--Properties...\\N540\r"
+                     "--Header & Footer...\\N541\r"
+                     "--Options...\\N542V\r"
                      "--Close\\N255V*Ww\r"
                      "--Quit\\N256*Qq\r"
                      ".\r"), 0);
@@ -1510,6 +2152,7 @@ static void InitMenus(void) {
                      "--About GSX-Grids\\N257V\r"
                      ".\r"), 0);
   CheckMItem(1, 522);
+  LoadPrefs();
   FixAppleMenu(1);
   FixMenuBar();
   DrawMenuBar();
@@ -1615,8 +2258,25 @@ static void HandleMenu(int item) {
     case 491: Freeze(1, 0); break;
     case 492: Freeze(0, 1); break;
     case 493: Freeze(0, 0); break;
-    case 420: case 421: case 422: case 423: case 424: case 425: case 426: case 427: case 428: case 429: case 430: case 431:
-      InsertFunction(item - 420); break;
+    case 420: PickFunction(-1); break;
+    case 421: case 422: case 423: case 424: case 425: case 426: case 427: PickFunction(item - 421); break;
+    case 432: DefineName(); break;
+    case 433: NameManager(); break;
+    case 434: UseName(); break;
+    case 435: NamesFromSelection(); break;
+    case 405: AdvancedFilter(); break;
+    case 406: case 553: RemoveDups(); break;
+    case 407: TextToColumns(); break;
+    case 408: Validation(); break;
+    case 540: Properties(); break;
+    case 541: HeaderFooter(); break;
+    case 542: Options(); break;
+    case 550: InsertTable(); break;
+    case 551: TableName(); break;
+    case 552: ResizeTable(); break;
+    case 554: ConvertTable(); break;
+    case 555: case 556: case 557: case 558: case 559: case 560: TableOption(item - 555); break;
+    case 561: TableStyle(); break;
     case 440: DoFont(-1); break;
     case 442: case 443: case 444: case 445: DoFont(item - 441); break;
     case 450: case 451: case 452: case 453: case 454: case 455: DoSize(sizes[item - 450]); break;
@@ -1674,6 +2334,7 @@ int main(void) {
       if (vis.h1 != orgX || vis.v1 != orgY) RedrawAll();
     }
   } while (!done);
+  SavePrefs();
   CloseDocWindow();
   FreeGrid();
   enddesk();

@@ -7,7 +7,7 @@
 #include <ctype.h>
 
 /* How one rewrite treats references. shift: insert/delete at `at` on sheet `target`. Otherwise: move relative refs. */
-typedef struct { int shift, columns, target, own; gx_u32 at; long n, drow, dcol; const int *map; int band; long lo, hi; } Ed;   /* band: only cells whose other coordinate is in lo..hi move */
+typedef struct { int shift, columns, target, own; gx_u32 at; long n, drow, dcol; const int *map; int band; long lo, hi; const char *was, *now; } Ed;   /* band: only cells whose other coordinate is in lo..hi move */
 typedef Ed EdBand;   /* map: new place of each sheet, -1 = gone */
 
 /* one end of a reference under insert/delete; -1 = deleted or pushed off. end: this is the far end of a range */
@@ -72,7 +72,7 @@ static int rewrite(gx_gcell *c, const Ed *d) {
     }
     if (t == T_REF || t == T_RANGE) {
       rd_ref(&r, &a); if (t == T_RANGE) rd_ref(&r, &b);
-      if (d->map || adjust(d, sheet, &a, t == T_RANGE ? &b : NULL)) { gx_wb_u8(&w, t); wr_ref(&w, &a); if (t == T_RANGE) wr_ref(&w, &b); }
+      if (d->map || d->was || adjust(d, sheet, &a, t == T_RANGE ? &b : NULL)) { gx_wb_u8(&w, t); wr_ref(&w, &a); if (t == T_RANGE) wr_ref(&w, &b); }
       else { w.len = mark; gx_wb_u8(&w, T_ERR); gx_wb_u8(&w, GE_REF); }
       continue;
     }
@@ -80,7 +80,7 @@ static int rewrite(gx_gcell *c, const Ed *d) {
     switch (t) {
       case T_NUM: for (k = 0; k < 8; k++) gx_wb_u8(&w, gx_rb_u8(&r)); break;
       case T_STR: gx_wb_vu(&w, gx_rb_vu(&r)); break;
-      case T_NAME: if (gx_rb_pstr(&r, name, 200)) { gx_wb_free(&w); return GX_E_FORMAT; } gx_wb_pstr(&w, name); break;
+      case T_NAME: if (gx_rb_pstr(&r, name, 200)) { gx_wb_free(&w); return GX_E_FORMAT; } gx_wb_pstr(&w, d->was && !ci_cmp(name, d->was) ? d->now : name); break;
       case T_BOOL: case T_ERR: gx_wb_u8(&w, gx_rb_u8(&r)); break;
       case T_FUNC: gx_wb_u16(&w, gx_rb_u16(&r)); gx_wb_u8(&w, gx_rb_u8(&r)); break;
       case T_FUNCN:
@@ -265,6 +265,20 @@ void gx_numfmt_decimals(const char *code, int delta, char *out, size_t cap) {
   }
 }
 
+int gx_grid_rename_name(gx_grid *g, const char *from, const char *to) {
+  Ed d; gx_u32 s, i; static char old[GX_NAME_LEN];
+  gx_name *n = gx_grid_name(g, from); gx_tbl *t = n ? NULL : gx_grid_table_named(g, from, NULL);
+  if ((!n && !t) || !gx_name_valid(to) || (ci_cmp(from, to) && (gx_grid_name(g, to) || gx_grid_table_named(g, to, NULL)))) return GX_E_FORMAT;
+  strcpy(old, n ? n->name : t->name);
+  strcpy(n ? n->name : t->name, to);
+  memset(&d, 0, sizeof d); d.was = old; d.now = to;
+  for (s = 0; s < g->nsheets; s++) for (i = 0; i < g->sheets[s]->ncells; i++) {
+    gx_gcell *c = &g->sheets[s]->cells[i];
+    if (c->type == GC_FORMULA) { d.own = (int)s; if (rewrite(c, &d)) return GX_E_NOMEM; }
+  }
+  return gx_grid_recalc(g);
+}
+
 /* Case-blind replace in what each cell was typed as. A result that is no longer a valid formula stays as it was. */
 static char was[512], now[512];
 long gx_grid_replace(gx_grid *g, gx_sheet *sh, const char *what, const char *with) {
@@ -426,6 +440,10 @@ int gx_grid_table_total(gx_grid *g, gx_sheet *sh, gx_tbl *t, int on) {
   sprintf(f, "SUBTOTAL(%d,%s%u:%s%u)", numbers ? 109 : 103, col, (unsigned)t->r1 + 2, col, (unsigned)(row > t->r1 + 1 ? row : row + 1));
   if (c1 != c2) gx_grid_set_string(g, sh, row, c1, "Total");
   if ((rc = gx_grid_set_formula(g, sh, row, c2, f, &ep))) return rc;
+  if (numbers) {                                     /* a total shows in the column's number format */
+    const gx_gcell *x = gx_sheet_cell(sh, row - 1, c2); gx_u32 xf = x ? x->xf : 0; gx_gcell *y = gx_sheet_touch(sh, row, c2);
+    if (y && xf) y->xf = xf;
+  }
   t->r2 = row; t->flags |= GX_TB_TOTAL;
   return gx_grid_recalc(g);
 }
