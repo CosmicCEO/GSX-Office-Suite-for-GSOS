@@ -76,6 +76,8 @@ gx_story *gx_story_from_node(const gx_node *n, int *err);
 gx_story *gx_story_clone(const gx_story *s);
 int  gx_text_compare(const gx_u8 *a, gx_u32 na, const gx_u8 *b, gx_u32 nb);    /* numbers by value, else letters without case */
 int  gx_story_sort_pars(gx_story *s, gx_u32 off, gx_u32 n, int descending);    /* the paragraphs the range touches */
+int  gx_story_move_par(gx_story *s, gx_u32 off, int dir, gx_u32 *newoff);       /* one paragraph up or down */
+long gx_story_find_back(const gx_story *s, gx_u32 before, const char *what, gx_u32 n, int flags);
 /* text conversion */
 int  gx_story_set_utf8(gx_story *s, const char *utf8, gx_u32 n);           /* replaces contents */
 int  gx_story_to_utf8(const gx_story *s, gx_wbuf *w);                      /* markers: foreign -> its char, others skipped */
@@ -123,6 +125,11 @@ void gx_hist_mark(gx_hist *h, gx_wbuf *w, gx_u32 tag);
 /* Undo (redo=0) or redo: give the current document (cur is taken) and get the one to load, to be gx_free'd.
  * Steps that would change nothing are skipped. Returns 0 if there is none. */
 int  gx_hist_step(gx_hist *h, int redo, gx_wbuf *cur, gx_u32 curtag, gx_u8 **p, gx_u32 *n, gx_u32 *tag);
+
+/* ---------- document properties: the "meta" chunk, kept in extras ---------- */
+typedef struct { char title[64], author[64], subject[64], keywords[64], comments[128]; gx_u32 created, modified; } gx_meta;
+void gx_meta_get(const gx_common *c, gx_meta *m);
+int  gx_meta_put(gx_common *c, const gx_meta *m);
 
 /* ---------- Word document ---------- */
 typedef struct { gx_u32 story_oid; gx_u16 colspan, rowspan; gx_u8 flags; gx_props props; } gx_cell;
@@ -189,6 +196,21 @@ int  gx_table_style_flags(const gx_wdoc *d, const gx_table *t);
 int  gx_table_formula(gx_wdoc *d, const gx_table *t, gx_u32 idx, const char *expr, char *out);
 gx_u32 gx_story_list_number(const gx_common *c, const gx_story *s, gx_u32 off);   /* 1.. for a numbered paragraph */
 void gx_wdoc_counts(const gx_wdoc *d, gx_u32 *words, gx_u32 *chars, gx_u32 *pars);
+
+/* ---------- named styles, templates (gsx_style.c) ---------- */
+int  gx_style_find(const gx_wdoc *d, const char *name);                           /* id or -1 */
+int  gx_style_heading3(gx_wdoc *d);                                               /* added once; id */
+int  gx_style_builtin(const gx_wdoc *d, int id);                                  /* cannot be deleted */
+int  gx_style_capture(gx_wdoc *d, const gx_story *s, gx_u32 off, gx_u8 kind, const char *name);  /* new style that looks like off; id or -1 */
+int  gx_style_update(gx_wdoc *d, gx_story *s, gx_u32 off, int id);                /* style takes the look at off, direct formatting goes */
+void gx_style_describe(const gx_wdoc *d, int id, char *out);                      /* "Times 12 bold center"; out: 80 bytes */
+int  gx_style_modify(gx_wdoc *d, int id, const char *text);                       /* the same words; 0 ok */
+int  gx_style_delete(gx_wdoc *d, int id);                                         /* users of it go back to Normal */
+int  gx_story_clear_format(gx_story *s, gx_u32 off, gx_u32 n);                    /* runs and paragraphs back to Normal */
+int  gx_story_promote(gx_wdoc *d, gx_story *s, gx_u32 off, int dir);              /* dir -1 promote, 1 demote: list level or heading */
+gx_wdoc *gx_wdoc_blank_like(const gx_wdoc *src);                                  /* empty text; styles, fonts, colours, page of src */
+enum { GTPL_LETTER = 0, GTPL_MEMO = 1, GTPL_REPORT = 2 };
+gx_wdoc *gx_wdoc_template(int which);
 
 /* ---------- layout ---------- */
 extern gx_u16 gx_layout_zoom;          /* percent; scales line heights (the measure function scales widths) */

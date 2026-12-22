@@ -283,4 +283,34 @@ static void test_table_tools(void) {
   CHECK(gx_table_delete_style(d, "Banded") == GX_OK && t->style == 0);
   gx_wdoc_free(d);
 }
-int main(void) { RUN(test_table_tools); RUN(test_cell_shading_and_notes); RUN(test_change_case); RUN(test_table_edit); RUN(test_lists_and_counts); RUN(test_container); RUN(test_worked_example); RUN(test_edit); RUN(test_undo_join); RUN(test_find); RUN(test_justify_slack); RUN(test_serialize_story); RUN(test_utf8); RUN(test_tables_and_text); RUN(test_layout); DONE(); }
+static void test_styles_templates(void) {
+  gx_wdoc *d = gx_wdoc_new(), *e, *d2 = NULL; gx_story *b = d->body; char out[80]; gx_wbuf w; gx_meta m; int id, k; gx_u32 off;
+  gx_story_insert(b, 0, "one\rtwo\rthree", 13);
+  CHECK(gx_style_find(d, "Heading 3") >= 0);
+  CHECK(gx_story_move_par(b, 1, 1, &off) == GX_OK && off == 5 && !memcmp(b->text, "two\rone\rthree\r", 14));
+  CHECK(gx_story_move_par(b, off, -1, &off) == GX_OK && off == 1 && !memcmp(b->text, "one\rtwo\rthree\r", 14));
+  CHECK(gx_story_move_par(b, 0, -1, &off) != GX_OK && !gx_story_check(b));
+  CHECK(gx_story_find_back(b, 9, "t", 1, 0) == 8 && gx_story_find_back(b, 4, "t", 1, 0) == -1);
+  gx_story_par_style(b, 0, (gx_u8)gx_style_find(d, "Heading 1"));
+  CHECK(gx_story_promote(d, b, 4, 1) == GX_OK && b->pars[1].style == gx_style_find(d, "Heading 2"));
+  CHECK(gx_story_promote(d, b, 0, -1) != GX_OK);
+  gx_story_format(b, 8, 5, GP_FACE, "\1", 1);
+  id = gx_style_capture(d, b, 8, GS_PARA, "Loud"); CHECK(id > 0 && gx_style_capture(d, b, 8, GS_PARA, "Loud") < 0);
+  gx_style_describe(d, id, out); CHECK(strstr(out, "bold") && strstr(out, "12"));
+  CHECK(gx_style_modify(d, id, "Courier 18 italic center") == GX_OK && gx_style_modify(d, id, "huge") != GX_OK);
+  gx_style_describe(d, id, out); CHECK(!strcmp(out, "Courier 18 italic center"));
+  CHECK(gx_style_update(d, b, 8, id) == GX_OK && b->pars[2].style == id && !gx_story_check(b));
+  gx_style_describe(d, id, out); CHECK(strstr(out, "bold"));
+  CHECK(gx_style_delete(d, gx_style_find(d, "Normal")) != GX_OK && gx_style_delete(d, id) == GX_OK && b->pars[2].style == 0);
+  CHECK(gx_story_clear_format(b, 0, b->tlen) == GX_OK && b->pars[0].style == 0 && b->pars[1].style == 0 && !gx_story_check(b));
+  memset(&m, 0, sizeof m); strcpy(m.title, "Plan"); strcpy(m.author, "Ann"); strcpy(m.comments, "c");
+  CHECK(gx_meta_put(&d->c, &m) == 0 && gx_meta_put(&d->c, &m) == 0);
+  gx_wb_init(&w); CHECK(gx_wdoc_save(d, &w) == 0 && gx_wdoc_load(w.p, w.len, &d2) == 0);
+  memset(&m, 0, sizeof m); if (d2) gx_meta_get(&d2->c, &m);
+  CHECK(!strcmp(m.title, "Plan") && !strcmp(m.author, "Ann") && !strcmp(m.comments, "c"));
+  e = gx_wdoc_blank_like(d); CHECK(e && e->c.nstyles == d->c.nstyles && e->body->tlen == 1 && gx_style_find(e, "Title") == gx_style_find(d, "Title"));
+  gx_wdoc_free(e);
+  for (k = 0; k < 3; k++) { e = gx_wdoc_template(k); CHECK(e && e->body->npars > 3 && !gx_story_check(e->body)); gx_wdoc_free(e); }
+  gx_wb_free(&w); gx_wdoc_free(d2); gx_wdoc_free(d);
+}
+int main(void) { RUN(test_styles_templates); RUN(test_table_tools); RUN(test_cell_shading_and_notes); RUN(test_change_case); RUN(test_table_edit); RUN(test_lists_and_counts); RUN(test_container); RUN(test_worked_example); RUN(test_edit); RUN(test_undo_join); RUN(test_find); RUN(test_justify_slack); RUN(test_serialize_story); RUN(test_utf8); RUN(test_tables_and_text); RUN(test_layout); DONE(); }

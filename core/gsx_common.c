@@ -207,3 +207,35 @@ int gx_hist_step(gx_hist *h, int redo, gx_wbuf *cur, gx_u32 curtag, gx_u8 **p, g
   *p = e.p; *n = e.n; *tag = e.tag;
   return 1;
 }
+
+/* "meta" (spec): pstr title, pstr author, u32 created, u32 modified, 16-byte id; we add subject, keywords, comments. */
+static void meta_str(gx_rbuf *r, char *out, gx_u32 max) {
+  gx_u32 n, k; const gx_u8 *p;
+  out[0] = 0;
+  if (r->err || gx_rb_eof(r)) return;
+  n = gx_rb_u8(r); p = gx_rb_take(r, n);
+  if (r->err) return;
+  k = n < max - 1 ? n : max - 1; memcpy(out, p, k); out[k] = 0;
+}
+void gx_meta_get(const gx_common *c, gx_meta *m) {
+  const gx_node *x; gx_rbuf r;
+  memset(m, 0, sizeof *m);
+  for (x = c->extras; x; x = x->next) if (!memcmp(x->tag, "meta", 4)) break;
+  if (!x) return;
+  gx_rb_init(&r, x->data, x->len);
+  meta_str(&r, m->title, sizeof m->title); meta_str(&r, m->author, sizeof m->author);
+  m->created = gx_rb_u32(&r); m->modified = gx_rb_u32(&r); gx_rb_take(&r, 16);
+  meta_str(&r, m->subject, sizeof m->subject); meta_str(&r, m->keywords, sizeof m->keywords); meta_str(&r, m->comments, sizeof m->comments);
+}
+int gx_meta_put(gx_common *c, const gx_meta *m) {
+  gx_node *x; gx_wbuf w; int i, rc;
+  for (x = c->extras; x; x = x->next) if (!memcmp(x->tag, "meta", 4)) break;
+  if (!x) { x = gx_node_new("meta", 0); if (!x) return GX_E_NOMEM; gx_node_append(&c->extras, x); }
+  gx_wb_init(&w);
+  gx_wb_pstr(&w, m->title); gx_wb_pstr(&w, m->author); gx_wb_u32(&w, m->created); gx_wb_u32(&w, m->modified);
+  for (i = 0; i < 4; i++) gx_wb_u32(&w, 0);
+  gx_wb_pstr(&w, m->subject); gx_wb_pstr(&w, m->keywords); gx_wb_pstr(&w, m->comments);
+  rc = w.err ? w.err : gx_node_set(x, w.p, w.len);
+  gx_wb_free(&w);
+  return rc;
+}

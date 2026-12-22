@@ -22,6 +22,7 @@ gx_wdoc *gx_wdoc_new(void) {
   put8(&d->c.styles[st].props, GP_FONT, 1); put16(&d->c.styles[st].props, GP_SIZE, 192); put8(&d->c.styles[st].props, GP_ALIGN, GA_CENTER);
   st = gx_common_add_style(&d->c, GS_CHAR, "Strong", 255); put8(&d->c.styles[st].props, GP_FACE, GF_BOLD);
   st = gx_common_add_style(&d->c, GS_CHAR, "Emphasis", 255); put8(&d->c.styles[st].props, GP_FACE, GF_ITALIC);
+  gx_style_heading3(d);
   d->body = gx_common_new_story(&d->c, 0);
   d->sect.present = 1; d->sect.pagew = 4896; d->sect.pageh = 6336;
   d->sect.mt = d->sect.mb = d->sect.ml = d->sect.mr = 576; d->sect.columns = 1;

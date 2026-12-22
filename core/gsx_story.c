@@ -578,7 +578,20 @@ int gx_text_compare(const gx_u8 *a, gx_u32 na, const gx_u8 *b, gx_u32 nb) {
 
 typedef struct { gx_u32 off, len, run, nrun, mark, nmark; gx_u32 par; } SortPar;
 
-int gx_story_sort_pars(gx_story *s, gx_u32 off, gx_u32 n, int descending) {
+static int reorder_pars(gx_story *s, gx_u32 off, gx_u32 n, int mode);
+int gx_story_sort_pars(gx_story *s, gx_u32 off, gx_u32 n, int descending) { return reorder_pars(s, off, n, descending != 0); }
+int gx_story_move_par(gx_story *s, gx_u32 off, int dir, gx_u32 *newoff) {   /* dir -1 up, 1 down; the offset follows the text */
+  gx_u32 st, ot, p, a, rc;
+  if (off >= s->tlen) off = s->tlen - 1;
+  p = gx_story_par_index(s, off, &st);
+  if (dir < 0 ? p == 0 : p + 1 >= s->npars) return GX_E_FORMAT;
+  a = dir < 0 ? st - s->pars[p - 1].len : st;
+  ot = s->pars[dir < 0 ? p - 1 : p + 1].len;
+  if ((rc = reorder_pars(s, a, (dir < 0 ? ot : s->pars[p].len) + 1, 2))) return (int)rc;
+  *newoff = dir < 0 ? off - ot : off + ot;
+  return GX_OK;
+}
+static int reorder_pars(gx_story *s, gx_u32 off, gx_u32 n, int mode) {      /* 0 sort up, 1 sort down, 2 swap two */
   gx_u32 first, last, start = 0, pos, np, i, j, end, rc, rn = 0, mn = 0, tn = 0, run0, mark0, runs, marks, base;
   SortPar *it = NULL; gx_u8 *text = NULL; gx_par *pars = NULL; gx_run *rr = NULL; gx_mark *mm = NULL;
   if (off >= s->tlen) off = s->tlen - 1;
@@ -588,7 +601,7 @@ int gx_story_sort_pars(gx_story *s, gx_u32 off, gx_u32 n, int descending) {
   if (np < 2) return GX_E_FORMAT;
   for (i = 0, pos = base; i < np; i++) pos += s->pars[first + i].len;
   end = pos;
-  for (i = base; i < end; i++) if (s->text[i] == GM_OBJECT) return GX_E_FORMAT;
+  if (mode != 2) for (i = base; i < end; i++) if (s->text[i] == GM_OBJECT) return GX_E_FORMAT;
   if ((rc = begin_edit(s))) return rc;
   for (i = 0, pos = base; i <= np; i++) { if ((rc = split_run(s, pos))) return rc; if (i < np) pos += s->pars[first + i].len; }
   run0 = gx_story_run_index(s, base, &start); mark0 = gx_story_marker_index(s, base);
@@ -603,11 +616,12 @@ int gx_story_sort_pars(gx_story *s, gx_u32 off, gx_u32 n, int descending) {
     mn += p->nmark;
   }
   runs = rn; marks = mn;
-  for (i = 1; i < np; i++) {                                     /* insertion sort: stable, and lists are short */
+  if (mode == 2) { SortPar k = it[0]; it[0] = it[1]; it[1] = k; }
+  else for (i = 1; i < np; i++) {                                /* insertion sort: stable, and lists are short */
     SortPar k = it[i];
     for (j = i; j; j--) {
       int c = gx_text_compare(s->text + it[j - 1].off, it[j - 1].len - 1, s->text + k.off, k.len - 1);
-      if (descending ? c >= 0 : c <= 0) break;
+      if (mode ? c >= 0 : c <= 0) break;
       it[j] = it[j - 1];
     }
     it[j] = k;
@@ -634,4 +648,11 @@ int gx_story_sort_pars(gx_story *s, gx_u32 off, gx_u32 n, int descending) {
   gx_free(it); gx_free(text); gx_free(pars); gx_free(rr); gx_free(mm);
   merge_runs(s);
   return GX_OK;
+}
+
+/* the last match that starts before `before`, or -1 */
+long gx_story_find_back(const gx_story *s, gx_u32 before, const char *what, gx_u32 n, int flags) {
+  long at = gx_story_find(s, 0, what, n, flags), last = -1;
+  while (at >= 0 && (gx_u32)at < before) { last = at; at = gx_story_find(s, (gx_u32)at + 1, what, n, flags); }
+  return last;
 }
