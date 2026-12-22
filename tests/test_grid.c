@@ -410,6 +410,10 @@ static void test_names_tables(void) {
   CHECK(gx_grid_shift(G, S(), 0, 1, 1) == GX_OK && t->r2 == 6 && gx_grid_name(G, "Costs")->r2 == 5 && numat("B7") == 19);
   CHECK(gx_grid_shift(G, S(), 0, 1, -1) == GX_OK && t->r2 == 5);
   CHECK(gx_grid_shift_cells(G, S(), 2, 1, 2, 1, 1, 1) != GX_OK);                 /* would tear the table */
+  CHECK(gx_grid_rename_name(G, "costs", "Price") == GX_OK && gx_grid_rename_name(G, "Price", "Table1") != GX_OK && gx_grid_rename_name(G, "Table1", "Stock") == GX_OK);
+  gx_wb_init(&w); gx_grid_formula_text(G, gx_sheet_cell(S(), 0, 3), &w); CHECK(w.len == 10 && !memcmp(w.p, "SUM(Price)", 10)); gx_wb_free(&w);
+  CHECK(numat("D1") == 19 && numat("D3") == 19);
+  CHECK(gx_grid_rename_name(G, "Price", "Costs") == GX_OK && gx_grid_rename_name(G, "Stock", "Table1") == GX_OK);
   /* filter: criteria D8:E9 against the data of the table */
   IN("F1", "Cost"); IN("F2", ">3"); crit.r1 = 0; crit.c1 = 5; crit.r2 = 1; crit.c2 = 5;
   CHECK(gx_grid_filter(G, S(), 0, 0, 4, 1, &crit, 0, keep) == GX_OK && !keep[0] && keep[1] && !keep[2] && keep[3]);

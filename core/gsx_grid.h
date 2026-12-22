@@ -106,6 +106,7 @@ void gx_grid_delete_name(gx_grid *g, gx_u32 index);
 gx_tbl *gx_grid_table_named(const gx_grid *g, const char *name, gx_u32 *sheet);
 gx_tbl *gx_sheet_table_at(const gx_sheet *sh, gx_u32 row, gx_u16 col);
 /* gsx_edit.c: tables, data tools, validation, document properties */
+int  gx_grid_rename_name(gx_grid *g, const char *from, const char *to);   /* a defined name or table; formulas follow */
 gx_tbl *gx_grid_add_table(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2, int has_header);   /* NULL: overlaps a table or merge */
 void gx_sheet_remove_table(gx_sheet *sh, gx_tbl *t);
 int  gx_grid_table_total(gx_grid *g, gx_sheet *sh, gx_tbl *t, int on);
