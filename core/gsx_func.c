@@ -29,7 +29,8 @@ static int push(Nums *a, double d) {
   }
   a->v[a->n++] = d; return 1;
 }
-/* Numbers of the arguments: ranges contribute numeric cells only, direct values are converted. Returns an error code. */
+/* Numbers of the arguments: ranges contribute numeric cells only, direct values are converted.
+ * Returns 0, or 1 + the error value (#DIV/0! is error value 0). */
 gx_u8 gx_gather(gx_ectx *e, gx_val *a, int n, Nums *out) {
   int i; gx_u32 r, c; gx_u8 er = 0; double d;
   for (i = 0; i < n; i++) {
@@ -37,10 +38,10 @@ gx_u8 gx_gather(gx_ectx *e, gx_val *a, int n, Nums *out) {
       Dim m = dim(e, a[i]);
       for (r = 0; r < m.rows; r++) for (c = 0; c < m.cols; c++) {
         gx_val v = at(e, a[i], r, c);
-        if (v.t == V_ERR) return v.err;
-        if (v.t == V_NUM && !push(out, v.n)) return GE_VALUE;
+        if (v.t == V_ERR) return (gx_u8)(v.err + 1);
+        if (v.t == V_NUM && !push(out, v.n)) return GE_VALUE + 1;
       }
-    } else { if (!to_num(e, a[i], &d, &er)) return er; if (!push(out, d)) return GE_VALUE; }
+    } else { if (!to_num(e, a[i], &d, &er)) return (gx_u8)(er + 1); if (!push(out, d)) return GE_VALUE + 1; }
   }
   return 0;
 }
@@ -96,6 +97,7 @@ static int matches(gx_ectx *e, gx_val v, gx_val crit) {
   switch (op) { case T_EQ: return cmp == 0; case T_NE: return cmp != 0; case T_LT: return cmp < 0; case T_LE: return cmp <= 0; case T_GT: return cmp > 0; }
   return cmp >= 0;
 }
+int gx_criteria(gx_ectx *e, gx_val v, gx_val crit) { return matches(e, v, crit); }
 /* SUMIF(S), COUNTIF(S), AVERAGEIF: pairs of (range, criterion), and the range to add up (V_BLANK to only count). */
 static gx_val if_family(gx_ectx *e, gx_val *pairs, int npairs, gx_val sum, int mode /* 0 sum, 1 count, 2 average */) {
   Dim m, mk; gx_u32 r, c, hits = 0; int k; double total = 0;
@@ -201,7 +203,7 @@ gx_val gx_func_more(gx_ectx *e, gx_u16 id, gx_val *a, int n) {
       if (id == 66 || id == 67) { NUM(1, d); er = gx_gather(e, a, 1, &s); }
       else if (id == 68) { NUM(0, d); d2 = 0; if (n > 2) { NUM(2, d2); } er = gx_gather(e, a + 1, 1, &s); }
       else er = gx_gather(e, a, n, &s);
-      if (er) { gx_free(s.v); return v_err(er); }
+      if (er) { gx_free(s.v); return v_err((gx_u8)(er - 1)); }
       out = v_err(GE_NUM);
       if (id == 68) {
         k = 1; j = 0;

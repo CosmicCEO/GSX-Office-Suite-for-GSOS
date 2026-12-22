@@ -185,6 +185,10 @@ GRID (GROUP)
          MERG  vu n, then n × {vu r1, vu c1, vu r2, vu c2}
          FRZN  vu rows, vu cols (freeze panes)
          SORT  last sort key, optional
+         tabl  vu n, then n x {pstr name, vu r1, vu c1, vu r2, vu c2, u8 flags, u8 style}   ; flags: 1 header row, 2 total row (r2), 4 banded rows, 8 first column, 16 last column, 32 banded columns
+         dval  vu n, then n x {vu r1, vu c1, vu r2, vu c2, pstr rule}   ; rule "whole 1..10 ? prompt ! message"; types whole decimal list date time length custom
+         hdft  pstr header, pstr footer   ; each "left|center|right"
+  name   (in GRID) defined names: vu n, then n x {pstr name, u8 sheet, vu r1, vu c1, vu r2, vu c2}
 ```
 
 Column widths and row heights: bit 15 (0x8000) marks a hidden column or row; the other bits keep its size. Cell format `vAlign` bit 7 (0x80) means wrap text.
@@ -200,7 +204,7 @@ Column widths and row heights: bit 15 (0x8000) marks a hidden column or row; the
 | 4 error | `u8` (0 #DIV/0!, 1 #N/A, 2 #NAME?, 3 #NULL!, 4 #NUM!, 5 #REF!, 6 #VALUE!) |
 | 5 formula | `vu tokenLen`, tokens, cached value (a type 1–4 record without styling) |
 
-**Formula tokens (RPN, stack-based):** `0x01 f64`, `0x02 vu sstrIdx`, `0x03 {u16 col, u16 row, u8 absFlags}` (cell ref), `0x04 {ref, ref}` (range), `0x05 {u16 funcId, u8 argc}`, `0x06 {pstr name, u8 argc}` (function by name, **evaluates to #NAME?** but round-trips), operators `0x10..0x1F` (+ − × ÷ ^ & comparison…, unary −, %). Function ids come from a published registry; v0.1 supports a core set (arithmetic, SUM/AVERAGE/MIN/MAX/COUNT, IF/AND/OR/NOT, ROUND family, text basics, simple lookup; no date functions in v0.1; number formats do cover date and time codes, shown from the Excel 1900 serial system, display only). Cross-sheet refs add a `u8 sheetIdx` token prefix. Tables-as-ranges and structured references are flattened to plain ranges by the bridge.
+**Formula tokens (RPN, stack-based):** `0x01 f64`, `0x02 vu sstrIdx`, `0x03 {u16 col, u16 row, u8 absFlags}` (cell ref), `0x04 {ref, ref}` (range), `0x05 {u16 funcId, u8 argc}`, `0x06 {pstr name, u8 argc}` (function by name, **evaluates to #NAME?** but round-trips), `0x0B pstr` (a defined or table name; unknown names evaluate to #NAME?; added in 0.7, older readers cannot evaluate or show formulas that use it), operators `0x10..0x1F` (+ − × ÷ ^ & comparison…, unary −, %). Function ids come from a published registry; v0.1 supports a core set (arithmetic, SUM/AVERAGE/MIN/MAX/COUNT, IF/AND/OR/NOT, ROUND family, text basics, simple lookup; no date functions in v0.1; number formats do cover date and time codes, shown from the Excel 1900 serial system, display only). Cross-sheet refs add a `u8 sheetIdx` token prefix. Tables-as-ranges and structured references are flattened to plain ranges by the bridge.
 
 Cached values are always present so a file opens instantly and a bridge can show results without recomputing.
 
