@@ -100,3 +100,18 @@ Each reference to a not-yet-calculated formula cost a 2.7 KB value array plus fr
 
 **L-048 · `[emu]` · At 2.8 MHz typed characters were lost.**
 One keystroke took about 0.8 s to lay out and repaint; the event queue holds about 20 events, so steady typing overflowed it. Accelerated test runs never showed it. Fix: take every queued printable key and insert them together with one repaint. Measure typing at `speed(2)` with keys spaced like a typist.
+
+**L-049 · `[emu]` · An identifier that the Toolbox already uses fails with a misleading error.**
+`ok` gave `identifier expected`, a `Line` typedef and a second `askWin` gave `duplicate symbol`; host builds were clean. Fix: rename (`hit`, `TLine`).
+
+**L-050 · `[emu]` · 640-mode text colours and `SetSolidPenPat` keep only two bits.**
+Coloured text and highlights came out wrong. Fix: draw black on white, then paint the run with a full 32-byte dither pattern (`SetPenPat`): `modeOR` colours the ink, `modeBIC` colours the background.
+
+**L-051 · `[emu]` · Linking the whole core into every app outgrew a 1 MB volume.**
+Each app was about 350 KB. Fix: each app links only the core modules it calls (Write 173 KB, Slides 125 KB, Grids 280 KB).
+
+**L-052 · `[host]` · Sorting rows left formulas pointing at the old row.**
+`gx_grid_sort` moved token streams unchanged. Fix: shift relative references by the row distance.
+
+**L-053 · `[emu]` · One `testall` session for all test programs no longer finishes.**
+It passed 600 s, and a test program run in the shell that had just linked it hung too. Fix: build each test in one session and run it in the next (`BTWORD` and friends).

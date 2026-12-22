@@ -180,7 +180,7 @@ static void HandleMenu(int item) {
   switch (item) {
     case file_Quit: done = 1; break;
     case apple_About:
-      message = "GSX Office 0.3 - Word, Grid and Slides for GS/OS (MIT).";
+      message = "GSX Office 0.4 - Word, Grid and Slides for GS/OS (MIT).";
       Redraw();
       break;
     default: break;
