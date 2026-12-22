@@ -144,7 +144,7 @@ DECK = [
 
 
 # ---- planned for 0.2-0.5 and not built (checked against the 0.5 menus and key handlers). (app, group or area, feature, new tier) ----
-# Grids has no Undo and Slides undo covers text only; those rows are not in the catalogs, so see docs/feature-plan.md.
+# Grids and Slides undo (0.6) are not rows in the catalogs; see docs/feature-plan.md.
 DEFERRED = [
  ("GSX-Write", "Keyboard", "Line Break|Tab|Tab Character|Delete Next Word", "0.6"),
  ("GSX-Write", "Keyboard", "Column Break|Move Paragraph Up|Move Paragraph Down|Promote|Demote", "0.7"),

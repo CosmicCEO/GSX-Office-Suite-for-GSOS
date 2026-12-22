@@ -306,4 +306,34 @@ static void test_sheet_ops(void) {
   gx_grid_free(G);
 }
 
-int main(void) { RUN(test_sheet_ops); RUN(test_replace); RUN(test_arith); RUN(test_func_set_a); RUN(test_func_set_b); RUN(test_edit_ops); RUN(test_decimals); RUN(test_chain); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }
+static void hist_mark(gx_hist *h, gx_u32 tag) { gx_wbuf w; gx_wb_init(&w); gx_grid_save(G, &w); gx_hist_mark(h, &w, tag); }
+static int hist_step(gx_hist *h, int redo, gx_u32 *tag) {
+  gx_wbuf w; gx_u8 *p; gx_u32 n; gx_grid *g = NULL;
+  gx_wb_init(&w); gx_grid_save(G, &w);
+  if (!gx_hist_step(h, redo, &w, *tag, &p, &n, tag)) return 0;
+  CHECK_EQ(gx_grid_load(p, n, &g), 0); gx_free(p);
+  if (!g) return 0;
+  gx_grid_free(G); G = g; return 1;
+}
+static void test_history(void) {
+  static gx_hist h; gx_u32 tag = 9; int i; char b[16];
+  G = gx_grid_new();
+  CHECK(!hist_step(&h, 0, &tag));                                   /* nothing to undo */
+  hist_mark(&h, 1); IN("A1", "1");
+  hist_mark(&h, 2); IN("B1", "=A1+1"); gx_grid_recalc(G);
+  hist_mark(&h, 3);                                                 /* a command that changed nothing */
+  CHECK(hist_step(&h, 0, &tag)); CHECK_EQ(tag, 2); CHECK(numat("B1") == -9999); CHECK(numat("A1") == 1);
+  CHECK(hist_step(&h, 0, &tag)); CHECK_EQ(tag, 1); CHECK(numat("A1") == -9999);
+  CHECK(!hist_step(&h, 0, &tag));
+  CHECK(hist_step(&h, 1, &tag)); CHECK(numat("A1") == 1);
+  CHECK(hist_step(&h, 1, &tag)); CHECK(numat("B1") == 2);
+  CHECK(!hist_step(&h, 1, &tag));
+  CHECK(hist_step(&h, 0, &tag)); hist_mark(&h, 4); IN("C1", "7"); CHECK(!hist_step(&h, 1, &tag));   /* a new edit drops redo */
+  gx_hist_clear(&h); CHECK(!hist_step(&h, 0, &tag));
+  for (i = 0; i < GX_HIST_MAX + 5; i++) { hist_mark(&h, 0); sprintf(b, "%d", i); IN("A1", b); }     /* oldest steps fall off */
+  for (i = 0; hist_step(&h, 0, &tag); i++) ;
+  CHECK_EQ(i, GX_HIST_MAX); CHECK(numat("A1") == 4);
+  gx_hist_clear(&h); gx_grid_free(G);
+}
+
+int main(void) { RUN(test_history); RUN(test_sheet_ops); RUN(test_replace); RUN(test_arith); RUN(test_func_set_a); RUN(test_func_set_b); RUN(test_edit_ops); RUN(test_decimals); RUN(test_chain); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }

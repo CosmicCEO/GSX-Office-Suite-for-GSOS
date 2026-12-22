@@ -21,7 +21,7 @@ Get `GSX-OFFICE-0.5.2mg` (or `.po`, or the `.zip`) from [Releases](https://githu
 
 - **Emulator only.** No real hardware, no other System version.
 - No printing (1.0). No pictures.
-- **Grids has no undo.** Slides undo covers text in a box only.
+- **Grids has no undo.** Slides undo covers text in a box only. Both are added on `main` for 0.6, not yet released.
 - Slides text has one style: no fonts, bold or bullets yet. Grids cannot merge cells (merges in an opened file are kept).
 - Write: Tab does not type in body text; zoom does not scale indents.
 - Memory: all apps start with 1.25 MB. At 1 MB Write and Slides start, Grids does not. 2 MB or more recommended.

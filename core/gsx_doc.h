@@ -108,6 +108,18 @@ int  gx_common_add_color(gx_common *c, gx_u16 rgb444);                 /* return
 void gx_common_oid_floor(gx_common *c, gx_u32 oid);
 int  gx_load_check_head(gx_common *c);                                  /* version/features guard */
 
+/* ---------- undo history for the grid and deck: whole saved documents ---------- */
+#define GX_HIST_MAX 16
+#define GX_HIST_BYTES 65536UL            /* undo and redo together; the newest step is always kept */
+typedef struct { gx_u8 *p; gx_u32 n, tag; } gx_snap;
+typedef struct { gx_snap s[2][GX_HIST_MAX]; int n[2]; gx_u32 bytes; } gx_hist;   /* [0] undo, [1] redo; start zeroed */
+void gx_hist_clear(gx_hist *h);
+/* Call before a change, with the saved document; takes w. tag is the caller's (cursor place). */
+void gx_hist_mark(gx_hist *h, gx_wbuf *w, gx_u32 tag);
+/* Undo (redo=0) or redo: give the current document (cur is taken) and get the one to load, to be gx_free'd.
+ * Steps that would change nothing are skipped. Returns 0 if there is none. */
+int  gx_hist_step(gx_hist *h, int redo, gx_wbuf *cur, gx_u32 curtag, gx_u8 **p, gx_u32 *n, gx_u32 *tag);
+
 /* ---------- Word document ---------- */
 typedef struct { gx_u32 story_oid; gx_u16 colspan, rowspan; gx_u8 flags; gx_props props; } gx_cell;
 typedef struct {

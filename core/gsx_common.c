@@ -159,3 +159,42 @@ int gx_common_emit_stories(const gx_common *c, gx_node **list) {
   }
   return GX_OK;
 }
+
+static void hist_drop(gx_hist *h, int k, int i) {
+  h->bytes -= h->s[k][i].n; gx_free(h->s[k][i].p);
+  h->n[k]--; memmove(&h->s[k][i], &h->s[k][i + 1], (size_t)(h->n[k] - i) * sizeof(gx_snap));
+}
+static void hist_push(gx_hist *h, int k, gx_wbuf *w, gx_u32 tag) {
+  gx_u8 *p; gx_snap *e;
+  if (w->err || !w->len) { gx_wb_free(w); return; }
+  if (h->n[k] == GX_HIST_MAX) hist_drop(h, k, 0);
+  while (h->bytes + w->len > GX_HIST_BYTES && (h->n[0] || h->n[1])) hist_drop(h, h->n[k] ? k : !k, 0);
+  p = (gx_u8 *)gx_realloc(w->p, w->len);               /* give back the buffer's spare room */
+  e = &h->s[k][h->n[k]++];
+  e->p = p ? p : w->p; e->n = w->len; e->tag = tag; h->bytes += w->len;
+  w->p = NULL; w->len = 0;
+}
+static int hist_same(const gx_hist *h, int k, const gx_wbuf *w) {
+  const gx_snap *e;
+  if (!h->n[k]) return 0;
+  e = &h->s[k][h->n[k] - 1];
+  return e->n == w->len && !memcmp(e->p, w->p, (size_t)w->len);
+}
+void gx_hist_clear(gx_hist *h) {
+  int k;
+  for (k = 0; k < 2; k++) while (h->n[k]) hist_drop(h, k, h->n[k] - 1);
+}
+void gx_hist_mark(gx_hist *h, gx_wbuf *w, gx_u32 tag) {
+  while (h->n[1]) hist_drop(h, 1, h->n[1] - 1);
+  if (hist_same(h, 0, w)) { h->s[0][h->n[0] - 1].tag = tag; gx_wb_free(w); return; }
+  hist_push(h, 0, w, tag);
+}
+int gx_hist_step(gx_hist *h, int redo, gx_wbuf *cur, gx_u32 curtag, gx_u8 **p, gx_u32 *n, gx_u32 *tag) {
+  gx_snap e;
+  while (hist_same(h, redo, cur)) hist_drop(h, redo, h->n[redo] - 1);
+  if (cur->err || !h->n[redo]) { gx_wb_free(cur); return 0; }
+  e = h->s[redo][--h->n[redo]]; h->bytes -= e.n;          /* ours now, so making room cannot free it */
+  hist_push(h, !redo, cur, curtag);
+  *p = e.p; *n = e.n; *tag = e.tag;
+  return 1;
+}

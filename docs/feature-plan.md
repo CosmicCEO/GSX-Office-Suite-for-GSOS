@@ -51,8 +51,9 @@ Every release ends with the same exit check: all suites pass in the emulator (`[
 
 | Not built | Now |
 |---|---|
-| Grids undo (planned "all three apps", 0.2) | 0.6 |
-| Slides undo beyond box text; cut, copy, paste of slides and boxes | 0.6 |
+| Grids undo (planned "all three apps", 0.2) | done for 0.6, unreleased |
+| Slides undo beyond box text | done for 0.6, unreleased |
+| Slides cut, copy, paste of slides and boxes | 0.6 |
 | Grids merge and unmerge cells, cell indent, clear formats, custom sort, categorized function picker | 0.6 |
 | Slides text formatting, alignment, bullets, find and replace, hide slide, effect duration, advance timing, delete table row or column | 0.6 |
 | Write Tab and line break in body text, delete next word, page up/down, replace one, find previous, Heading 3, select table/row/column/cell, next footnote, page-width zoom, clear all formatting | 0.6 |
@@ -60,7 +61,7 @@ Every release ends with the same exit check: all suites pass in the emulator (`[
 | Spelling and thesaurus in Slides | 1.5 |
 | Picture bullets, text effects, vertical text, right-to-left, East Asian text, equations, transition sounds, Morph | out |
 
-0.6 is now large. If it has to be split, undo comes first: it protects the user's work.
+0.6 is now large. Undo came first: it protects the user's work. Grids and Slides keep up to 16 saved copies of the whole document (64 KB in all); Slides also keeps its per-keystroke undo while a box is being edited.
 
 ## GSX-Write
 

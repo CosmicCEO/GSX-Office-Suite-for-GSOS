@@ -6,6 +6,7 @@
  * Left / Up / Delete = previous, Esc or Q ends.
  * Design menu: footer, slide numbers and dark background on the one master; Notes Page shows the speaker notes under
  * the slide. Table boxes: Tab starts the next cell, Return the next row. File > Import Outline reads a text file.
+ * Undo and redo: text in the box being edited first, then saved copies of the whole deck (one per box visit).
  * Not yet: images, moving or resizing boxes, text selection and formatting in boxes.
  *
  * Same program shape as gsxview.c and gsxgrid.c. */
@@ -96,13 +97,26 @@ static const char *dirName[] = { "left", "right", "up", "down" };
 
 /* ---- document ----------------------------------------------------------------------------- */
 
+static gx_hist hist;                    /* undo and redo */
+static int textMarked = 0;              /* this visit to a box already has its undo step */
+
 static void Reset(void) { cur = 0; top = 0; editBox = -1; caret = 0; dirty = 0; message = NULL; }
 
 static void FreeDeck(void) {
   if (deck) { gx_deck_free(deck); deck = NULL; }
   curPath[0] = 0;
+  gx_hist_clear(&hist);
   Reset();
 }
+
+static void Mark(void) {                       /* call before changing the deck */
+  gx_wbuf w;
+  if (!deck) return;
+  gx_wb_init(&w);
+  if (gx_deck_save(deck, &w) != 0 || w.err) { gx_wb_free(&w); SysBeep(); return; }
+  gx_hist_mark(&hist, &w, cur);
+}
+static void MarkText(void) { if (!textMarked) { Mark(); textMarked = 1; } }
 
 static void LoadDeck(const char *path) {
   FILE *f; unsigned char *buf; size_t n; gx_deck *d = NULL; int rc;
@@ -565,7 +579,7 @@ static void StartEdit(int box, Point p) {
   gx_story *st = gx_deck_box_story(deck, b);
   Rect r; int k, x; gx_u32 off;
   if (!st || !st->tlen) return;
-  editBox = box;
+  editBox = box; textMarked = 0;
   BoxRect(b, &stage, &r);
   WrapBox(b, st, &r);
   caret = st->tlen - 1;
@@ -640,6 +654,7 @@ static int AddRow(gx_story *st) {
   gx_u8 row[34]; int n = 0, i;
   row[n++] = GM_CR;
   for (i = (int)st->tlen - 2; i >= 0 && st->text[i] != GM_CR; i--) if (st->text[i] == 9 && n < 33) row[n++] = 9;
+  MarkText();
   if (gx_story_insert(st, st->tlen - 1, row, (gx_u32)n) != GX_OK) return 0;
   dirty = 1;
   return 1;
@@ -664,6 +679,7 @@ static void TableMove(gx_story *st, int down) {
 static void TableColumn(void) {
   gx_box *b = EditBox(); gx_story *st = b && b->kind == GB_TABLE ? gx_deck_box_story(deck, b) : NULL; gx_u32 i; gx_u8 tab = 9;
   if (!st) { SysBeep(); return; }                       /* click in a table first */
+  Mark(); textMarked = 0;
   for (i = st->tlen; i > 0; i--) if (st->text[i - 1] == GM_CR) { if (gx_story_insert(st, i - 1, &tab, 1) != GX_OK) break; if (caret >= i) caret++; }
   dirty = 1; RedrawEdit();
 }
@@ -678,10 +694,11 @@ static void EditKey(int c) {
   else if (b->kind == GB_TABLE && (c == 0x09 || c == 0x0D)) TableMove(st, c == 0x0D);
   else if (c == 0x0B) MoveLine(-1, st);
   else if (c == 0x0A) MoveLine(1, st);
-  else if (c == 0x7F) { if (caret > 0 && gx_story_delete(st, caret - 1, 1) == GX_OK) { caret--; dirty = 1; } }
+  else if (c == 0x7F) { if (caret > 0) MarkText(); if (caret > 0 && gx_story_delete(st, caret - 1, 1) == GX_OK) { caret--; dirty = 1; } }
   else if (c == 0x0D || (c >= 32 && c < 127)) {
     gx_u8 more[TYPE_AHEAD]; int n = 1; more[0] = (gx_u8)c;
     if (c != 0x0D) n = TypeAhead((gx_u8)c, more);
+    MarkText();
     if (gx_story_insert(st, caret, more, (gx_u32)n) == GX_OK) { caret += n; dirty = 1; }
     else SysBeep();
   } else return;
@@ -863,6 +880,7 @@ static void Changed(gx_u32 select) { dirty = 1; editBox = -1; cur = select; Redr
 
 static void SlideCommand(int item) {
   if (!deck) return;
+  if (item != slide_Delete) Mark();                   /* delete marks after its question */
   switch (item) {
     case slide_Only: case slide_Blank: {
       gx_u32 at = deck->nslides ? cur + 1 : 0;
@@ -874,7 +892,7 @@ static void SlideCommand(int item) {
       if (cur >= deck->nslides || gx_deck_add_box(deck, &deck->slides[cur], GB_TABLE, 480, 1500, 4800, 1800, &b) != GX_OK) { SysBeep(); break; }
       st = gx_deck_box_story(deck, b);
       if (st) gx_story_set_utf8(st, "\t\t\n\t\t\n\t\t", 8);
-      dirty = 1; editBox = (int)deck->slides[cur].nboxes - 1; caret = 0; RedrawWindow();
+      dirty = 1; editBox = (int)deck->slides[cur].nboxes - 1; caret = 0; textMarked = 0; RedrawWindow();
       break; }
     case slide_DelBox:
       if (editBox < 0 || editBox == BOX_NOTES || gx_deck_delete_box(deck, &deck->slides[cur], (gx_u32)editBox) != GX_OK) { SysBeep(); break; }
@@ -886,9 +904,11 @@ static void SlideCommand(int item) {
       if (gx_deck_add_slide(deck, layout, at, NULL) == GX_OK) Changed(at); else SysBeep();
       break; }
     case slide_Dup: if (deck->nslides && gx_deck_duplicate_slide(deck, cur, NULL) == GX_OK) Changed(cur + 1); else SysBeep(); break;
-    case slide_Delete:                                     /* a deck keeps at least one slide; no undo, so ask */
+    case slide_Delete:                                     /* a deck keeps at least one slide */
       if (deck->nslides < 2) { SysBeep(); break; }
-      if (Ask("Delete this slide?", "Delete", NULL) == 1 && gx_deck_delete_slide(deck, cur) == GX_OK) {
+      if (Ask("Delete this slide?", "Delete", NULL) != 1) break;
+      Mark();
+      if (gx_deck_delete_slide(deck, cur) == GX_OK) {
         if (top) top--;
         Changed(cur < deck->nslides ? cur : deck->nslides - 1);
       }
@@ -908,12 +928,15 @@ static void Design(int item) {
       b = gx_deck_master_find(deck, GR_FOOTER); st = b ? gx_deck_box_story(deck, b) : NULL;
       if (st) { for (i = 0, n = 0; i < (int)st->tlen && n < FIND_MAX; i++) if (st->text[i] >= 32 && st->text[i] < 127) text[n++] = (char)st->text[i]; text[n] = 0; }
       if (!AskText("Footer on every slide:", text)) return;
+      Mark();
       if (gx_deck_master_box(deck, GR_FOOTER, text[0] ? text : NULL) != GX_OK) { SysBeep(); return; }
       break;
     case dsn_Numbers:
+      Mark();
       if (gx_deck_master_box(deck, GR_NUMBER, gx_deck_master_find(deck, GR_NUMBER) ? NULL : "#") != GX_OK) { SysBeep(); return; }
       break;
     case dsn_Dark: {
+      Mark();
       int ink = gx_common_add_color(&deck->c, 0x0000), paper = gx_common_add_color(&deck->c, 0x0FFF);
       if (ink < 0 || paper < 0) { SysBeep(); return; }
       deck->masters[0].bg = (gx_u8)(Dark() ? paper : ink);
@@ -958,16 +981,29 @@ static void SetTransition(int item) {
   t = deck->slides[cur].tran;
   if (item >= tran_Dir) t.dir = (gx_u8)(item - tran_Dir);
   else { t.kind = (gx_u8)(item - tran_Kind); if (!t.duration_ms) t.duration_ms = 500; }
+  Mark();
   if (gx_deck_set_transition(deck, &deck->slides[cur], &t) != GX_OK) { SysBeep(); return; }
   dirty = 1;
   if (docWindow) { StartDrawing(docWindow); DrawStatus(); }
 }
 
-static void Undo(void) {
-  gx_box *b = EditBox(); gx_story *st = b ? gx_deck_box_story(deck, b) : NULL;
-  if (!st || gx_story_undo(st) != GX_OK) { SysBeep(); return; }
-  if (caret > st->tlen - 1) caret = st->tlen - 1;
-  dirty = 1; RedrawEdit();
+/* shortcut: saves and reloads the whole deck, so a big one is slow to edit; store changed slides if so. */
+static void Undo(int redo) {
+  gx_box *b; gx_story *st; gx_wbuf w; gx_u8 *p; gx_u32 n, at; gx_deck *d = NULL;
+  if (!deck || showWindow) return;
+  b = EditBox(); st = b ? gx_deck_box_story(deck, b) : NULL;
+  if (st && (redo ? gx_story_redo(st) : gx_story_undo(st)) == GX_OK) {
+    if (caret > st->tlen - 1) caret = st->tlen - 1;
+    dirty = 1; RedrawEdit(); return;
+  }
+  gx_wb_init(&w);
+  if (gx_deck_save(deck, &w) != 0 || w.err) { gx_wb_free(&w); SysBeep(); return; }
+  if (!gx_hist_step(&hist, redo, &w, cur, &p, &n, &at)) { SysBeep(); return; }
+  if (gx_deck_load(p, n, &d) != 0 || !d) { if (d) gx_deck_free(d); gx_free(p); SysBeep(); return; }
+  gx_free(p);
+  gx_deck_free(deck); deck = d;
+  textMarked = 0;
+  Changed(at < d->nslides ? at : d->nslides - 1);
 }
 
 static void InitMenus(void) {
@@ -1011,7 +1047,8 @@ static void InitMenus(void) {
                      "--Delete Box\\N309\r"
                      ".\r"), 0);
   InsertMenu(NewMenu(">> Edit \\N3\r"
-                     "--Undo\\N250V*Zz\r"
+                     "--Undo\\N250*Zz\r"
+                     "--Redo\\N266V*Yy\r"
                      "--Cut\\N251*Xx\r"
                      "--Copy\\N252*Cc\r"
                      "--Paste\\N253*Vv\r"
@@ -1050,7 +1087,8 @@ static void HandleMenu(int item) {
     case file_Outline: if (MayDiscard()) ImportOutline(); break;
     case show_Start:   StartShow(0); break;
     case show_Here:    StartShow(cur); break;
-    case edit_Undo:    Undo(); break;
+    case edit_Undo:    Undo(0); break;
+    case 266:          Undo(1); break;
     case file_Close:   EndShow(); if (MayDiscard()) { CloseEditWindow(); FreeDeck(); } break;
     case file_Quit:    if (MayDiscard()) done = 1; break;
     case apple_About:  message = "GSX-Slides 0.5 - part of the GSX Office Suite (MIT)."; ShowDeck(); message = NULL; break;

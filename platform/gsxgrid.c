@@ -7,7 +7,8 @@
  * columns, column widths and row heights; AutoSum; New, Open, Save, Save As, with a prompt before changes are lost.
  * Sort, find, go to, function menu, manual calculation, show formulas, fonts and sizes.
  * Several sheets, frozen panes, hidden and auto-fitted rows and columns, wrapped text, paste values.
- * Not yet: merges, undo.
+ * Undo and redo of every change (saved copies of the whole document).
+ * Not yet: merges.
  *
  * Written against the ORCA/C 2.3 Toolbox headers; same program shape as gsxview.c. Untested on a device until
  * run in an emulator (see docs/on-device-notes.md for the results so far). */
@@ -99,12 +100,15 @@ static int manualCalc = 0, showFormulas = 0;
 static char findText[FIND_MAX + 1], gotoText[FIND_MAX + 1], replText[FIND_MAX + 1];
 static const char *textPrompt; static char *textBuf;
 
+static gx_hist hist;                   /* undo and redo */
+
 /* ---- document ----------------------------------------------------------------------------- */
 
 static void FreeGrid(void) {
   if (grid) { gx_grid_free(grid); grid = NULL; sheet = NULL; }
   selR = 0; selC = 0; ancR = 0; ancC = 0; selShown = 0; editing = 0; entryLen = 0; entry[0] = 0;
   dirty = 0; curPath[0] = 0; curIsSample = 0; clipLen = -1;
+  gx_hist_clear(&hist);
 }
 
 static void LoadGrid(const char *path) {
@@ -463,7 +467,37 @@ static void Changed(void) {
   RedrawAll();
 }
 
+/* The cursor place kept with an undo step: sheet, column, row. */
+static gx_u32 Place(void) { return (cur << 24) | ((gx_u32)selC << 16) | selR; }
+static void Mark(void) {                       /* call before changing the document */
+  gx_wbuf w;
+  if (!grid) return;
+  gx_wb_init(&w);
+  if (gx_grid_save(grid, &w) != 0 || w.err) { gx_wb_free(&w); SysBeep(); return; }
+  gx_hist_mark(&hist, &w, Place());
+}
+
+/* shortcut: saves and reloads the whole document, so big sheets are slow to edit; store changed cells if so. */
+static void Undo(int redo) {
+  gx_wbuf w; gx_u8 *p; gx_u32 n, at; gx_grid *g = NULL;
+  if (!grid || message) return;
+  if (editing) { editing = 0; entryLen = 0; entry[0] = 0; RedrawAll(); return; }
+  gx_wb_init(&w);
+  if (gx_grid_save(grid, &w) != 0 || w.err) { gx_wb_free(&w); SysBeep(); return; }
+  if (!gx_hist_step(&hist, redo, &w, Place(), &p, &n, &at)) { SysBeep(); return; }
+  if (gx_grid_load(p, n, &g) != 0 || !g) { gx_free(p); SysBeep(); return; }
+  gx_free(p);
+  SelHide();
+  gx_grid_free(grid); grid = g;
+  cur = at >> 24; if (cur >= g->nsheets) cur = 0;
+  sheet = g->sheets[cur];
+  selC = ancC = (gx_u16)((at >> 16) & 0xFF); selR = ancR = at & 0xFFFFUL;
+  Changed();
+  EnsureSelVisible();
+}
+
 static void Commit(void) {
+  Mark();
   entry[entryLen] = 0;
   if (gx_grid_set_input(grid, sheet, selR, selC, entry) == 0) dirty = 1;
   else SysBeep();
@@ -484,6 +518,7 @@ static void BeginEdit(int fromCell) {
 static void ClearSelection(void) {
   gx_u32 r; gx_u16 c;
   if (!grid) return;
+  Mark();
   for (r = R1(); r <= R2(); r++) for (c = C1(); c <= C2(); c++) {
     gx_gcell *cell = gx_sheet_cell(sheet, r, c);
     if (!cell) continue;
@@ -541,7 +576,7 @@ static void DoPaste(void) {
         if (own) {
           gx_gcell *x = gx_sheet_cell(sheet, r, c);
           long k = (long)(r - R1()) * clipCols + (c - C1());
-          if (k < clipCells && clipXf[k]) { x = gx_sheet_touch(sheet, r, c); if (x) x->xf = clipXf[k]; }
+          if (k < clipCells && clipXf[k] && clipXf[k] < grid->nxfs) {   /* undo can drop formats */ x = gx_sheet_touch(sheet, r, c); if (x) x->xf = clipXf[k]; }
           gx_grid_move_refs(grid, x, (long)R1() - (long)clipR, (long)C1() - (long)clipC);
         }
       }
@@ -756,6 +791,7 @@ static void DoReplace(void) {
   if (!grid) return;
   if (editing) Commit();
   if (!AskText("Replace every:", findText) || !findText[0] || !AskText("With:", replText)) return;
+  Mark();
   if (gx_grid_replace(grid, sheet, findText, replText) > 0) { dirty = 1; Changed(); }
   else SysBeep();
 }
@@ -809,26 +845,28 @@ static void SheetCommand(int item) {
     case 480: ShowSheet(cur + 1 < grid->nsheets ? cur + 1 : 0); return;
     case 481: ShowSheet(cur ? cur - 1 : grid->nsheets - 1); return;
     case 482:
+      Mark();
       for (i = 1; i < 256; i++) { sprintf(name, "Sheet%d", i); if (gx_grid_add_sheet(grid, name)) break; }
       if (i < 256) { dirty = 1; ShowSheet(grid->nsheets - 1); } else SysBeep();
       return;
     case 483:
       if (grid->nsheets < 2) { SysBeep(); return; }
-      askMsg = "Delete this sheet? No undo."; askLabel[0] = "Delete"; askLabel[1] = "Keep";
+      askMsg = "Delete this sheet?"; askLabel[0] = "Delete"; askLabel[1] = "Keep";
       i = AskSave();
       askMsg = "Save changes to this sheet?"; askLabel[0] = "Save"; askLabel[1] = "Don't Save";
       if (i != 1) return;
-      n = cur; selShown = 0;
+      Mark(); n = cur; selShown = 0;
       if (gx_grid_delete_sheet(grid, n) != 0) SysBeep(); else dirty = 1;
       ShowSheet(n < grid->nsheets ? n : grid->nsheets - 1);
       return;
     case 484:
       strncpy(nameText, sheet->name, FIND_MAX); nameText[FIND_MAX] = 0;
       if (!AskText("Sheet name:", nameText)) return;
+      Mark();
       if (gx_grid_rename_sheet(grid, cur, nameText) != 0) { SysBeep(); return; }
       break;
-    case 485: if (cur == 0 || gx_grid_move_sheet(grid, cur, cur - 1) != 0) { SysBeep(); return; } cur--; break;
-    case 486: if (cur + 1 >= grid->nsheets || gx_grid_move_sheet(grid, cur, cur + 1) != 0) { SysBeep(); return; } cur++; break;
+    case 485: Mark(); if (cur == 0 || gx_grid_move_sheet(grid, cur, cur - 1) != 0) { SysBeep(); return; } cur--; break;
+    case 486: Mark(); if (cur + 1 >= grid->nsheets || gx_grid_move_sheet(grid, cur, cur + 1) != 0) { SysBeep(); return; } cur++; break;
     default: return;
   }
   dirty = 1; sheet = grid->sheets[cur]; RedrawAll();
@@ -1157,6 +1195,8 @@ static void InitMenus(void) {
                      "--Fewer Decimals\\N286\r"
                      ".\r"), 0);
   InsertMenu(NewMenu(">> Edit \\N3\r"
+                     "--Undo\\N250*Zz\r"
+                     "--Redo\\N266V*Yy\r"
                      "--Cut\\N251*Xx\r"
                      "--Copy\\N252*Cc\r"
                      "--Paste\\N253*Vv\r"
@@ -1200,9 +1240,18 @@ static void CloseDoc(void) {
   CloseDocWindow();
 }
 
+/* Menu items that change the document. Sheet commands and Replace mark for themselves, after their prompts. */
+static int Changes(int item) {
+  return item == 253 || item == 260 || item == 264 || item == 265 || (item >= 270 && item <= 286) || (item >= 300 && item <= 314)
+      || item == 400 || item == 401 || (item >= 440 && item <= 457) || (item >= 490 && item <= 493);
+}
+
 static void HandleMenu(int item) {
   int menu = (int)(lastEvent.wmTaskData >> 16);      /* AskSave runs its own event loop: copy first */
+  if (Changes(item) && grid && !message) { if (editing) Commit(); Mark(); }
   switch (item) {
+    case 250: Undo(0); break;
+    case 266: Undo(1); break;
     case file_New:     if (MayDiscard()) { NewSheet(); ShowGrid(); } break;
     case file_Open:    if (MayDiscard()) { LoadGrid(SAMPLE_PATH); ShowGrid(); } break;
     case file_OpenDlg: if (MayDiscard() && OpenWithDialog()) ShowGrid(); break;

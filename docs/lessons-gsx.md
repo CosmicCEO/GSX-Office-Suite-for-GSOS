@@ -124,3 +124,6 @@ The grid test stopped linking ("error found during link") while the apps with th
 
 **L-056 · `[emu]` · A fixed 60,000-byte load buffer made Grids run out of memory at 1.25 MB.**
 Fix: allocate the file's size.
+
+**L-057 · `[emu]` · A Grids selection move takes 5.5 s to repaint at 2.8 MHz.**
+The whole window is redrawn; Return commits and moves, so two repaints (11 s). Screenshots taken sooner show the previous value and look like a bug. Wait for the screen to stop changing before judging. Not fixed; 0.5 is the same.

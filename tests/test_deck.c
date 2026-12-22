@@ -104,4 +104,21 @@ static void test_tables_master_layouts(void) {
   gx_deck_free(e); gx_deck_free(d);
 }
 
-int main(void) { RUN(test_tables_master_layouts); RUN(test_duplicate); RUN(test_build); RUN(test_roundtrip); RUN(test_outline); RUN(test_hostile); DONE(); }
+static void test_history(void) {
+  static gx_hist h; gx_deck *d = gx_deck_new(), *e = NULL; gx_wbuf w, w2; gx_u8 *p; gx_u32 n, tag; gx_story *st;
+  CHECK_EQ(gx_deck_add_slide(d, d->layouts[0].oid, 0, NULL), 0);
+  st = gx_deck_box_story(d, &d->slides[0].boxes[0]);
+  gx_wb_init(&w); gx_deck_save(d, &w); gx_hist_mark(&h, &w, 0);          /* visit a box and type */
+  CHECK_EQ(gx_story_insert(st, 0, (const gx_u8 *)"ab", 2), 0); CHECK_EQ(gx_story_undo(st), 0);
+  gx_wb_init(&w); gx_deck_save(d, &w);
+  CHECK(!gx_hist_step(&h, 0, &w, 0, &p, &n, &tag));                      /* text undo left nothing to do */
+  gx_wb_init(&w); gx_deck_save(d, &w); gx_hist_mark(&h, &w, 0);
+  CHECK_EQ(gx_deck_add_slide(d, d->layouts[1].oid, 1, NULL), 0);
+  gx_wb_init(&w); gx_deck_save(d, &w);
+  CHECK(gx_hist_step(&h, 0, &w, 1, &p, &n, &tag)); CHECK_EQ(gx_deck_load(p, n, &e), 0); gx_free(p); CHECK(e && e->nslides == 1 && tag == 0);
+  gx_wb_init(&w2); gx_deck_save(e, &w2);
+  CHECK(gx_hist_step(&h, 1, &w2, 0, &p, &n, &tag)); gx_deck_free(e); e = NULL; CHECK_EQ(gx_deck_load(p, n, &e), 0); gx_free(p); CHECK(e && e->nslides == 2 && tag == 1);
+  gx_hist_clear(&h); gx_deck_free(e); gx_deck_free(d);
+}
+
+int main(void) { RUN(test_history); RUN(test_tables_master_layouts); RUN(test_duplicate); RUN(test_build); RUN(test_roundtrip); RUN(test_outline); RUN(test_hostile); DONE(); }
