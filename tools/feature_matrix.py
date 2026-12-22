@@ -143,6 +143,58 @@ DECK = [
 ]
 
 
+# ---- planned for 0.2-0.5 and not built (checked against the 0.5 menus and key handlers). (app, group or area, feature, new tier) ----
+# Grids has no Undo and Slides undo covers text only; those rows are not in the catalogs, so see docs/feature-plan.md.
+DEFERRED = [
+ ("GSX-Write", "Keyboard", "Line Break|Tab|Tab Character|Delete Next Word", "0.6"),
+ ("GSX-Write", "Keyboard", "Column Break|Move Paragraph Up|Move Paragraph Down|Promote|Demote", "0.7"),
+ ("GSX-Write", "Keyboard", "Toggle Unicode Character|Spike|Insert Spike", "out"),
+ ("GSX-Write", "Navigation", "Page Up|Page Down", "0.6"),
+ ("GSX-Write", "Navigation", "Go Back", "0.7"),
+ ("GSX-Write", "Font", "Clear All Formatting", "0.6"),
+ ("GSX-Write", "Selection", "Extend Selection.*|Column Selection", "0.7"),
+ ("GSX-Write", "Clipboard", "Paste Special", "0.7"),
+ ("GSX-Write", "Editing", "Replace|Find Previous", "0.6"),
+ ("GSX-Write", "Styles", "Heading 3", "0.6"),
+ ("GSX-Write", "Styles", "Styles Gallery|Create a Style|Modify Style|New Documents.*|Update Style.*|Delete Style|Styles Pane|Style Inspector|Manage Styles|Apply Styles|Character Style", "0.7"),
+ ("GSX-Write", "Rows & Columns", "Delete Cells", "0.7"),
+ ("GSX-Write", "Table", "Select .*", "0.6"),
+ ("GSX-Write", "Footnotes", "Next Footnote", "0.6"),
+ ("GSX-Write", "Borders", "Border Painter", "0.7"),
+ ("GSX-Write", "Table Styles", "Table Styles|New Table Style|Modify Table Style|Delete Table Style", "0.7"),
+ ("GSX-Write", "Zoom", "Page Width", "0.6"),
+ ("GSX-Grids", "Function Library", "Recently Used|Financial|Logical|Text|Date & Time|Lookup & Reference|Math & Trig|More Functions", "0.6"),
+ ("GSX-Grids", "Alignment", "Merge & Center|Merge Cells|Unmerge Cells|Increase Indent|Decrease Indent", "0.6"),
+ ("GSX-Grids", "Cells", "Insert Cells|Delete Cells", "0.7"),
+ ("GSX-Grids", "Editing", "Clear All|Clear Formats", "0.6"),
+ ("GSX-Grids", "Editing", "Custom Sort", "0.6"),
+ ("GSX-Grids", "Sort & Filter", "Advanced", "0.7"),
+ ("GSX-Slides", "Files", "Document properties", "0.7"),
+ ("GSX-Slides", "Slides", ".*hide.*|Reset slide", "0.6"),
+ ("GSX-Slides", "Text", "Spelling check|Thesaurus", "1.5"),
+ ("GSX-Slides", "Text", "Picture bullets.*|Text outline.*|Text direction|AutoCorrect.*|Equations|Right-to-left.*|East Asian text", "out"),
+ ("GSX-Slides", "Text", "Font, size.*|Font colour.*|Change case.*|Paragraph alignment.*|Bullets and numbering|Find and replace.*", "0.6"),
+ ("GSX-Slides", "Text", "(?!In-place|Date/time).*", "0.7"),
+ ("GSX-Slides", "Transitions", "Effect options.*|Advance on click.*", "0.6"),
+ ("GSX-Slides", "Transitions", "Transition sounds|Morph", "out"),
+ ("GSX-Slides", "Undo & clipboard", ".*", "0.6"),
+ ("GSX-Slides", "Views", "Slide Sorter", "0.7"),
+ ("GSX-Slides", "Masters & themes", "Browse themes.*|Designer.*", "out"),
+ ("GSX-Slides", "Masters & themes", "(?!Header).*", "0.7"),
+ ("GSX-Slides", "Tables", "Draw table|Table styles.*|Merge and split cells|Distribute.*|Cell fill.*", "0.7"),
+ ("GSX-Slides", "Tables", "Insert/delete rows and columns", "0.6"),
+]
+
+
+def defer(row):
+    app, tab, group, feat, cid, tier, why = row
+    if tier in ("0.2", "0.3", "0.4", "0.5"):
+        for a, g, f, new in DEFERRED:
+            if a == app and g == (group or tab) and re.fullmatch(f, feat, re.I):
+                return app, tab, group, feat, cid, new, "not built in " + tier + (": outside what the machine can do well" if new == "out" else "; moved")
+    return row
+
+
 def word_rows(root):
     s = open(os.path.join(root, "wordcraft/crates/engine/src/catalog.rs")).read()
     body = s.split('pub const CATALOG: &str = "\\\n', 1)[1].split('";', 1)[0]
@@ -179,6 +231,7 @@ def main():
         for ra, rf, t, w in DECK:
             if re.fullmatch(ra, area) and re.fullmatch(rf, name, re.I): tier, why = t, w; break
         out.append(("GSX-Slides", area, grp, name, "", tier, why))
+    out = [defer(r) for r in out]
     if a.csv:
         with open(a.csv, "w", newline="") as f:
             w = csv.writer(f); w.writerow(["app", "tab", "group", "feature", "craft_id", "gsx_tier", "note"]); w.writerows(out)

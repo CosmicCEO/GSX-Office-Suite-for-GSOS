@@ -4,14 +4,12 @@ Project-specific notes for people and agents working on GSX. General IIgs / GS/O
 
 A concept for a native office suite for the Apple IIgs: Word, Grid (spreadsheet) and Deck (slides) sharing one document core and one compact chunked file format, plus a host-side bridge to docx/xlsx/pptx/csv.
 
-## Status (as of this snapshot)
+## Status (at 0.5)
 
-- Portable C core compiles with ORCA/C 2.3.0 B1; suites pass in CiderGS: smoke 37/37, Word 462/462, Grid 1025/1025, Deck 72/72, layout 2385/2385 `[emu]`, one test build per session (L-053). Real hardware untested.
-- GSX-Write (`platform/gsxview.c`, built as `gsxwrite`) edits in the emulator: caret, mouse selection (drag, word, paragraph), Cut/Copy/Paste/Clear/Select All through the Scrap Manager, typing in table cells, Style menu (bold, italic, underline, plain, alignment), undo, Save and Save As. 0.2 adds fonts and sizes (Font menu), Plain clears formatting, New/Close/Quit with a save prompt, redo, word, line, paragraph and document caret keys `[emu]`.
+- GSX-Write, GSX-Grids, GSX-Slides and the GSX Office start screen run in CiderGS from the release volume. What each does: README. Real hardware untested.
+- The portable core builds with ORCA/C 2.3.0 B1; device and host suites pass (counts below).
 - `platform/gsxword.c` is an old sketch that was never compiled. Treat as superseded.
-- GSX Office start screen (`platform/gsxoffice.c`): lists the apps, `QuitGS` to start one, verified in the emulator for Word, Grid and Slides. GSX Slides 0.1 (`platform/gsxslides.c`): slide list, show with transitions, next and previous `[emu]`. Build Slides last in an ORCA session and run programs in a fresh session (L-030).
-- Host bridge (Python stdlib, plus an opt-in Rust engine `bridge-rs`/`gsx-craft` on craft-libs that reads and writes docx/xlsx/pptx, `--craft`): docx, xlsx, pptx, csv, txt ↔ GSX with a loss report; cross-checked by reading output with python-docx, openpyxl, python-pptx `[host]`.
-- ProDOS image builder (`.po`/`.hdv`/`.2mg`, up to 32 MiB) and verifier: self-consistency tests only.
+- Host bridge (Python standard library, plus an opt-in Rust engine `bridge-rs` on craft-libs): docx, xlsx, pptx, csv, txt to and from GSX with a loss report `[host]`.
 
 ## Scope (locked)
 
@@ -36,18 +34,15 @@ Core files: `gsx_base`, `gsx_story`, `gsx_common`, `gsx_word`, `gsx_layout`, `gs
 
 ## Open items (carry forward)
 
-- 0.2, 0.3 and 0.4 are tagged. 0.5 to 0.7 are open.
-- 0.4 adds `[emu]`: Write lists, table editing, colours, highlight, strikethrough, super/subscript, page break, word count; Grids sort, find, go to, function menu, manual calculation, show formulas, fonts and sizes; Slides text editing, slide reorder, transitions.
-- Not in 0.4: Write table row/column/cell selection, delete cells, autofit; Slides notes view, images, shapes, text selection; Grids replace.
-- Memory `[emu]`: all apps start at 1.25 MB. At 1 MB Write reports out of memory and Grids does not load (started from the ORCA shell).
-- Speed `[emu]`, 2.8 MHz: no characters lost over 400 typed; the first key on an empty page takes about 0.65 s to show (target 0.5 s, not met).
-- Bridge: list, colour, highlight, strike/super/sub, font, size and page break do not reach `.docx`; grid cell fonts do not reach `.xlsx`. All are listed in the loss report. Releases as in `docs/feature-plan.md`.
-- Fixed after `v0.3` `[emu]`: typed characters were lost at 2.8 MHz (L-048).
-- Not yet driven on screen: most Grids Sheet and Format items; Write Styles menu except Heading 1.
+- 0.5 is released (GitHub pre-release). 0.2 to 0.4 are tags only. Next: 0.6 (`docs/feature-plan.md`, which lists what moved there).
+- Device suites `[emu]` at 0.5: smoke 37, Word 477, Grid 1055, Deck 92, Layout 2385, 0 failed. The grid test file needs two code segments.
+- Memory `[emu]`: all apps start at 1.25 MB; at 1 MB Grids does not load. The loaders now allocate the file's size, not 60,000 bytes.
+- Speed `[emu]`, 2.8 MHz: no characters lost over 400. First key on an empty page not re-measured (0.65 s in 0.4).
+- Lesson L-054: one 32-bit multiply and divide added per measured character (zoom) was enough to drop typed characters. Keep the per-character path free of `long` math and rerun the typing test each release.
+- Not driven on screen `[verify]`: Write Full Screen and ruler clicks, Grids delete and move sheet, Slides Delete Box while editing it, push transition direction.
+- Cosmetic: scrollbar-like pixels remain at the screen edge right of the Slides window.
 - Reflow on window resize (width fixed at 600 px).
-- Real-hardware run; Memory Manager measurements; speed.
-- Independent mount of the ProDOS image.
-- Estimate: about 0.9–1.5 person-years (10–14 months, team of two). `[verify]`
+- Real-hardware run; independent mount of the ProDOS image.
 
 ## Repository hygiene
 

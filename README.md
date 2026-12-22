@@ -1,30 +1,54 @@
 # GSX Office Suite for GS/OS
 
-A concept for a **native office suite for the Apple IIgs** (65816 CPU, GS/OS) built on a modern, testable foundation: a word processor, a spreadsheet and a presentation app that share one document core and one compact file format, with a host-side bridge to today's open file formats.
+A native office suite for the Apple IIgs (65816, GS/OS 6): a word processor, a spreadsheet and a presentation app on the stock Toolbox. They share one document core and one compact file format, and a host-side bridge converts to and from `.docx`, `.xlsx` and `.pptx`.
 
-> **Status: the portable core runs on a IIgs: it compiles with ORCA/C 2.3.0 B1 and its test suites pass in the CiderGS emulator (smoke 37/37, Word 364/364, Grid 304/304, Deck 53/53, the same counts as the Linux host). A first on-device app, GSX View (`platform/gsxview.c`), also runs in the emulator: it opens GSX Word files through the Standard File dialog and shows styled text and tables with a scroll bar. It now edits: caret, selection, cut/copy/paste through the Scrap Manager, text inside table cells, bold/italic/underline, paragraph alignment, undo, and Save / Save As (all tested in the emulator only).** Items marked **[verify]** in the spec depend on IIgs documentation that still needs checking.
+> **Status: 0.5 (pre-release). All three apps run in an emulator (CiderGS/KEGS, ROM 03, System 6.0.1). Nothing has been tested on real IIgs hardware.** Real hardware and printing gate 1.0.
 
-### What exists and how it was checked
+## Download
+
+Get `GSX-OFFICE-0.5.2mg` (or `.po`, or the `.zip`) from [Releases](https://github.com/CosmicCEO/GSX-Office-Suite-for-GSOS/releases). Mount it next to your GS/OS 6.0.x system, or copy the files to a hard disk, and run `GSXOFFICE`. Keep the volume name `GSX.OFFICE` so the samples open at start-up. The volume holds the apps only, not System software.
+
+## What the apps do
+
+| App | In 0.5 |
+|---|---|
+| **GSX-Write** | Styled text, fonts and sizes, colour and highlight, paragraph alignment, indents and spacing, a few named styles, bullets and numbering, tables, page breaks, footnotes, ruler, 100/150/200% zoom, symbol palette, borders and shading, format painter, find and replace all, undo and redo, word count |
+| **GSX-Grids** | Formulas with more than 100 functions, number formats, fonts, alignment and wrap, insert, delete, size, hide and AutoFit rows and columns, multiple sheets, freeze panes, sort, find, replace, paste values, fill |
+| **GSX-Slides** | Slide list, four layouts, text boxes, tables, footer and slide numbers, dark background, notes page, outline import, full-screen show with transitions |
+| **GSX Office** | Start screen that launches each app; Apple-Q in an app returns to it |
+
+## Known limits
+
+- **Emulator only.** No real hardware, no other System version.
+- No printing (1.0). No pictures.
+- **Grids has no undo.** Slides undo covers text in a box only.
+- Slides text has one style: no fonts, bold or bullets yet. Grids cannot merge cells (merges in an opened file are kept).
+- Write: Tab does not type in body text; zoom does not scale indents.
+- Memory: all apps start with 1.25 MB. At 1 MB Write and Slides start, Grids does not. 2 MB or more recommended.
+- Speed: typing loses no characters in a 400-character test at 2.8 MHz. The first key on an empty page took about 0.65 s in 0.4 (target 0.5 s; not re-measured).
+- The bridge does not carry all formatting; what it drops is listed in a loss report.
+
+## How it was checked
 
 | Piece | Where | Check |
 |---|---|---|
-| Portable C core: GSX container, Word story engine, layout, tables, Grid (formulas, number formats, CSV, sort), Deck (slides, notes, transitions, outline import) | `core/` | `make check`: suites (462 + 1025 + 72 + 5 checks, plus formula and layout checks) under ASan/UBSan, including random-byte and mutation fuzzing of every loader and the formula parser |
-| Portable core **on the device** (ORCA/C 2.3.0 B1, GS/OS 6.0.1, CiderGS) | `ondevice/`, `tools/mkorca_src.py` | `gsxsmoke.exe` 37/37, `tword.exe` 462/462, `tgrid.exe` 1025/1025, `tdeck.exe` 72/72, `tlayout.exe` 2385/2385 (emulated; real hardware untested) |
-| `gsxconv` CLI (GSX <-> `gsxt` text, see `docs/gsxt.md`) | `tools/gsxconv.c` | `make build/gsxconv`, used by the bridge tests |
-| Host bridge: docx/xlsx/pptx/csv/txt <-> GSX with loss report (`xRPT` chunk + `.loss.txt`) | `bridge/gsxbridge.py` (stdlib only) | `tests/test_bridge.py`, cross-checked by reading its output with python-docx, openpyxl and python-pptx |
-| Word processor front end (GSX-Write) | `platform/gsxview.c` | Compiles with ORCA/C and runs in an emulator: menus, Open dialog, styled text via the core layout engine, tables, scrolling, resize, zoom. Editing, selection, clipboard, table cells, fonts and sizes, styles, undo and redo, Save, unsaved-changes prompt, lists, table editing, colours, page break, word count (0.4) |
-| Spreadsheet front end (GSX-Grids) | `platform/gsxgrid.c` | Runs in an emulator: entry bar, recalculation, Cut/Copy/Paste, fill, formats, fonts, sort, find, go to, function menu, Open, Save |
-| Start screen (GSX Office) | `platform/gsxoffice.c` | Runs in an emulator: lists Word, Grid and Slides, starts an app with a click or key through `QuitGS`; Apple-Q in an app returns to it. Word, Grid and Slides all start from it. |
-| Toolbox front end sketch | `platform/gsxword.c` | **None: never compiled.** Older sketch, superseded by GSX View |
-| ProDOS image builder (`.po`/`.hdv` + `.2mg`, up to 32 MiB) and verifier | `tools/mkprodos.py` | `tests/test_prodos.py`: round trips, tree files, subdirectories, corruption detection. **Self-consistency only; not yet mounted by an independent ProDOS tool or GS/OS.** |
+| Portable C core: container, text engine, layout, tables, formulas, deck | `core/` | `make check`: host suites under ASan/UBSan with random and mutated-input fuzzing |
+| The same core on the device (ORCA/C 2.3.0 B1) | `ondevice/`, `tools/mkorca_src.py` | In the emulator: smoke 37, Word 477, Grid 1055, Deck 92, Layout 2385 checks, 0 failed |
+| Apps | `platform/` | Release volume boots and starts each app from the start screen; new 0.5 features driven by script in the emulator. Not every menu item has been driven |
+| Bridge | `bridge/gsxbridge.py` (Python, standard library only), `tools/gsxconv.c` | `make check-host`; tests that need missing Python packages are skipped |
+| Optional Rust bridge on the Craft libraries | `bridge-rs/` | `tests/test_craft_bridge.py` (see `bridge-rs/README.md`) |
+| ProDOS image builder | `tools/mkprodos.py` | Round-trip tests; images mount in GS/OS in the emulator |
 
-`make check-host` runs the bridge and image tests; `make disk` builds `build/gsx-office.po` and `.2mg` with sample documents. Bridge MVP limits: Word keeps paragraphs, headings, bold/italic/underline, centre alignment and simple tables; Grid keeps values, formulas the core can parse, number formats and merges; Deck keeps title/body/notes text and transition kind. PPTX export writes speaker notes (checked by reading the result back with python-pptx). Test target for on-device work is the CiderGS emulator. **On-device build and tests:** `tools/mkorca_src.py` stages the core (renamed for ProDOS, CR line endings, code segments) and the Word/Grid/Deck suites into a ProDOS image; run `compall`, then one test build per shell session, (see `ondevice/README.md`). This needs a complete ORCA/C install (the ORCA/C 2.3 update package alone is not enough; it must go on top of an ORCA/C 2.1.x or 2.2.x install). ORCA files are never added to this repository (private-use license). The Python bridge is the tested default. A Rust bridge on the Craft libraries, `bridge-rs` (`gsx-craft`, see `bridge-rs/README.md`), now **reads and writes** .docx, .xlsx and .pptx through `craft-docx`, `craft-xlsx` and `craft-pptx`; turn it on with `python3 bridge/gsxbridge.py --craft ...` (or `GSX_ENGINE=craft`). `tests/test_craft_bridge.py` checks that both bridges read the sample files the same way and that files written by craft read back to the original; the written files also open in python-docx, openpyxl, python-pptx and LibreOffice. It expects craft-libs cloned next to this repository (revision in `bridge-rs/CRAFT_LIBS_REV`) and builds with `cd bridge-rs && cargo build --release`. Transition direction (wipe/push/cover/uncover) now travels in the gsxt `dir` field.
+## Build
 
-## Why this is feasible
+```
+make check          # host tests
+make check-host     # bridge and image tests
+```
 
-The GS/OS Toolbox already provides the GUI (QuickDraw II, Window, Menu, Control and Dialog Managers, LineEdit, TextEdit, Font Manager, Print Manager, Scrap Manager, Standard File, Resource Manager). SANE provides floating point. So the work is the document engines, not a widget toolkit. The hard parts are the text engine, a 2.8 MHz CPU, 16-bit integers with 64 KB bank limits, and bitmap-only fonts. The estimate for the locked scope is **about 0.9-1.5 person-years**, roughly 10-14 months for a team of two.
+On-device builds need a complete ORCA/C install (see `ondevice/README.md`); `tools/build_release.py` makes the release volume with a headless emulator. ORCA, Apple and Byte Works files are private-use licensed and are never added to this repository.
 
-## Scope (locked)
+## Scope
 
 | Module | In | Out |
 |---|---|---|
@@ -90,50 +114,16 @@ Clean-room note: no code or assets from AppleWorks GS or other proprietary produ
 
 ## UI mockup
 
-A design reference for the look and feel (640 mode, black, white and two grays, menus and Apple-key shortcuts, no toolbar). These are pictures of static HTML pages, not the running app. The HTML sources are in [`docs/mockup/`](docs/mockup/) and the decisions behind them are in [`docs/ui-decisions.md`](docs/ui-decisions.md).
+The design reference for the look (640 mode, menus and Apple-key shortcuts). These are static HTML pictures from `docs/mockup/`, not screenshots; decisions are in [`docs/ui-decisions.md`](docs/ui-decisions.md).
 
 | Word (Style menu) | Grid (Number Format) | Slides (Transition) |
 |---|---|---|
 | ![Word mockup](docs/mockup/word.png) | ![Grid mockup](docs/mockup/grid.png) | ![Slides mockup](docs/mockup/slides.png) |
 
-## Feature plan
+## Plan
 
-The reference apps' feature catalogs, mapped to GSX release tiers (0.2 through 1.0): [`docs/feature-plan.md`](docs/feature-plan.md), with the per-feature matrix in [`docs/feature-matrix.csv`](docs/feature-matrix.csv).
-
-## Build order
-
-1. Core and text engine, plus the GSX format
-2. Word processor
-3. Spreadsheet, with tables shared into Word
-4. Slides on top of the text engine
-5. Host bridge, built alongside from step 2 so round trips are tested early
-6. Distribution disk image, built reproducibly from the release artifacts (see below)
-
-## Distribution: GS/OS hard disk image
-
-The suite ships on a **bootable-capable GS/OS hard disk image** so it can be used on real hardware, flash-based drives and emulators without hand-copying files.
-
-- **Primary image:** a **ProDOS-format volume of up to 32 MB** (the ProDOS limit of 65,535 blocks of 512 bytes), as a raw block image in **ProDOS order** (`.hdv` / `.po`), plus the same image in a **2IMG (`.2mg`) wrapper** for emulators and tools that expect a header. A ProDOS volume works on any IIgs with System 6.x and with CompactFlash/SD hard-disk adapters. Long file names would need an HFS volume (31 characters instead of 15), which is an alternative if ProDOS names prove too tight.
-- **Contents:** the three apps (Word, Grid, Slides), shared resources, sample documents and templates in GSX, a bundle of host-converted sample files, and documentation. Folder layout, file types and auxtypes follow the file-type decisions still open in the spec.
-- **System software:** whether the image can include System 6.x depends on the redistribution rights for those files, which must be confirmed before shipping. If they cannot be included, ship an **apps-only volume** to be added to a user's own System disk, and document the install steps.
-- **Smaller variants:** an 800 KB 3.5-inch image for a minimal install, if the apps fit once built.
-- **Reproducible build:** the image is assembled in CI from release artifacts with cross-platform ProDOS image tools (for example Cadius or CiderPress II), checksummed, and smoke-tested in an emulator where headless testing allows.
-- **Naming:** the volume name, file types and auxtypes are registered consistently with the spec so the Finder shows the right icons and opens documents in the right app.
-
-## Biggest risks
-
-1. The word processor's text engine: the largest piece, at 2.8 MHz with 64 KB bank limits.
-2. Keeping the bridge honest, since the modern models are much richer than the IIgs subset.
-3. Print quality and font availability, limited to the installed bitmap fonts.
-
-## Open decisions
-
-See section 13 of the spec. The main ones are file type and auxtype allocation, where per-object edit flags live in each record, the date encoding, SANE double compatibility, the image codec (PackBytes or plain RLE), and where the sidecar store lives.
-
-## Toolchain (planned)
-
-ORCA/C and ORCA/M for the native build (with 65816 assembly for hot paths), a host compiler for tests of the portable core, and a GS emulator for smoke tests. Distribution images (ProDOS volume, 2IMG wrapper) built with standard cross tools.
+[`docs/feature-plan.md`](docs/feature-plan.md) has the releases and what moved out of 0.5; [`docs/feature-matrix.csv`](docs/feature-matrix.csv) lists every feature. Next is 0.6: shapes, headers and footers, page setup, and the items deferred from earlier releases.
 
 ## License
 
-[MIT](LICENSE). This covers this repository's own content. Third-party tools and the Craft projects used by the bridge keep their own licenses, and Apple system software is not covered (see the distribution section).
+[MIT](LICENSE). This covers this repository's own content. Third-party tools and the Craft projects used by the bridge keep their own licenses. The released programs are built with ORCA/C and linked against its libraries. Apple system software is not covered.

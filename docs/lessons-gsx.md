@@ -115,3 +115,12 @@ Each app was about 350 KB. Fix: each app links only the core modules it calls (W
 
 **L-053 · `[emu]` · One `testall` session for all test programs no longer finishes.**
 It passed 600 s, and a test program run in the shell that had just linked it hung too. Fix: build each test in one session and run it in the next (`BTWORD` and friends).
+
+**L-054 · `[emu]` · A feature that added `long` math per character dropped typed keys.**
+Zoom made `FacePt` do a 32-bit multiply and divide for every character measured; at 2.8 MHz a 400-character fast typing run lost characters that 0.4 kept. Fix: skip the math at 100%. Rerun the typing test every release.
+
+**L-055 · `[emu]` · A test file can outgrow one code segment.**
+The grid test stopped linking ("error found during link") while the apps with the same core linked. Fix: split it in `tools/mkorca_src.py` (`SPLIT`).
+
+**L-056 · `[emu]` · A fixed 60,000-byte load buffer made Grids run out of memory at 1.25 MB.**
+Fix: allocate the file's size.

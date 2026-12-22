@@ -10,7 +10,7 @@ Target: every catalog feature inside the locked scope is either **editable on th
 
 | Tier | Meaning |
 |---|---|
-| shipped | in the 0.1 volume |
+| shipped | in the 0.1 volume (rows tiered 0.2 to 0.5 are also released unless noted) |
 | 0.2 to 0.7, 1.0, 1.5 | planned release (printing is a 1.0 deliverable; spelling is 1.5 or later) |
 | stretch | wanted, targeted at 0.9 if it fits (pictures) |
 | host | done by the host bridge, not on the IIgs (PDF/PNG export, file-format conversion) |
@@ -19,9 +19,9 @@ Target: every catalog feature inside the locked scope is either **editable on th
 
 | App | Catalog features | shipped | 0.2 | 0.3 | 0.4 | 0.5 | 0.6 | 0.7 | 1.0 | 1.5 | stretch | host | preserved | out |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| GSX-Write | 529 | 16 | 37 | 30 | 30 | 17 | 24 | 4 | 1 | 2 | 1 | 2 | 125 | 240 |
-| GSX-Grids | 296 | 4 | 0 | 42 | 16 | 18 | 29 | 5 | 10 | 0 | 0 | 3 | 0 | 169 |
-| GSX-Slides | 191 | 0 | 0 | 0 | 47 | 24 | 34 | 0 | 1 | 0 | 11 | 8 | 0 | 66 |
+| GSX-Write | 529 | 16 | 21 | 13 | 25 | 10 | 40 | 30 | 1 | 2 | 1 | 2 | 125 | 243 |
+| GSX-Grids | 296 | 4 | 0 | 27 | 14 | 16 | 45 | 8 | 10 | 0 | 0 | 3 | 0 | 169 |
+| GSX-Slides | 191 | 0 | 0 | 0 | 13 | 5 | 48 | 26 | 1 | 2 | 11 | 8 | 0 | 77 |
 
 Worksheet functions are tracked apart (below): GridCraft implements about 514 of Excel's 523; GSX-Grids has 29 today.
 
@@ -44,6 +44,23 @@ The point of the large "out" and "preserved" columns: the Craft apps copy a whol
 | 1.5 or later | Spelling | Spelling check with a dictionary that fits; thesaurus |
 
 Every release ends with the same exit check: all suites pass in the emulator (`[emu]`), the sample round trip through the bridge is clean, the release volume boots and starts each app (`tools/build_release.py`).
+
+## Status at 0.5
+
+0.1 to 0.5 are released or tagged. 0.5 delivered what its row above lists. Parts of the 0.2 to 0.5 rows were **not** built; each is marked "not built in 0.x" in the matrix with its new tier.
+
+| Not built | Now |
+|---|---|
+| Grids undo (planned "all three apps", 0.2) | 0.6 |
+| Slides undo beyond box text; cut, copy, paste of slides and boxes | 0.6 |
+| Grids merge and unmerge cells, cell indent, clear formats, custom sort, categorized function picker | 0.6 |
+| Slides text formatting, alignment, bullets, find and replace, hide slide, effect duration, advance timing, delete table row or column | 0.6 |
+| Write Tab and line break in body text, delete next word, page up/down, replace one, find previous, Heading 3, select table/row/column/cell, next footnote, page-width zoom, clear all formatting | 0.6 |
+| Write style editing, table styles, border painter, delete cells, extend selection; Slides master view, themes, layout editing, table merge and fill, slide sorter, document properties; Grids insert and delete cells | 0.7 |
+| Spelling and thesaurus in Slides | 1.5 |
+| Picture bullets, text effects, vertical text, right-to-left, East Asian text, equations, transition sounds, Morph | out |
+
+0.6 is now large. If it has to be split, undo comes first: it protects the user's work.
 
 ## GSX-Write
 
@@ -107,8 +124,6 @@ Reference: DeckCraft, 191 checklist features.
 | Print | Slides, handouts and notes through the Print Manager: 1.0 |
 | Out | Animations, charts, diagrams, media, ink, comments, presenter view, ink during the show |
 
-Slides now launches (L-030 solved: the ORCA shell session broke after the Slides build, not the program). The 0.1 release includes it.
-
 ## Cross-cutting work
 
 | Work | Why | When |
@@ -117,7 +132,7 @@ Slides now launches (L-030 solved: the ORCA shell session broke after the Slides
 | Undo and redo | Snapshot undo exists in the core; expose in all three apps | 0.2 |
 | Shared font and size handling | Bitmap font availability, nearest-size matching, and the same on import in the bridge | 0.2 |
 | Shared table engine | Write, Grids and Slides use one grid structure; build it once | 0.4 |
-| Memory budget | Each app links only the core it calls (125 to 280 KB). All start at 1.25 MB; Write and Grids do not at 1 MB `[emu]` | 0.4 |
+| Memory budget | Each app links only the core it calls (125 to 280 KB). At 0.5 all start at 1.25 MB; Grids does not at 1 MB `[emu]` | 0.4 |
 | Speed | Incremental layout exists; keep a typing benchmark in the emulator; target one keystroke repaint inside half a second at 2.8 MHz | each release |
 | Bridge | Keep up with every feature marked preserved: round-trip tests per feature, a loss report line for anything degraded | each release |
 | Craft catalog re-survey | Rerun `tools/feature_matrix.py` at each craft-libs pin bump and review new rows | at each pin bump |
