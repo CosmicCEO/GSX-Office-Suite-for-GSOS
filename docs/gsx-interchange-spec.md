@@ -220,7 +220,7 @@ DECK (GROUP)
 
 **Box record:** `oid`, `u8 kind` (1 text, 2 image, 3 rectangle, 4 rounded rectangle, 5 ellipse, 6 line), `len x, y, w, h`, `col fill` (255 = none), `col line`, `u8 lineWidth`, `u8 role` (placeholder role or 0), `oid story|image`. Text lives in a normal `STRY` so the Word text engine edits it. Shapes beyond these six are **flattened to a preview `IMAG` and a preserved original**.
 
-**`TRAN`:** `u8 kind`, `u16 durationMs`, `u8 advance` (0 on click, 1 after delay), `u16 delayMs`, `u8 dir`. Kinds in v0.1 are the ones that suit SHR and a 2.8 MHz blitter: 0 none, 1 cut, 2 fade/dissolve, 3 wipe, 4 push, 5 cover, 6 uncover, 7 split, 8 blinds. The bridge maps unsupported kinds to the nearest one and records the original in an anchored foreign chunk. **Animations are not modeled; they are preserved only.**
+**`TRAN`:** `u8 kind`, `u16 durationMs`, `u8 advance` (0 on click, 1 after delay), `u16 delayMs`, `u8 dir`. Kinds in v0.1 are the ones that suit SHR and a 2.8 MHz blitter: 0 none, 1 cut, 2 fade/dissolve, 3 wipe, 4 push, 5 cover, 6 uncover, 7 split, 8 blinds. `dir` is the direction of movement: 0 left, 1 right, 2 up, 3 down. The bridge maps unsupported kinds to the nearest one and records the original in an anchored foreign chunk. **Animations are not modeled; they are preserved only.**
 
 ## 8. Preserve-unknown and round-trip
 

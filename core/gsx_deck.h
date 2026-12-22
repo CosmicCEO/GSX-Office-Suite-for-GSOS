@@ -35,6 +35,7 @@ gx_layout_def *gx_deck_find_layout(const gx_deck *d, gx_u32 oid);
 gx_slide *gx_deck_find_slide(const gx_deck *d, gx_u32 oid);
 int  gx_deck_add_slide(gx_deck *d, gx_u32 layout_oid, gx_u32 at, gx_u32 *oid_out);   /* instantiates placeholders as text boxes */
 int  gx_deck_delete_slide(gx_deck *d, gx_u32 index);
+int  gx_deck_duplicate_slide(gx_deck *d, gx_u32 index, gx_u32 *oid_out);    /* copy goes after the original */
 int  gx_deck_move_slide(gx_deck *d, gx_u32 from, gx_u32 to);
 int  gx_deck_add_box(gx_deck *d, gx_slide *s, gx_u8 kind, gx_s16 x, gx_s16 y, gx_u16 w, gx_u16 h, gx_box **out);
 int  gx_deck_delete_box(gx_deck *d, gx_slide *s, gx_u32 index);

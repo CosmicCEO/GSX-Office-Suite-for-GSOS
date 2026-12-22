@@ -67,4 +67,23 @@ static void test_hostile(void) {
   }
   gx_wb_free(&w); CHECK(1);
 }
-int main(void) { RUN(test_build); RUN(test_roundtrip); RUN(test_outline); RUN(test_hostile); DONE(); }
+static void test_duplicate(void) {
+  gx_deck *d = gx_deck_new(), *e = NULL; gx_u32 a, b; gx_slide *s, *t; gx_trans tr; gx_wbuf w; gx_u32 i;
+  CHECK_EQ(gx_deck_add_slide(d, d->layouts[1].oid, 0, &a), 0);
+  s = &d->slides[0]; gx_story_insert(gx_deck_box_story(d, &s->boxes[0]), 0, "One", 3);
+  gx_story_insert(gx_deck_notes(d, s, 1), 0, "note", 4);
+  memset(&tr, 0, sizeof tr); tr.kind = GT_WIPE; tr.dir = 2; CHECK_EQ(gx_deck_set_transition(d, s, &tr), 0);
+  CHECK(gx_deck_duplicate_slide(d, 5, &b) != 0);
+  CHECK_EQ(gx_deck_duplicate_slide(d, 0, &b), 0); CHECK_EQ(d->nslides, 2);
+  s = &d->slides[0]; t = &d->slides[1];
+  CHECK(t->oid == b && b != a); CHECK_EQ(t->nboxes, s->nboxes); CHECK_EQ(t->tran.kind, GT_WIPE); CHECK_EQ(t->tran.dir, 2);
+  for (i = 0; i < s->nboxes; i++) { CHECK(t->boxes[i].oid != s->boxes[i].oid); CHECK(t->boxes[i].ref != s->boxes[i].ref); }
+  CHECK(!strcmp(txt(d, &t->boxes[0]), txt(d, &s->boxes[0])));
+  CHECK(t->notes_oid && t->notes_oid != s->notes_oid);
+  gx_story_insert(gx_deck_box_story(d, &t->boxes[0]), 0, "Copy of ", 8);
+  CHECK(strncmp(txt(d, &s->boxes[0]), "One", 3) == 0);
+  gx_wb_init(&w); CHECK_EQ(gx_deck_save(d, &w), 0); CHECK_EQ(gx_deck_load(w.p, w.len, &e), 0);
+  if (e) { CHECK_EQ(e->nslides, 2); gx_deck_free(e); }
+  gx_wb_free(&w); gx_deck_free(d);
+}
+int main(void) { RUN(test_duplicate); RUN(test_build); RUN(test_roundtrip); RUN(test_outline); RUN(test_hostile); DONE(); }

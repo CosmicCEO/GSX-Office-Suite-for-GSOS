@@ -94,6 +94,37 @@ int gx_deck_delete_slide(gx_deck *d, gx_u32 i) {
   drop_stories_of(d, &d->slides[i]); free_slide(&d->slides[i]);
   memmove(&d->slides[i], &d->slides[i + 1], (d->nslides - i - 1) * sizeof(gx_slide)); d->nslides--; return GX_OK;
 }
+/* A copy of story `oid` under a new oid; 0 on failure. */
+static gx_u32 copy_story(gx_deck *d, gx_u32 oid) {
+  gx_story *src = gx_common_find_story(&d->c, oid), *slot, *cp; gx_u32 id;
+  if (!src) return 0;
+  slot = gx_common_new_story(&d->c, src->role); if (!slot) return 0;   /* reserves the list entry and the oid */
+  cp = gx_story_clone(src); if (!cp) return 0;
+  id = slot->oid; cp->oid = id; d->c.stories[d->c.nstories - 1] = cp; gx_story_free(slot);
+  return id;
+}
+int gx_deck_duplicate_slide(gx_deck *d, gx_u32 index, gx_u32 *oid_out) {
+  gx_slide *s, ns; const gx_slide *o; gx_u32 i;
+  if (index >= d->nslides) return GX_E_FORMAT;
+  if (d->nslides >= GX_MAX_SLIDES) return GX_E_LIMIT;
+  s = (gx_slide *)grow(d->slides, d->nslides, sizeof *s); if (!s) return GX_E_NOMEM;
+  d->slides = s; o = &s[index];
+  ns = *o; ns.oid = gx_common_new_oid(&d->c); ns.nboxes = 0; ns.notes_oid = 0; ns.extras = NULL;
+  ns.boxes = (gx_box *)gx_alloc((o->nboxes + 1) * (gx_u32)sizeof(gx_box)); if (!ns.boxes) return GX_E_NOMEM;
+  for (i = 0; i < o->nboxes; i++) {
+    gx_box b = o->boxes[i];
+    b.oid = gx_common_new_oid(&d->c);
+    if (b.kind == GB_TEXT && b.ref && !(b.ref = copy_story(d, b.ref))) goto fail;
+    ns.boxes[ns.nboxes++] = b;
+  }
+  if (o->notes_oid && !(ns.notes_oid = copy_story(d, o->notes_oid))) goto fail;
+  if (o->extras && !(ns.extras = gx_node_clone_list(o->extras))) goto fail;
+  memmove(&s[index + 2], &s[index + 1], (d->nslides - index - 1) * sizeof *s); s[index + 1] = ns; d->nslides++;
+  if (oid_out) *oid_out = ns.oid;
+  return GX_OK;
+fail:
+  drop_stories_of(d, &ns); gx_free(ns.boxes); return GX_E_NOMEM;
+}
 int gx_deck_move_slide(gx_deck *d, gx_u32 from, gx_u32 to) {
   gx_slide t;
   if (from >= d->nslides || to >= d->nslides) return GX_E_FORMAT;
