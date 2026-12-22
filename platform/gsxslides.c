@@ -399,13 +399,35 @@ static TLine lines[MAX_CELLS];
 static int nlines, ncols;
 static gx_dtab dt;                          /* of the table last wrapped */
 
-static int ByteW(gx_u8 c) { return c >= 32 && c != 127 ? CharWidth((int)c) : 0; }
-static int SpanW(const gx_u8 *t, gx_u32 a, gx_u32 b) { int w = 0; while (a < b) w += ByteW(t[a++]); return w; }
+static const gx_eff *EffAt(const gx_story *st, gx_u32 off);
+/* A table character's look: the table style's bold plus what was set on the text itself. Without a font or size of
+ * its own it stays in the system font, so fam and pt are 0. */
+static void CellLook(const gx_story *st, gx_u32 i, int bold, gx_u8 *face, Word *fam, int *pt, int *fg, int *bg) {
+  gx_u32 rs = 0, n, ri = gx_story_run_index(st, i, &rs); const gx_props *p = &st->runs[ri].props; const gx_eff *e;
+  *face = (gx_u8)(gx_props_u8(p, GP_FACE, 0) | (bold ? GF_BOLD : 0)); *fam = 0; *pt = 0; *fg = 0; *bg = 15;
+  if (!p->len) return;
+  e = EffAt(st, i);
+  if (gx_props_get(p, GP_FONT, &n) || gx_props_get(p, GP_SIZE, &n)) { *fam = FamOf(e->font); *pt = FacePt(e->size8, e->face); }
+  if (gx_props_get(p, GP_COLOR, &n)) *fg = QDColor(e->color, 0);
+  if (gx_props_get(p, GP_BG, &n)) *bg = QDColor(e->back, 15);
+}
+static int CellCharW(const gx_story *st, gx_u32 i, int bold) {
+  gx_u8 c = st->text[i], face; Word fam; int pt, fg, bg;
+  if (c < 32 || c == 127) return 0;
+  CellLook(st, i, bold, &face, &fam, &pt, &fg, &bg);
+  if (pt) { const gx_eff *e = EffAt(st, i); return PxWidth(e->font, e->size8, face, c); }
+  UseFont(0, 0); SetTextFace(face);
+  return CharWidth((int)c);
+}
+static int CellSpan(const gx_story *st, gx_u32 a, gx_u32 b, int bold) {
+  int w = 0; while (a < b) w += CellCharW(st, a++, bold); SetTextFace(0); return w;
+}
 static void DrawBytes(const gx_u8 *t, gx_u32 a, gx_u32 b, int x, int y) {
   static char buf[256]; int n = 0;
   for (; a < b && n < 255; a++) if (t[a] >= 32 && t[a] != 127) buf[n++] = (char)t[a];
   if (n) { MoveTo(x, y); SText(buf, n); }
 }
+static int tall[GX_DT_ROWS];              /* pixels a row's largest text stands above the plain size */
 static void WrapTable(const gx_box *b, const gx_story *st, const Rect *r) {
   static int xs[GX_DT_COLS + 1], ys[GX_DT_ROWS + 1]; long sum = 0, acc = 0; int i, c, row;
   nlines = 0; ncols = 1;
@@ -416,7 +438,10 @@ static void WrapTable(const gx_box *b, const gx_story *st, const Rect *r) {
   ys[0] = r->v1;
   for (i = 0; i < dt.rows; i++) {
     int h = dt.rowh[i] ? (int)((long)dt.rowh[i] * (page.v2 - page.v1) / (long)deck->sh) : TEXT_LINE + 1;
-    ys[i + 1] = ys[i] + (h < TEXT_LINE + 1 ? TEXT_LINE + 1 : h);
+    gx_u32 o, z, last; gx_u8 face; Word fam; int pt, fg, bg;
+    tall[i] = 0; gx_dtab_text(st, i, 0, &o, &z); gx_dtab_text(st, i, dt.cols - 1, &z, &last);
+    for (; o < last; o++) if (st->text[o] >= 32) { CellLook(st, o, 0, &face, &fam, &pt, &fg, &bg); if (pt - 9 > tall[i]) tall[i] = pt - 9; }
+    ys[i + 1] = ys[i] + (h < TEXT_LINE + 1 + tall[i] ? TEXT_LINE + 1 + tall[i] : h);
   }
   for (row = 0; row < dt.rows; row++) for (c = 0; c < dt.cols; c++) {
     TLine *ln = &lines[nlines++]; const gx_dcell *x = &dt.c[row][c]; gx_u8 fill; int bold, w, m;
@@ -425,10 +450,10 @@ static void WrapTable(const gx_box *b, const gx_story *st, const Rect *r) {
     gx_dtab_look(&dt, row, c, &fill, &bold); ln->bold = (gx_u8)bold;
     SetRect(&ln->r, xs[c], ys[row], xs[x->cs && c + x->cs <= dt.cols ? c + x->cs : c + 1], ys[x->cs && row + x->rs <= dt.rows ? row + x->rs : row + 1]);
     m = x->margin;
-    UseFont(0, 0); SetTextFace(bold ? GF_BOLD : 0); w = SpanW(st->text, ln->start, ln->end); SetTextFace(0);
+    w = CellSpan(st, ln->start, ln->end, bold);
     ln->x = ln->r.h1 + 1 + m + (x->halign == 1 ? (ln->r.h2 - ln->r.h1 - 2 - 2 * m - w) / 2 : x->halign == 2 ? ln->r.h2 - ln->r.h1 - 2 - 2 * m - w : 0);
     if (ln->x < ln->r.h1 + 1) ln->x = ln->r.h1 + 1;
-    ln->y = x->valign == 1 ? (ln->r.v1 + ln->r.v2) / 2 + 4 : x->valign == 2 ? ln->r.v2 - 2 : ln->r.v1 + 9;
+    ln->y = x->valign == 1 ? (ln->r.v1 + ln->r.v2 + tall[row]) / 2 + 4 : x->valign == 2 ? ln->r.v2 - 2 : ln->r.v1 + 9 + tall[row];
   }
 }
 
@@ -441,15 +466,19 @@ static void DrawTable(const gx_box *b, const gx_story *st, const Rect *r) {
     gx_dtab_look(&dt, ln->row, ln->col, &fill, &bold);
     f = QDColor(fill, -1);
     if (f >= 0) { PenColor(f); PaintRect(&ln->r); SetSolidPenPat(0); onDark = DarkIndex(f); onBg = f != 15; plainCell = 1; } else { onDark = wasDark; onBg = wasBg; }
-    UseFont(0, 0); SetTextFace(bold ? GF_BOLD : 0);
-    for (i = ln->start, n = 0, w = ln->x; i < ln->end && n < 127; i++) {          /* what fits in the cell */
-      gx_u8 c = st->text[i];
-      if (c < 32 || c == 127) continue;
-      w += ByteW(c); if (w > ln->r.h2 - 1) break;
-      buf[n++] = (char)c;
+    { gx_u8 face = 0, look; Word fam = 0, f2; int pt = 0, p2, fg = 0, g2, bg = 15, b2;
+      MoveTo(ln->x, ln->y);
+      for (i = ln->start, n = 0, w = ln->x; i < ln->end && n < 127; i++) {        /* what fits in the cell */
+        gx_u8 c = st->text[i];
+        if (c < 32 || c == 127) continue;
+        w += CellCharW(st, i, bold); if (w > ln->r.h2 - 1) break;
+        CellLook(st, i, bold, &look, &f2, &p2, &g2, &b2);
+        if (n && (look != face || f2 != fam || p2 != pt || g2 != fg || b2 != bg)) { UseFont(fam, pt); SRun(buf, n, face, fg, bg); n = 0; }
+        face = look; fam = f2; pt = p2; fg = g2; bg = b2; buf[n++] = (char)c;
+      }
+      if (n) { UseFont(fam, pt); SRun(buf, n, face, fg, bg); }
+      UseFont(0, 0); SetTextFace(0);
     }
-    if (n) { MoveTo(ln->x, ln->y); SRun(buf, n, bold ? GF_BOLD : 0, 0, 15); }
-    SetTextFace(0);
     plainCell = 0;
     SetSolidPenPat(wasDark ? 15 : 0);
     if (x->borders & GX_EDGE_TOP) { MoveTo(ln->r.h1, ln->r.v1); LineTo(ln->r.h2, ln->r.v1); }
@@ -984,10 +1013,8 @@ static void DrawCaret(const gx_box *b, const gx_story *st) {
       for (k = 0; k < nlines; k++) if (!lines[k].covered && lines[k].row >= r0 && lines[k].row <= r1 && lines[k].col >= c0 && lines[k].col <= c1) { r = lines[k].r; InsetRect(&r, 1, 1); InvertRect(&r); }
       return;
     }
-    UseFont(0, 0); SetTextFace(lines[k].bold ? GF_BOLD : 0);
-    x = lines[k].x + SpanW(st->text, lines[k].start, caret);
-    SetTextFace(0);
-    MoveTo(x, lines[k].y - 8); LineTo(x, lines[k].y + 1);
+    x = lines[k].x + CellSpan(st, lines[k].start, caret, lines[k].bold);
+    MoveTo(x, lines[k].y - 8 - tall[lines[k].row]); LineTo(x, lines[k].y + 1);
     return;
   }
   if (!haveLay || !lay.nlines) return;
@@ -1240,8 +1267,7 @@ static void StartEdit(int box, Point p, int extend, int clicks) {
     for (k = 0; k < nlines; k++) if (!lines[k].covered && PtInRect(&p, &lines[k].r)) break;
     if (k < nlines) {
       x = lines[k].x;
-      UseFont(0, 0); SetTextFace(lines[k].bold ? GF_BOLD : 0);
-      for (off = lines[k].start; off < lines[k].end; off++) { int w = ByteW(st->text[off]); if (p.h < x + (w + 1) / 2) break; x += w; }
+      for (off = lines[k].start; off < lines[k].end; off++) { int w = CellCharW(st, off, lines[k].bold); if (p.h < x + (w + 1) / 2) break; x += w; }
       SetTextFace(0);
     } else off = st->tlen - 1;
     caret = off;
@@ -1507,10 +1533,14 @@ static void SelectAll(void) {
 static gx_story *Target(gx_u32 *lo, gx_u32 *hi, int paragraphs) {
   gx_story *st = EditStory(); gx_box *b;
   if (st) {
-    if (EditBox()->kind == GB_TABLE) return NULL;
-    MarkText();
+    int table = EditBox()->kind == GB_TABLE;
+    if (table && paragraphs) return NULL;          /* cells align with Table > Cell */
+    if (table) Mark(); else MarkText();            /* a table undoes as a whole */
     *lo = SelLo(); *hi = SelHi();
-    if (*lo == *hi && !paragraphs) { *lo = 0; *hi = CaretMax(st); }
+    if (*lo == *hi && !paragraphs) {
+      *lo = 0; *hi = CaretMax(st);
+      if (table) { int r, c; gx_dtab_cell_at(st, caret, &r, &c); gx_dtab_text(st, r, c, lo, hi); }
+    }
     return st;
   }
   b = SelBox();
@@ -1521,12 +1551,26 @@ static gx_story *Target(gx_u32 *lo, gx_u32 *hi, int paragraphs) {
 }
 
 static void CharFormat(gx_story *st, gx_u32 lo, gx_u32 hi, gx_u8 id, const void *v, gx_u32 n) {
-  if (hi > lo && gx_story_format(st, lo, hi - lo, id, v, n) == GX_OK) { TextChanged(); RedrawEdit(); }
+  int r0, c0, r1, c1, r, c, t, done1 = 0; gx_u32 a, e;
+  if (hi <= lo) return;
+  if (EditStory() == st && EditBox()->kind == GB_TABLE) {
+    gx_dtab_cell_at(st, lo, &r0, &c0); gx_dtab_cell_at(st, hi, &r1, &c1);
+    if (r0 != r1 || c0 != c1) {                    /* a block of cells: the same rectangle that is highlighted */
+      if (c0 > c1) { t = c0; c0 = c1; c1 = t; }
+      for (r = r0; r <= r1; r++) for (c = c0; c <= c1; c++) {
+        gx_dtab_text(st, r, c, &a, &e);
+        if (e > a && gx_story_format(st, a, e - a, id, v, n) == GX_OK) done1 = 1;
+      }
+      if (done1) { TextChanged(); RedrawEdit(); }
+      return;
+    }
+  }
+  if (gx_story_format(st, lo, hi - lo, id, v, n) == GX_OK) { TextChanged(); RedrawEdit(); }
 }
 
 static void DoFace(int bit) {
   gx_story *st = EditStory(); gx_u32 lo, hi; gx_u8 nf, f;
-  if (st && anchor == caret && EditBox()->kind != GB_TABLE) {          /* for what is typed next */
+  if (st && anchor == caret && EditBox()->kind != GB_TABLE) {          /* for what is typed next; in a table, the cell */
     f = pendFace >= 0 ? (gx_u8)pendFace : EffAt(st, caret > 0 ? caret - 1 : 0)->face;
     pendFace = f ^ bit;
     return;
@@ -2416,6 +2460,10 @@ static void AlignObjects(void) {
 static gx_story *Chosen(gx_u32 *lo, gx_u32 *hi) {
   gx_story *st = Target(lo, hi, 0);
   if (!st || *lo >= *hi) return NULL;
+  if (EditStory() == st && EditBox()->kind == GB_TABLE) {
+    int r0, c0, r1, c1; gx_dtab_cell_at(st, *lo, &r0, &c0); gx_dtab_cell_at(st, *hi, &r1, &c1);
+    if (r0 != r1 || c0 != c1) return NULL;
+  }
   return st;
 }
 static void Effects(void) {
@@ -2474,6 +2522,10 @@ static void Level(int dir) {
   TextChanged(); RedrawWindow();
 }
 
+static void PutInches(char *out, long v) {      /* eighth-points as inches with two places */
+  long a = v < 0 ? -v : v, h = (a * 100 + 288) / 576;
+  sprintf(out, "%s%ld.%02ld", v < 0 ? "-" : "", h / 100, h % 100);
+}
 static void ParWordAll(gx_u8 id, long v) { gx_u8 b[2]; b[0] = (gx_u8)v; b[1] = (gx_u8)(v >> 8); ParFormat(id, b, 2); }
 static void Paragraph(void) {
   static const char *const align[] = { "Left", "Center", "Right", "Justify" };
@@ -2487,16 +2539,16 @@ static void Paragraph(void) {
   for (i = 4; i > 0 && pct[i] > (int)e.line_pct; i--) ;
   nfld = 0;
   FormField("Alignment", align, 4, e.align, NULL);
-  FormField("Left indent (pixels)", NULL, 0, 0, NULL); sprintf(fld[1].s, "%d", li / 8);
-  FormField("Right indent (pixels)", NULL, 0, 0, NULL); sprintf(fld[2].s, "%d", e.indent_r / 8);
-  FormField("First line (pixels)", NULL, 0, 0, NULL); sprintf(fld[3].s, "%d", e.indent_first / 8);
-  FormField("Space before (pixels)", NULL, 0, 0, NULL); sprintf(fld[4].s, "%u", e.space_before / 8);
-  FormField("Space after (pixels)", NULL, 0, 0, NULL); sprintf(fld[5].s, "%u", e.space_after / 8);
+  FormField("Left indent (inches)", NULL, 0, 0, NULL); PutInches(fld[1].s, li);
+  FormField("Right indent (inches)", NULL, 0, 0, NULL); PutInches(fld[2].s, e.indent_r);
+  FormField("First line (inches)", NULL, 0, 0, NULL); PutInches(fld[3].s, e.indent_first);
+  FormField("Space before (inches)", NULL, 0, 0, NULL); PutInches(fld[4].s, e.space_before);
+  FormField("Space after (inches)", NULL, 0, 0, NULL); PutInches(fld[5].s, e.space_after);
   FormField("Line spacing", space, 5, i, NULL);
   if (!RunForm()) return;
   { gx_u8 v = (gx_u8)fld[0].v; ParFormat(GP_ALIGN, &v, 1); }
   for (i = 1; i <= 5; i++) {
-    long v = Hundredths(fld[i].s) / 100 * 8;
+    long v = Hundredths(fld[i].s) * 576L / 100L;
     if (v < (i == 3 ? -1600 : 0)) v = i == 3 ? -1600 : 0;
     if (v > 1600) v = 1600;
     ParWordAll((gx_u8)(i == 1 ? GP_INDENT_L : i == 2 ? GP_INDENT_R : i == 3 ? GP_INDENT_FIRST : i == 4 ? GP_SPACE_BEFORE : GP_SPACE_AFTER), v);
@@ -2507,7 +2559,7 @@ static void Paragraph(void) {
 
 static void Tabs(void) {
   static const char *const kinds[] = { "Left", "Center", "Right", "Decimal" };
-  static const char *const names[] = { "Stop 1 (pixels)", "  aligned", "Stop 2 (pixels)", "  aligned", "Stop 3 (pixels)", "  aligned", "Stop 4 (pixels)", "  aligned" };
+  static const char *const names[] = { "Stop 1 (inches)", "  aligned", "Stop 2 (inches)", "  aligned", "Stop 3 (inches)", "  aligned", "Stop 4 (inches)", "  aligned" };
   gx_story *st = EditStory(); gx_eff e; int i, n = 0; static gx_u8 v[12];
   if (!st) { gx_box *b = SelBox(); st = b ? gx_deck_box_story(deck, b) : NULL; }
   if (!st || !st->tlen) { SysBeep(); return; }
@@ -2516,16 +2568,16 @@ static void Tabs(void) {
   for (i = 0; i < 4; i++) {
     int has = i < (int)e.tabn;
     FormField(names[i * 2], NULL, 0, 0, NULL);
-    if (has) sprintf(fld[i * 2].s, "%u", (unsigned)(e.tabs[i * 3] | (e.tabs[i * 3 + 1] << 8)) / 8);
+    if (has) PutInches(fld[i * 2].s, (long)(unsigned)(e.tabs[i * 3] | (e.tabs[i * 3 + 1] << 8)));
     FormField(names[i * 2 + 1], kinds, 4, has ? e.tabs[i * 3 + 2] : 0, NULL);
   }
   if (!RunForm()) return;
   { int last = 0, k;                          /* in rising order, empty ones dropped */
     for (k = 0; k < 4; k++) {
       int best = -1; long at = 100000L;
-      for (i = 0; i < 4; i++) { long p = Hundredths(fld[i * 2].s) / 100; if (p > last && p < at) { at = p; best = i; } }
-      if (best < 0 || at > 2000) break;
-      v[n * 3] = (gx_u8)(at * 8); v[n * 3 + 1] = (gx_u8)((at * 8) >> 8); v[n * 3 + 2] = (gx_u8)fld[best * 2 + 1].v; n++;
+      for (i = 0; i < 4; i++) { long p = Hundredths(fld[i * 2].s) * 576L / 100L; if (p > last && p < at) { at = p; best = i; } }
+      if (best < 0 || at > 16000) break;
+      v[n * 3] = (gx_u8)at; v[n * 3 + 1] = (gx_u8)(at >> 8); v[n * 3 + 2] = (gx_u8)fld[best * 2 + 1].v; n++;
       last = (int)at;
     } }
   ParFormat(GP_TABS, n ? v : NULL, (gx_u32)n * 3);
