@@ -478,6 +478,8 @@ static int EnsureCaretVisible(void) {          /* returns 1 if the window scroll
 
 /* Before an edit: remember the line layout so that afterwards only the lines that changed are repainted. */
 static gx_line *oldLines = NULL; static gx_u32 oldN = 0;
+static int typing = 0;       /* the edit is typed text: repaint only the lines that changed */
+
 static void SnapLayout(void) {
   if (oldLines) { free(oldLines); oldLines = NULL; }
   oldN = 0;
@@ -490,7 +492,7 @@ static void SnapLayout(void) {
  * If the line structure is unchanged only the lines near the edit are repainted; otherwise the whole window. */
 static void RedrawAfterEdit(gx_u32 eoff, int delta) {
   dirty = 1;
-  Rect vis; gx_u32 i; int full = 1, scrolled, big = (delta > 1 || delta < -1);
+  Rect vis; gx_u32 i; int full = 1, scrolled, big = !typing && (delta > 1 || delta < -1);
   StartDrawing(docWindow);
   if (cellStory) {                       /* cell text changed: relayout, repaint just the cell if nothing else moved */
     int same = 1; Rect b;
@@ -683,6 +685,21 @@ static void ApplyPending(gx_u32 at) {
   if (any) RefreshAll();
 }
 
+/* A repaint takes longer than a keystroke at 2.8 MHz and the event queue holds only about 20 events, so every
+ * printable key already waiting is taken now and inserted with the first one, with a single repaint. */
+#define TYPE_AHEAD 32
+static int TypeAhead(gx_u8 first, gx_u8 *out) {
+  static EventRecord ev; int n = 1, c;
+  out[0] = first;
+  while (n < TYPE_AHEAD && EventAvail(0x0028, &ev)) {            /* key down and auto-key */
+    c = (int)(ev.message & 0xFF);
+    if ((ev.modifiers & 0x0100) || c < 32 || c == 127) break;    /* a command or an editing key: leave it queued */
+    GetNextEvent(0x0028, &ev);
+    out[n++] = (gx_u8)c;
+  }
+  return n;
+}
+
 static void TypeKey(int c, unsigned mods) {
   gx_u8 b; Rect r; int li, ext = (mods & 0x0200) != 0;
   if (!Editable()) return;
@@ -750,10 +767,15 @@ static void TypeKey(int c, unsigned mods) {
   else return;
   if (anchor != caret) { InsertBytes(&b, 1); return; }
   CaretOff(); SnapLayout();
-  if (gx_story_insert(ES(), caret, &b, 1) == GX_OK) {
-    gx_u32 at = caret; caret++; anchor = caret; RedrawAfterEdit(at, 1);
-    ApplyPending(at);
+  if (pendFace >= 0 || pendFont >= 0 || pendSize >= 0) {
+    if (gx_story_insert(ES(), caret, &b, 1) == GX_OK) {
+      gx_u32 at = caret; caret++; anchor = caret; RedrawAfterEdit(at, 1);
+      ApplyPending(at);
+    }
+    return;
   }
+  { gx_u8 more[TYPE_AHEAD]; int n = TypeAhead(b, more); gx_u32 at = caret;
+    if (gx_story_insert(ES(), at, more, (gx_u32)n) == GX_OK) { caret = anchor = at + n; typing = 1; RedrawAfterEdit(at, n); typing = 0; } }
 }
 
 static void DoUndo(void) {

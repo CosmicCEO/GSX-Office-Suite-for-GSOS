@@ -97,3 +97,6 @@ Copy and the entry bar used the formatted value (`1,200.00`), which does not par
 
 **L-047 · `[emu]` · Recursive cell evaluation overflows the 65816 stack.**
 Each reference to a not-yet-calculated formula cost a 2.7 KB value array plus frames, on a 4 KB stack: `tgrid.exe` died with `Detected trashed memory` ($0682) while every host run passed. It passed once by luck when run in the same shell session as the build. Fix: value stack on the heap, and cells calculated from a heap work list in dependency order. Run each suite in a fresh session before trusting it.
+
+**L-048 · `[emu]` · At 2.8 MHz typed characters were lost.**
+One keystroke took about 0.8 s to lay out and repaint; the event queue holds about 20 events, so steady typing overflowed it. Accelerated test runs never showed it. Fix: take every queued printable key and insert them together with one repaint. Measure typing at `speed(2)` with keys spaced like a typist.

@@ -37,7 +37,7 @@ Core files: `gsx_base`, `gsx_story`, `gsx_common`, `gsx_word`, `gsx_layout`, `gs
 ## Open items (carry forward)
 
 - 0.2 and 0.3 are tagged (`v0.2`, `v0.3`). 0.4 to 0.7 are open. Releases as in `docs/feature-plan.md`.
-- Open `[emu]`: characters were lost when the headless driver typed a paragraph of about 200 characters into GSX-Write; not diagnosed (driver speed, or per-key layout and redraw).
+- Fixed after `v0.3` `[emu]`: typed characters were lost at 2.8 MHz (L-048).
 - Not yet driven on screen: Grids sheet menu items and most Format items by mouse; Write Styles menu except Heading 1.
 - Reflow on window resize (width fixed at 600 px).
 - Real-hardware run; Memory Manager measurements; speed.
