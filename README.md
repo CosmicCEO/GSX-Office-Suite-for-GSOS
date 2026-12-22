@@ -2,19 +2,19 @@
 
 A native office suite for the Apple IIgs (65816, GS/OS 6): a word processor, a spreadsheet and a presentation app on the stock Toolbox. They share one document core and one compact file format, and a host-side bridge converts to and from `.docx`, `.xlsx` and `.pptx`.
 
-> **Status: 0.6 (pre-release). All three apps run in an emulator (CiderGS/KEGS, ROM 03, System 6.0.1). Nothing has been tested on real IIgs hardware.** Real hardware and printing gate 1.0.
+> **Status: 0.7 (pre-release). All three apps run in an emulator (CiderGS/KEGS, ROM 03, System 6.0.1). Nothing has been tested on real IIgs hardware.** Real hardware and printing gate 1.0.
 
 ## Download
 
-Get `GSX-OFFICE-0.6.2mg` (or `.po`, or the `.zip`) from [Releases](https://github.com/CosmicCEO/GSX-Office-Suite-for-GSOS/releases). Mount it next to your GS/OS 6.0.x system, or copy the files to a hard disk, and run `GSXOFFICE`. Keep the volume name `GSX.OFFICE` so the samples open at start-up. The volume holds the apps only, not System software.
+Get `GSX-OFFICE-0.7.2mg` (or `.po`, or the `.zip`) from [Releases](https://github.com/CosmicCEO/GSX-Office-Suite-for-GSOS/releases). Mount it next to your GS/OS 6.0.x system, or copy the files to a hard disk, and run `GSXOFFICE`. Keep the volume name `GSX.OFFICE` so the samples open at start-up. The volume holds the apps only, not System software.
 
 ## What the apps do
 
-| App | In 0.6 |
+| App | In 0.7 |
 |---|---|
-| **GSX-Write** | Styled text, fonts and sizes, colour and highlight, paragraph alignment, indents and spacing, a few named styles, bullets and numbering, tables, page breaks, footnotes, ruler, 100/150/200% zoom, symbol palette, borders and shading, format painter, find and replace all, Tab and line break (Shift-Return), undo and redo, word count |
-| **GSX-Grids** | Formulas with more than 100 functions, number formats, fonts, alignment and wrap, insert, delete, size, hide and AutoFit rows and columns, multiple sheets, freeze panes, sort, find, replace, paste values, fill, edit in the cell with a caret, undo and redo |
-| **GSX-Slides** | Slide list, four layouts, text boxes with fonts, styles, colour, alignment, bullets and numbering; find and replace; rectangle, ellipse and line with colours; move, size and order; cut, copy and paste of text, objects and slides; undo and redo; tables, footer and slide numbers, dark background, notes page, outline import, full-screen show with transitions |
+| **GSX-Write** | Styled text, named and custom styles, colour and highlight, paragraph layout, bullets and numbering, tables with styles, sort and formulas, headers, footers, page numbers, page setup, sections and columns, footnotes, ruler, zoom, symbols, borders and shading, find and replace, templates, document properties, undo and redo |
+| **GSX-Grids** | Formulas with more than 100 functions, defined names, number formats, fonts, merge and cell styles, tables, data validation, filter, remove duplicates, text to columns, fill series, custom sort, multiple sheets, freeze panes, zoom, header and footer, properties, undo and redo |
+| **GSX-Slides** | Layouts and masters, themes, slide sorter, text boxes with the Write text engine, shapes with align and distribute, tables, speaker notes and handouts, footer and slide numbers, outline import, links, properties, full-screen show with transitions, undo and redo |
 | **GSX Office** | Start screen that launches each app; Apple-Q in an app returns to it |
 
 ## Known limits
@@ -22,10 +22,11 @@ Get `GSX-OFFICE-0.6.2mg` (or `.po`, or the `.zip`) from [Releases](https://githu
 - **Emulator only.** No real hardware, no other System version.
 - No printing (1.0). No pictures.
 - Undo in Grids and Slides keeps up to 16 copies of the whole document, 64 KB in all, so large files get fewer steps.
-- Slides text is shown with the screen fonts at 9 to 24 points, so the window is close to the show, not exact. On a dark slide, text and shape colours show reversed. Table cells hold plain text.
-- Slides has no pictures, rotating, grouping, aligning or hidden slides. Grids cannot merge cells (merges in an opened file are kept).
-- Write: zoom does not scale indents.
-- Memory: all apps start with 1.25 MB. At 1 MB Write and Slides start, Grids does not. 2 MB or more recommended.
+- Write page setup changes cannot be undone. A table formula inserts its result as text. Column selection works in body text only.
+- Grids header and footer text is stored, not printed. `TRANSPOSE` does not spill, `INDIRECT` reads A1 references only, and `SUBTOTAL` 1-11 counts filtered rows.
+- Slides has no pictures or emoji. Hyperlinks are shown, not opened. Table cells hold plain text. Indents and tabs are set in pixels.
+- The apps are large (GSX-Write is about 550 KB), so the release volume is 2 MB. Copy the apps to a hard disk.
+- Memory: all four apps start and take input with the emulator's expansion memory set to 1 MB (ROM 03); less was not tried for 0.7, and large documents were not tried. 2 MB or more recommended.
 - Speed: the Grids window repaints in about 5 seconds at 2.8 MHz after a selection move. Typing loses no characters in a 400-character test at 2.8 MHz. The first key on an empty page took about 0.65 s in 0.4 (target 0.5 s; not re-measured).
 - The bridge does not carry all formatting; what it drops is listed in a loss report.
 
@@ -34,8 +35,8 @@ Get `GSX-OFFICE-0.6.2mg` (or `.po`, or the `.zip`) from [Releases](https://githu
 | Piece | Where | Check |
 |---|---|---|
 | Portable C core: container, text engine, layout, tables, formulas, deck | `core/` | `make check`: host suites under ASan/UBSan with random and mutated-input fuzzing |
-| The same core on the device (ORCA/C 2.3.0 B1) | `ondevice/`, `tools/mkorca_src.py` | In the emulator: smoke 37, Word 477, Grid 1119, Deck 132, Layout 2385 checks, 0 failed |
-| Apps | `platform/` | Release volume boots and starts each app from the start screen; new 0.6 features driven by script in the emulator, including on a 1.25 MB setting. Not every menu item has been driven |
+| The same core on the device (ORCA/C 2.3.0 B1) | `ondevice/`, `tools/mkorca_src.py` | In the emulator: smoke 37, Word 514, Grid 1469, Deck 238, Layout 2385, Section 110 checks, 0 failed |
+| Apps | `platform/` | Release volume boots and starts each app from the start screen; many new 0.7 features driven by script in the emulator; [`docs/0.7-scope.md`](docs/0.7-scope.md) says which. Not every menu item has been driven |
 | Bridge | `bridge/gsxbridge.py` (Python, standard library only), `tools/gsxconv.c` | `make check-host`; tests that need missing Python packages are skipped |
 | Optional Rust bridge on the Craft libraries | `bridge-rs/` | `tests/test_craft_bridge.py` (see `bridge-rs/README.md`) |
 | ProDOS image builder | `tools/mkprodos.py` | Round-trip tests; images mount in GS/OS in the emulator |
@@ -123,7 +124,7 @@ The design reference for the look (640 mode, menus and Apple-key shortcuts). The
 
 ## Plan
 
-[`docs/feature-plan.md`](docs/feature-plan.md) has the releases and what moved out of 0.5; [`docs/feature-matrix.csv`](docs/feature-matrix.csv) lists every feature. Next is 0.7: hands-on feedback fixes, Write headers, footers and page setup, then the Grids additions.
+[`docs/feature-plan.md`](docs/feature-plan.md) has the releases and what moved out of each; [`docs/feature-matrix.csv`](docs/feature-matrix.csv) lists every feature. Next is 0.7.x: the open items in [`docs/0.7.x-open-issues.md`](docs/0.7.x-open-issues.md), then the 0.8 [speed pass](docs/0.8-speed-plan.md).
 
 ## License
 

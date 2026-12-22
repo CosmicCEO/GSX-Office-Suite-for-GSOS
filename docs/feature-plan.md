@@ -38,6 +38,7 @@ The point of the large "out" and "preserved" columns: the Craft apps copy a whol
 | 0.5 | Masters, notes, footnotes | Slides: one master with layouts, tables, notes page, from outline. Write: footnotes, ruler, zoom, symbol palette, borders and shading, format painter. Grids: multiple sheets, freeze panes, paste special (values), wrap text, hide and AutoFit |
 | 0.6 | Undo, basics, Slides | Undo and redo in Grids and Slides. Then, in order: (1) Grids edit caret and arrow keys in a cell, Write Tab and line break in body text, Slides Cut/Copy/Paste menu items; (2) Slides text boxes on Write's text engine: fonts, styles, alignment, bullets, find and replace; (3) Slides rectangle, ellipse and line, colours, move, size and order, copy and paste of slides and boxes |
 | 0.7 | Pages, Grids, documents as files | In order: (4) Write headers, footers, page numbers, margins, orientation and size; (5) Grids merge, cell styles, clear formats, series fill, custom sort, zoom; (6) Write table sort and formulas, repeat header rows, other editing and selection commands; (7) Grids tables, defined names, remove duplicates, function set C. Then: properties, templates (Write), data validation, text to columns, Grids header and footer |
+| 0.7.x | Fixes and open questions | The items in [`0.7.x-open-issues.md`](0.7.x-open-issues.md) |
 | 0.8 | Feature freeze and polish | No new features. Bug fixes, look and About boxes, memory and speed pass (including screen drawing and text optimisation, such as the Grids full-window repaint), bridge coverage for everything marked preserved |
 | 0.9 | Beta | Pictures in Write and Slides from host-made SHR previews (stretch, if they fit), user guide, release candidates for the 1.0 print work |
 | **1.0** | Print and real hardware | **Printing** through the Print Manager for all three apps, page setup and print area (Grids), page layout. The same tests on a real IIgs with a real printer driver (the only gate that needs hardware) |
@@ -79,11 +80,11 @@ Recorded 2026-12-22 as an option for a 1.x release. 1.0 stays a robust MVP witho
 
 The order for the rest of 0.6 and for 0.7 was approved on 2026-12-22. 0.6 (items 1 to 3) is released. Grids and Slides keep up to 16 saved copies of the whole document (64 KB in all); Slides also keeps its per-keystroke undo while a box is being edited.
 
-## Status at 0.7 (built, not yet released)
+## Status at 0.7
 
 Every row in [`0.7-scope.md`](0.7-scope.md) is built; that file says what was driven on screen and what was only host-tested. Evidence is emulator and host only. "Summarize with PivotTable" and "Insert Slicer" moved to out (charts and pivots are out of scope), decided 2026-12-22.
 
-Limits found while building, not yet accepted:
+Limits found while building, tracked in [`0.7.x-open-issues.md`](0.7.x-open-issues.md):
 
 - Grids: function set C is the 30 functions listed below; `TRANSPOSE` does not spill; `INDIRECT` reads A1 references only; `SUBTOTAL` 1-11 includes filtered rows; turning Header Row off removes only the styling; header and footer text is stored but not printed.
 - Slides: no emoji glyphs; hyperlinks are shown, not opened; handout slides-per-page changes the screen view only; layouts keep placeholder position, not formatting; table cells have plain text; master edits undo as one step per visit; indents and tabs are in pixels.
