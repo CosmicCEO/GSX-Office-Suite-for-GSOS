@@ -487,6 +487,12 @@ static void DrawBar(const Rect *vis) {
   }
 }
 
+/* StartDrawing leaves the document's port origin at the scroll position. The Window Manager must find it at
+ * (0,0): otherwise it computes visRgn and scrolls in the wrong place and the sheet stops drawing. */
+static void Park(void) { if (docWindow) { StartDrawing(docWindow); SetOrigin(0, 0); } }
+static void ScrollTo(int x, int y) { Park(); SetContentOrigin(x, y, docWindow); StartDrawing(docWindow); }
+static void DataSize(void) { if (docWindow) { Park(); SetDataSize(DataW(), DataH(), docWindow); StartDrawing(docWindow); } }
+
 static void DrawContents(void) {
   Rect r; int i, j;
   curFont = -1; UseFont(0, 0);
@@ -541,7 +547,7 @@ static void EnsureSelVisible(void) {
   if ((int)selR >= FrozenR()) { if (b.v1 - rowY[FrozenR()] < vis.v1) ny = b.v1 - rowY[FrozenR()]; else if (b.v2 > vis.v2) ny = b.v2 - (vis.v2 - vis.v1); }
   if (nx < 0) nx = 0;
   if (ny < 0) ny = 0;
-  if (nx != vis.h1 || ny != vis.v1) SetContentOrigin(nx, ny, docWindow);
+  if (nx != vis.h1 || ny != vis.v1) ScrollTo(nx, ny);
 }
 
 /* Check marks of Table > Header Row .. Banded Columns follow the table under the cursor. */
@@ -577,7 +583,7 @@ static void Changed(void) {
   Recalc();
   dirty = 1; editing = 0; entryLen = 0; entry[0] = 0;
   Layout();
-  if (docWindow) SetDataSize(DataW(), DataH(), docWindow);
+  DataSize();
   TableChecks();
   RedrawAll();
 }
@@ -879,6 +885,7 @@ static int AskLine(const char *prompt, char *buf, int max) {
   wp.wDataH = 70; wp.wDataW = 600; wp.wMaxH = 70; wp.wMaxW = 600;
   wp.wPosition.v1 = 60; wp.wPosition.h1 = 20; wp.wPosition.v2 = 138; wp.wPosition.h2 = 620;
   wp.wPlane = (GrafPortPtr)topMost;
+  Park();
   win = NewWindow(&wp);
   if (!win) return 0;
   SetContentDraw((VoidProcPtr)TextContents, win);
@@ -978,7 +985,7 @@ static void ShowSheet(gx_u32 n) {
   SelHide();
   cur = n; sheet = grid->sheets[n]; selR = 0; selC = 0; ancR = 0; ancC = 0;
   Layout();
-  if (docWindow) { SetDataSize(DataW(), DataH(), docWindow); SetContentOrigin(0, 0, docWindow); }
+  if (docWindow) { DataSize(); ScrollTo(0, 0); }
   RedrawAll();
 }
 
@@ -1024,7 +1031,7 @@ static void Freeze(gx_u32 rows, gx_u32 cols) {
   if (!grid) return;
   if (rows >= 12 || cols >= 6) { SysBeep(); return; }           /* a bigger pane would fill the window */
   sheet->frozen_rows = rows; sheet->frozen_cols = cols; dirty = 1;
-  SetContentOrigin(0, 0, docWindow);
+  ScrollTo(0, 0);
   RedrawAll();
 }
 
@@ -1233,7 +1240,7 @@ static void SetZoom(int percent) {
   gzoom = percent;
   curFont = -1;
   Layout();
-  if (docWindow) { SetDataSize(DataW(), DataH(), docWindow); SetContentOrigin(0, 0, docWindow); }
+  if (docWindow) { DataSize(); ScrollTo(0, 0); }
   EnsureSelVisible();
   RedrawAll();
 }
@@ -1262,7 +1269,7 @@ static void ToggleStrip(int *flag, int item) {  /* formula bar, ruler */
   *flag = !*flag; CheckMItem(*flag, item);
   if (!grid) return;
   Layout();
-  if (docWindow) { SetDataSize(DataW(), DataH(), docWindow); SetContentOrigin(0, 0, docWindow); }
+  if (docWindow) { DataSize(); ScrollTo(0, 0); }
   RedrawAll();
 }
 
@@ -1304,6 +1311,7 @@ static int Pick(const char *title, int n) {
   wp.wDataH = h; wp.wDataW = 600; wp.wMaxH = h; wp.wMaxW = 600;
   wp.wPosition.v1 = 40; wp.wPosition.h1 = 20; wp.wPosition.v2 = 40 + h; wp.wPosition.h2 = 620;
   wp.wPlane = (GrafPortPtr)topMost;
+  Park();
   win = NewWindow(&wp);
   if (!win) return -1;
   SetContentDraw((VoidProcPtr)PickContents, win);
@@ -1827,7 +1835,7 @@ static void Options(void) {
   if (grid && !message) {
     if (!manualCalc) Recalc();
     Layout();
-    if (docWindow) SetDataSize(DataW(), DataH(), docWindow);
+    DataSize();
     RedrawAll();
   }
 }
@@ -1917,6 +1925,7 @@ static int SaveAs(void) {
   static char defname[] = "\pUntitled";
   char path[130]; int n;
   if (!grid) return 0;
+  Park();
   SFPutFile(100, 50, (Pointer)prompt, (Pointer)defname, 15, &reply);
   if (!reply.good) return 0;
   n = (unsigned char)reply.fullPathname[0];
@@ -1962,6 +1971,7 @@ static int AskSave(void) {                 /* 1 = Save, 2 = Don't Save, 0 = Canc
   wp.wDataH = 70; wp.wDataW = 320; wp.wMaxH = 70; wp.wMaxW = 320;
   wp.wPosition.v1 = 60; wp.wPosition.h1 = 150; wp.wPosition.v2 = 138; wp.wPosition.h2 = 480;
   wp.wPlane = (GrafPortPtr)topMost;
+  Park();
   askWin = NewWindow(&wp);
   if (!askWin) return 0;
   SetContentDraw((VoidProcPtr)AskContents, askWin);
@@ -2001,6 +2011,7 @@ static int OpenWithDialog(void) {
   static SFReplyRec reply;
   static char prompt[] = "\pOpen a GSX-Grids file:";
   char path[130]; int n;
+  Park();
   SFGetFile(100, 50, (Pointer)prompt, NULL, NULL, &reply);
   if (!reply.good) return 0;
   n = (unsigned char)reply.fullPathname[0];
@@ -2320,6 +2331,7 @@ int main(void) {
   if (docWindow) RedrawAll();
   done = 0;
   do {
+    Park();
     event = TaskMaster(0x076E, &lastEvent);
     switch (event) {
       case wInSpecial:
