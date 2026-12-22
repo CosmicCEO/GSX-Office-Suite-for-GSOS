@@ -2292,7 +2292,7 @@ static void HandleMenu(int item) {
     case apple_About:
       if (!MayDiscard()) break;
       FreeGrid();
-      message = "GSX-Grids 0.6 - part of the GSX Office Suite (MIT).";
+      message = "GSX-Grids 0.7 - part of the GSX Office Suite (MIT).";
       CloseDocWindow();
       OpenDocWindow();
       if (docWindow) RedrawAll();

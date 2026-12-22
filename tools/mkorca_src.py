@@ -23,6 +23,7 @@ def pname(fn):
 
 
 SEGS = {"gsx_base": "GXBASE", "gsx_story": "GXSTORY", "gsx_common": "GXCOMMON", "gsx_word": "GXWORD", "gsx_style": "GXSTYLE",
+        "gsx_layout": "GXLAYOUT", "gsx_sect": "GXSECT", "gsx_grid": "GXGRID", "gsx_formula": "GXFORMULA", "gsx_func": "GXFUNC", "gsx_funcb": "GXFUNCB", "gsx_table": "GXTABLE", "gsx_tform": "GXTFORM", "gsx_edit": "GXEDIT", "gsx_deck": "GXDECK", "gsx_deckx": "GXDECKX", "gsx_dtable": "GXDTABLE", "gsxsmoke": "GXSMOKE", "gsxview": "GXVIEW", "gsxgrid": "GXGRIDUI", "gsxslides": "GXSLIDES", "gsxoffice": "GXOFFICE", "test_word": "GXTWORD", "test_grid": "GXTGRID", "test_deck": "GXTDECK", "test_layout_update": "GXTLAYUP", "test_sect": "GXTSECT"}
 SPLIT = {"gsxview": 4, "gsxslides": 3, "gsx_deckx": 2, "gsx_grid": 2, "gsx_formula": 2, "test_grid": 3, "gsx_funcb": 2, "gsx_edit": 3, "gsxgrid": 3}      # object code per file is ~50-60 KB; a segment may not pass 64 KB
 
 

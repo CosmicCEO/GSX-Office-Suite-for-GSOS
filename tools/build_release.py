@@ -6,7 +6,7 @@ none of those is stored or shipped). The linked programs are then copied out of 
 source volume and written, with the sample documents, into a fresh ProDOS volume named GSX.OFFICE.
 
   python3 tools/build_release.py --cgh DIR --rom ROM03 --boot-disk HD.2mg --orca-disk Byteworks.po \
-      --work WORKDIR [--apps gsxoffice,gsxwrite,gsxgrids,gsxslides] [--size 1M] [--version 0.1]
+      --work WORKDIR [--apps gsxoffice,gsxwrite,gsxgrids,gsxslides] [--size 2M] [--version 0.7]
 
 Output in WORKDIR: GSX-OFFICE-<version>.po and .2mg, plus the plain exes. Evidence level of the result: [emu].
 """
@@ -24,7 +24,7 @@ def main():
     ap.add_argument("--cgh", required=True); ap.add_argument("--rom", required=True)
     ap.add_argument("--boot-disk", required=True); ap.add_argument("--orca-disk", required=True)
     ap.add_argument("--work", required=True); ap.add_argument("--apps", default="gsxoffice,gsxwrite,gsxgrids,gsxslides")
-    ap.add_argument("--size", default="1M"); ap.add_argument("--version", default="0.6")
+    ap.add_argument("--size", default="2M"); ap.add_argument("--version", default="0.7")
     ap.add_argument("--reuse-build", action="store_true", help="skip the emulator; use exes already in WORK/exe")
     a = ap.parse_args()
     work = os.path.abspath(a.work); os.makedirs(work, exist_ok=True)
@@ -50,7 +50,7 @@ def main():
             with Cgh(rom=a.rom, disks=disks, speed=3, cwd=run) as m:
                 o = Orca(m).start(); m.speed(3, zip_mhz=128)
                 o.run("prefix :%s:SRC" % SRC_VOL)
-                out = o.run("execute " + step, timeout_s=300)
+                out = o.run("execute " + step, timeout_s=1200)
                 print(step, "tail:", out[-160:].replace("\n", " | "), flush=True)
                 m.run(seconds=5)
                 built = m.disk_copies["s7d3"]

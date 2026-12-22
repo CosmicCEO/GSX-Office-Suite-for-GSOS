@@ -79,6 +79,18 @@ Recorded 2026-12-22 as an option for a 1.x release. 1.0 stays a robust MVP witho
 
 The order for the rest of 0.6 and for 0.7 was approved on 2026-12-22. 0.6 (items 1 to 3) is released. Grids and Slides keep up to 16 saved copies of the whole document (64 KB in all); Slides also keeps its per-keystroke undo while a box is being edited.
 
+## Status at 0.7 (built, not yet released)
+
+Every row in [`0.7-scope.md`](0.7-scope.md) is built; that file says what was driven on screen and what was only host-tested. Evidence is emulator and host only. "Summarize with PivotTable" and "Insert Slicer" moved to out (charts and pivots are out of scope), decided 2026-12-22.
+
+Limits found while building, not yet accepted:
+
+- Grids: function set C is the 30 functions listed below; `TRANSPOSE` does not spill; `INDIRECT` reads A1 references only; `SUBTOTAL` 1-11 includes filtered rows; turning Header Row off removes only the styling; header and footer text is stored but not printed.
+- Slides: no emoji glyphs; hyperlinks are shown, not opened; handout slides-per-page changes the screen view only; layouts keep placeholder position, not formatting; table cells have plain text; master edits undo as one step per visit; indents and tabs are in pixels.
+- Write: a table formula inserts its result as text; Paste Special "Formatted" remembers the last copy in the same document; Column Selection is body text only; templates need a writable volume.
+
+The apps no longer fit a 1 MB volume; the release volume is 2 MB.
+
 ## GSX-Write
 
 Reference: WordCraft, 529 catalog commands.
