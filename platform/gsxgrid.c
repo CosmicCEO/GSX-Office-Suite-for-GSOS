@@ -629,8 +629,10 @@ static void NoteUsed(const char *s) {
   }
 }
 static int Notice(const char *msg);
+static int refused = 0;                            /* the last entry broke a validation rule */
 static void Commit(void) {
   const gx_dval *v; int good = 1;
+  refused = 0;
   Mark();
   entry[entryLen] = 0;
   if (gx_grid_set_input(grid, sheet, selR, selC, entry) == 0) { dirty = 1; NoteUsed(entry); }
@@ -642,7 +644,7 @@ static void Commit(void) {
   if (good) { RedrawAll(); return; }
   { static char why[80]; const char *p = strstr(v->rule, " ! ");       /* refused: put the old value back */
     strcpy(why, p ? p + 3 : "That value is not allowed here.");
-    SysBeep(); Notice(why); Undo(0); Mark(); }
+    refused = 1; SysBeep(); Notice(why); Undo(0); Mark(); }
 }
 
 static void BeginEdit(int fromCell) {
@@ -1615,6 +1617,7 @@ static void AdvancedFilter(void) {
   if (editing) Commit();
   b = DataBlock();
   if (b.r2 <= b.r1) { Notice("Select a list with a heading row."); return; }
+  text[0] = 0;                                     /* never prefilled: Return alone shows everything again */
   if (!AskLine("Criteria range, u = unique, >cell = copy to (empty: show all):", text, 40)) return;
   for (p = text; *p && n < 3; ) {
     while (*p == ' ') p++;
@@ -1833,7 +1836,7 @@ static void TypeKey(int c, unsigned mods) {
   int ext = (mods & 0x0200) != 0;                  /* Shift */
   if (!grid || message) return;
   if (editing) {
-    if (c == 0x0D) { Commit(); if (enterDown) SelectCell(selR + 1, selC); return; }
+    if (c == 0x0D) { Commit(); if (enterDown && !refused) SelectCell(selR + 1, selC); return; }
     if (c == 0x1B) { editing = 0; entryLen = 0; entry[0] = 0; RedrawAll(); return; }
     if (c == 0x08) { if (mods & 0x0100) entryAt = 0; else if (entryAt > 0) entryAt--; RefreshBar(); return; }       /* left arrow */
     if (c == 0x15) { if (mods & 0x0100) entryAt = entryLen; else if (entryAt < entryLen) entryAt++; RefreshBar(); return; }
