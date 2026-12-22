@@ -37,7 +37,7 @@ Core files: `gsx_base`, `gsx_story`, `gsx_common`, `gsx_word`, `gsx_layout`, `gs
 - 0.5 is released (GitHub pre-release). 0.2 to 0.4 are tags only. Next: 0.6 (`docs/feature-plan.md`, which lists what moved there).
 - Device suites `[emu]` at 0.5: smoke 37, Word 477, Grid 1055, Deck 92, Layout 2385, 0 failed. The grid test file needs two code segments.
 - 0.6 started (unreleased): undo and redo in Grids and Slides. Device suites `[emu]`: smoke 37, Word 477, Grid 1119, Deck 103, Layout 2385, 0 failed. Version strings still say 0.5.
-- Open: a Grids selection move repaints the whole window, 5.5 s at 2.8 MHz `[emu]` (11 s after Return); same in 0.5.
+- Open: a Grids selection move repaints the whole window, 5.5 s at 2.8 MHz `[emu]` (11 s after Return); same in 0.5. Planned: the 0.8 speed pass (screen drawing and text optimisation).
 - Memory `[emu]`: all apps start at 1.25 MB; at 1 MB Grids does not load. The loaders now allocate the file's size, not 60,000 bytes.
 - Speed `[emu]`, 2.8 MHz: no characters lost over 400. First key on an empty page not re-measured (0.65 s in 0.4).
 - Lesson L-054: one 32-bit multiply and divide added per measured character (zoom) was enough to drop typed characters. Keep the per-character path free of `long` math and rerun the typing test each release.

@@ -38,7 +38,7 @@ The point of the large "out" and "preserved" columns: the Craft apps copy a whol
 | 0.5 | Masters, notes, footnotes | Slides: one master with layouts, tables, notes page, from outline. Write: footnotes, ruler, zoom, symbol palette, borders and shading, format painter. Grids: multiple sheets, freeze panes, paste special (values), wrap text, hide and AutoFit |
 | 0.6 | Shapes, headers, page setup | Slides: rectangle, ellipse and line, fill and line colours, move, size and order. Write: headers and footers, page numbers, margins, orientation and size, table sort and formulas, repeat header rows. Grids: tables, defined names, cell styles, series fill, zoom, remove duplicates. Function set C |
 | 0.7 | Documents as files | Properties, templates (Write), data validation, text to columns, Grids header and footer |
-| 0.8 | Feature freeze and polish | No new features. Bug fixes, look and About boxes, memory and speed pass, bridge coverage for everything marked preserved |
+| 0.8 | Feature freeze and polish | No new features. Bug fixes, look and About boxes, memory and speed pass (including screen drawing and text optimisation, such as the Grids full-window repaint), bridge coverage for everything marked preserved |
 | 0.9 | Beta | Pictures in Write and Slides from host-made SHR previews (stretch, if they fit), user guide, release candidates for the 1.0 print work |
 | **1.0** | Print and real hardware | **Printing** through the Print Manager for all three apps, page setup and print area (Grids), page layout. The same tests on a real IIgs with a real printer driver (the only gate that needs hardware) |
 | 1.5 or later | Spelling | Spelling check with a dictionary that fits; thesaurus |
