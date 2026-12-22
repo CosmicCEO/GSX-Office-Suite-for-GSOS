@@ -183,4 +183,51 @@ static void test_layout(void) {
   gx_wdoc_free(d);
 }
 
-int main(void) { RUN(test_container); RUN(test_worked_example); RUN(test_edit); RUN(test_undo_join); RUN(test_find); RUN(test_justify_slack); RUN(test_serialize_story); RUN(test_utf8); RUN(test_tables_and_text); RUN(test_layout); DONE(); }
+static const char *cell(const gx_wdoc *d, const gx_table *t, gx_u32 idx) {
+  static char b[64]; gx_story *s = gx_common_find_story(&d->c, t->cells[idx].story_oid); gx_u32 n = s ? s->tlen - 1 : 0;
+  if (n > 63) n = 63;
+  if (s) memcpy(b, s->text, n);
+  b[n] = 0; return b;
+}
+static void set_cell(gx_wdoc *d, gx_table *t, gx_u32 idx, const char *u) { gx_story_insert(gx_common_find_story(&d->c, t->cells[idx].story_oid), 0, u, (gx_u32)strlen(u)); }
+static void test_table_edit(void) {
+  gx_wdoc *d = gx_wdoc_new(), *e = NULL; gx_table *t; gx_wbuf w; gx_u32 i;
+  t = gx_wdoc_insert_table(d, 0, 2, 3); CHECK(t != NULL);
+  CHECK(gx_wdoc_table_at(d, 0) == t); CHECK(gx_wdoc_table_at(d, d->body->tlen - 1) == NULL);
+  for (i = 0; i < 6; i++) { char s[3]; s[0] = (char)('a' + i); s[1] = 0; set_cell(d, t, i, s); }
+  CHECK_EQ(gx_table_insert_row(d, t, 1), 0); CHECK_EQ(t->rows, 3); CHECK(!strcmp(cell(d, t, 0), "a")); CHECK(!strcmp(cell(d, t, 3), "")); CHECK(!strcmp(cell(d, t, 6), "d"));
+  CHECK(!gx_table_has_text(d, t, 1, 0, 1)); CHECK(gx_table_has_text(d, t, 2, 0, 1));
+  CHECK_EQ(gx_table_insert_col(d, t, 3), 0); CHECK_EQ(t->cols, 4); CHECK(!strcmp(cell(d, t, 2), "c")); CHECK(!strcmp(cell(d, t, 3), "")); CHECK(!strcmp(cell(d, t, 8), "d"));
+  CHECK_EQ(gx_table_delete_col(t, 0), 0); CHECK_EQ(t->cols, 3); CHECK(!strcmp(cell(d, t, 0), "b")); CHECK(!strcmp(cell(d, t, 6), "e"));
+  CHECK_EQ(gx_table_delete_row(t, 1), 0); CHECK_EQ(t->rows, 2); CHECK(!strcmp(cell(d, t, 3), "e"));
+  CHECK_EQ(gx_table_merge_right(t, 0), 0); CHECK_EQ(t->cells[0].colspan, 2); CHECK(t->cells[1].flags & 1); CHECK_EQ(gx_table_anchor(t, 1), 0);
+  CHECK_EQ(gx_table_merge_right(t, 0), 0); CHECK_EQ(t->cells[0].colspan, 3); CHECK(gx_table_merge_right(t, 0) != 0);
+  CHECK_EQ(gx_table_insert_col(d, t, 1), 0); CHECK_EQ(t->cells[0].colspan, 4); CHECK(t->cells[1].flags & 1);
+  CHECK_EQ(gx_table_delete_col(t, 0), 0); CHECK_EQ(t->cells[0].colspan, 3); CHECK(!(t->cells[0].flags & 1));
+  CHECK_EQ(gx_table_split(t, 0), 0); CHECK_EQ(t->cells[0].colspan, 1); CHECK(!(t->cells[1].flags & 1)); CHECK(gx_table_split(t, 0) != 0);
+  CHECK_EQ(gx_table_merge_right(t, 1), 0);
+  gx_wb_init(&w); CHECK_EQ(gx_wdoc_save(d, &w), 0); CHECK_EQ(gx_wdoc_load(w.p, w.len, &e), 0);
+  if (e) { CHECK_EQ(e->tables[0]->cells[1].colspan, 2); gx_wdoc_free(e); }
+  CHECK_EQ(gx_table_delete_row(t, 0), 0); CHECK(gx_table_delete_row(t, 0) != 0);
+  gx_wb_free(&w); gx_wdoc_free(d);
+}
+static void test_lists_and_counts(void) {
+  gx_wdoc *d = gx_wdoc_new(), *e = NULL; gx_eff f; gx_u8 num[2] = { GL_NUMBER, 0 }, sub[2] = { GL_NUMBER, 1 }, bul[2] = { GL_BULLET, 0 }, red = 2, face = GF_SUPER | GF_STRIKE;
+  gx_u32 words, chars, pars; gx_wbuf w;
+  gx_story *s = d->body;
+  gx_story_insert(s, 0, "one two\rthree\rdeep\rfour\rplain\rfive", 34);
+  gx_story_par_prop(s, 0, GP_LIST, num, 2); gx_story_par_prop(s, 8, GP_LIST, num, 2); gx_story_par_prop(s, 14, GP_LIST, sub, 2); gx_story_par_prop(s, 19, GP_LIST, num, 2); gx_story_par_prop(s, 30, GP_LIST, num, 2);
+  CHECK_EQ(gx_story_list_number(&d->c, s, 0), 1); CHECK_EQ(gx_story_list_number(&d->c, s, 8), 2); CHECK_EQ(gx_story_list_number(&d->c, s, 14), 1);
+  CHECK_EQ(gx_story_list_number(&d->c, s, 19), 3); CHECK_EQ(gx_story_list_number(&d->c, s, 24), 0); CHECK_EQ(gx_story_list_number(&d->c, s, 30), 1);
+  gx_eff_par(&d->c, s, 0, &f); CHECK_EQ(f.indent_l, GX_LIST_INDENT); CHECK_EQ(f.list, GL_NUMBER);
+  gx_eff_par(&d->c, s, 14, &f); CHECK_EQ(f.indent_l, 2 * GX_LIST_INDENT);
+  gx_story_par_prop(s, 0, GP_LIST, bul, 2); CHECK_EQ(gx_story_list_number(&d->c, s, 8), 1);
+  gx_eff_char(&d->c, s, 0, &f); CHECK_EQ(f.color, 255); CHECK_EQ(f.back, 255);
+  gx_story_format(s, 0, 3, GP_COLOR, &red, 1); gx_story_format(s, 0, 3, GP_BG, &red, 1); gx_story_format(s, 0, 3, GP_FACE, &face, 1);
+  gx_eff_char(&d->c, s, 1, &f); CHECK_EQ(f.color, 2); CHECK_EQ(f.back, 2); CHECK_EQ(f.face, GF_SUPER | GF_STRIKE);
+  gx_wdoc_counts(d, &words, &chars, &pars); CHECK_EQ(words, 7); CHECK_EQ(pars, 6); CHECK_EQ(chars, 29);
+  gx_wb_init(&w); CHECK_EQ(gx_wdoc_save(d, &w), 0); CHECK_EQ(gx_wdoc_load(w.p, w.len, &e), 0);
+  if (e) { CHECK(e->c.features & GFT_LISTS); gx_wdoc_free(e); }
+  gx_wb_free(&w); gx_wdoc_free(d);
+}
+int main(void) { RUN(test_table_edit); RUN(test_lists_and_counts); RUN(test_container); RUN(test_worked_example); RUN(test_edit); RUN(test_undo_join); RUN(test_find); RUN(test_justify_slack); RUN(test_serialize_story); RUN(test_utf8); RUN(test_tables_and_text); RUN(test_layout); DONE(); }

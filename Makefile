@@ -1,6 +1,6 @@
 CC ?= gcc
 CFLAGS ?= -std=c99 -Wall -Wextra -pedantic -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Wno-misleading-indentation -D_GNU_SOURCE
-CORE = core/gsx_base.c core/gsx_story.c core/gsx_common.c core/gsx_word.c core/gsx_layout.c core/gsx_grid.c core/gsx_formula.c core/gsx_func.c core/gsx_funcb.c core/gsx_edit.c core/gsx_deck.c
+CORE = core/gsx_base.c core/gsx_story.c core/gsx_common.c core/gsx_word.c core/gsx_table.c core/gsx_layout.c core/gsx_grid.c core/gsx_formula.c core/gsx_func.c core/gsx_funcb.c core/gsx_edit.c core/gsx_deck.c
 TESTS = tests/test_word tests/test_grid tests/test_deck tests/test_fuzz tests/test_f64 tests/test_layout_update
 
 all: $(TESTS)

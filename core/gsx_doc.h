@@ -11,7 +11,10 @@ enum {
   GP_KEEP_NEXT = 18, GP_PAGE_BREAK_BEFORE = 19, GP_LIST = 20, GP_BORDER = 30, GP_SHADING = 32
 };
 /* face bits = QuickDraw II text face bits */
-enum { GF_BOLD = 1, GF_ITALIC = 2, GF_UNDERLINE = 4, GF_OUTLINE = 8, GF_SHADOW = 16 };
+enum { GF_BOLD = 1, GF_ITALIC = 2, GF_UNDERLINE = 4, GF_OUTLINE = 8, GF_SHADOW = 16,
+       GF_STRIKE = 32, GF_SUPER = 64, GF_SUB = 128 };          /* the last three are ours, not QuickDraw's */
+enum { GL_NONE = 0, GL_BULLET = 1, GL_NUMBER = 2 };              /* first byte of GP_LIST; the second is the level */
+#define GX_LIST_INDENT 288                                       /* eighth-points per list level */
 enum { GA_LEFT = 0, GA_CENTER = 1, GA_RIGHT = 2, GA_JUSTIFY = 3 };
 /* marker bytes in story text */
 #define GM_FOREIGN 0x01
@@ -134,9 +137,23 @@ int  gx_wdoc_to_text(const gx_wdoc *d, gx_wbuf *w);   /* UTF-8, tables as tab-se
 int  gx_wdoc_from_text(gx_wdoc *d, const char *utf8, gx_u32 n);
 int  gx_wdoc_peek_family(const void *data, gx_u32 len, int *fam);
 
+/* ---------- table editing, list numbers, counts ---------- */
+int gx_table_insert_row(gx_wdoc *d, gx_table *t, gx_u32 at);     /* at = 0..rows */
+int gx_table_delete_row(gx_table *t, gx_u32 r);                  /* the last row cannot go */
+int gx_table_insert_col(gx_wdoc *d, gx_table *t, gx_u32 at);
+int gx_table_delete_col(gx_table *t, gx_u32 c);
+int gx_table_merge_right(gx_table *t, gx_u32 idx);               /* cell idx takes the cell to its right */
+int gx_table_split(gx_table *t, gx_u32 idx);                     /* undo a horizontal merge */
+gx_u32 gx_table_anchor(const gx_table *t, gx_u32 idx);           /* the cell that is shown at idx */
+int gx_table_has_text(const gx_wdoc *d, const gx_table *t, gx_u32 row, gx_u32 col, int by_row);
+gx_table *gx_wdoc_table_at(const gx_wdoc *d, gx_u32 off);        /* table whose block paragraph holds off */
+gx_u32 gx_story_list_number(const gx_common *c, const gx_story *s, gx_u32 off);   /* 1.. for a numbered paragraph */
+void gx_wdoc_counts(const gx_wdoc *d, gx_u32 *words, gx_u32 *chars, gx_u32 *pars);
+
 /* ---------- layout ---------- */
 typedef gx_u16 (*gx_measure_fn)(void *ctx, gx_u8 font, gx_u16 size8, gx_u8 face, gx_u8 ch);  /* advance in eighth-points */
-typedef struct { gx_u8 font, face, align; gx_u16 size8; gx_s16 indent_l, indent_r, indent_first; gx_u16 space_before, space_after, line_pct; } gx_eff;
+typedef struct { gx_u8 font, face, align; gx_u16 size8; gx_s16 indent_l, indent_r, indent_first; gx_u16 space_before, space_after, line_pct;
+                 gx_u8 color, back, list, level; } gx_eff;                 /* color, back: palette index, 255 = none set */
 void gx_eff_par(const gx_common *c, const gx_story *s, gx_u32 off, gx_eff *e);   /* paragraph level (align, indents, spacing, and its dominant char attrs) */
 void gx_eff_char(const gx_common *c, const gx_story *s, gx_u32 off, gx_eff *e);  /* char attrs at off, on top of paragraph */
 

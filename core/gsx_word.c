@@ -89,6 +89,8 @@ static gx_u32 compute_features(const gx_wdoc *d) {
   }
   if (d->sect.present && (d->sect.header_oid || d->sect.footer_oid)) f |= GFT_HEADFOOT;
   for (i = 0; i < d->c.nstyles; i++) if (gx_props_get(&d->c.styles[i].props, GP_LIST, NULL)) f |= GFT_LISTS;
+  for (i = 0; i < d->c.nstories; i++) for (k = 0; k < d->c.stories[i]->npars; k++) if (gx_props_get(&d->c.stories[i]->pars[k].props, GP_LIST, NULL)) f |= GFT_LISTS;
+  for (i = 0; i < d->ntables; i++) for (k = 0; k < d->tables[i]->rows * d->tables[i]->cols; k++) if (d->tables[i]->cells[k].colspan > 1 || d->tables[i]->cells[k].rowspan > 1) f |= GFT_MERGED;
   { const gx_node *n; for (n = d->c.extras; n; n = n->next) if (!memcmp(n->tag, "IMAG", 4)) f |= GFT_IMAGES; }
   return f;
 }

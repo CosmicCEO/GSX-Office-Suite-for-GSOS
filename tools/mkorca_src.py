@@ -11,7 +11,7 @@ Nothing from ORCA is read or copied; this only emits our own sources.
 import argparse, os, re, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CORE = ["gsx_base", "gsx_story", "gsx_common", "gsx_word", "gsx_layout", "gsx_grid", "gsx_formula", "gsx_func", "gsx_funcb", "gsx_edit", "gsx_deck"]
+CORE = ["gsx_base", "gsx_story", "gsx_common", "gsx_word", "gsx_table", "gsx_layout", "gsx_grid", "gsx_formula", "gsx_func", "gsx_funcb", "gsx_edit", "gsx_deck"]
 
 
 def pname(fn):
@@ -23,7 +23,7 @@ def pname(fn):
 
 
 SEGS = {"gsx_base": "GXBASE", "gsx_story": "GXSTORY", "gsx_common": "GXCOMMON", "gsx_word": "GXWORD",
-        "gsx_layout": "GXLAYOUT", "gsx_grid": "GXGRID", "gsx_formula": "GXFORMULA", "gsx_func": "GXFUNC", "gsx_funcb": "GXFUNCB", "gsx_edit": "GXEDIT", "gsx_deck": "GXDECK", "gsxsmoke": "GXSMOKE", "gsxview": "GXVIEW", "gsxgrid": "GXGRIDUI", "gsxslides": "GXSLIDES", "gsxoffice": "GXOFFICE", "test_word": "GXTWORD", "test_grid": "GXTGRID", "test_deck": "GXTDECK", "test_layout_update": "GXTLAYUP"}
+        "gsx_layout": "GXLAYOUT", "gsx_grid": "GXGRID", "gsx_formula": "GXFORMULA", "gsx_func": "GXFUNC", "gsx_funcb": "GXFUNCB", "gsx_table": "GXTABLE", "gsx_edit": "GXEDIT", "gsx_deck": "GXDECK", "gsxsmoke": "GXSMOKE", "gsxview": "GXVIEW", "gsxgrid": "GXGRIDUI", "gsxslides": "GXSLIDES", "gsxoffice": "GXOFFICE", "test_word": "GXTWORD", "test_grid": "GXTGRID", "test_deck": "GXTDECK", "test_layout_update": "GXTLAYUP"}
 SPLIT = {"gsx_grid": 2, "gsx_formula": 2}      # object code per file is ~50-60 KB; a segment may not pass 64 KB
 
 
@@ -79,6 +79,8 @@ def main():
         open(os.path.join(a.out, nm), "w", newline="").write(stage(tx)); files.append((nm, "B0", "0008"))
     open(os.path.join(a.out, "T.H"), "w", newline="").write(stage(open(os.path.join(ROOT, "ondevice", "t.h")).read())); files.append(("T.H", "B0", "0008"))
     objs = [pname(c + ".c")[:-3] for c in CORE]        # GSXBASE etc. (no extension)
+    def linked(*mods):                                   # each app links only the core modules it calls (memory and disk)
+        return " ".join(pname("gsx_" + m + ".c")[:-3].lower() for m in mods)
     # Plain commands only: no comments and no dashed echo text (the shell reads a leading '-' as a flag).
     lines = []
     for o in objs:
@@ -88,17 +90,17 @@ def main():
     vtxt = add_segments("gsxview", open(os.path.join(ROOT, "platform", "gsxview.c")).read())
     open(os.path.join(a.out, "GSXVIEW.CC"), "w", newline="").write(stage(vtxt)); files.append(("GSXVIEW.CC", "B0", "0008"))
     vl = ["echo compiling gsxview", "compile gsxview.cc keep=gsxview",
-          "link gsxview " + " ".join(o.lower() for o in objs) + " keep=gsxwrite", "filetype gsxwrite S16", "echo done"]
+          "link gsxview " + linked("base", "story", "common", "word", "table", "layout") + " keep=gsxwrite", "filetype gsxwrite S16", "echo done"]
     open(os.path.join(a.out, "BUILDVIEW"), "w", newline="").write("\r".join(vl) + "\r"); files.append(("BUILDVIEW", "B0", "0006"))
     gtxt = add_segments("gsxgrid", open(os.path.join(ROOT, "platform", "gsxgrid.c")).read())
     open(os.path.join(a.out, "GRIDAPP.CC"), "w", newline="").write(stage(gtxt)); files.append(("GRIDAPP.CC", "B0", "0008"))
     gl = ["echo compiling gridapp", "compile gridapp.cc keep=gridapp",
-          "link gridapp " + " ".join(o.lower() for o in objs) + " keep=gsxgrids", "filetype gsxgrids S16", "echo done"]
+          "link gridapp " + linked("base", "story", "common", "grid", "formula", "func", "funcb", "edit") + " keep=gsxgrids", "filetype gsxgrids S16", "echo done"]
     open(os.path.join(a.out, "BUILDGRID"), "w", newline="").write("\r".join(gl) + "\r"); files.append(("BUILDGRID", "B0", "0006"))
     stxt = add_segments("gsxslides", open(os.path.join(ROOT, "platform", "gsxslides.c")).read())
     open(os.path.join(a.out, "SLIDEAPP.CC"), "w", newline="").write(stage(stxt)); files.append(("SLIDEAPP.CC", "B0", "0008"))
     sl = ["echo compiling slideapp", "compile slideapp.cc keep=slideapp",
-          "link slideapp " + " ".join(o.lower() for o in objs) + " keep=gsxslides", "filetype gsxslides S16", "echo done"]
+          "link slideapp " + linked("base", "story", "common", "deck") + " keep=gsxslides", "filetype gsxslides S16", "echo done"]
     open(os.path.join(a.out, "BUILDSLIDES"), "w", newline="").write("\r".join(sl) + "\r"); files.append(("BUILDSLIDES", "B0", "0006"))
     otxt = add_segments("gsxoffice", open(os.path.join(ROOT, "platform", "gsxoffice.c")).read())
     open(os.path.join(a.out, "OFFICEAPP.CC"), "w", newline="").write(stage(otxt)); files.append(("OFFICEAPP.CC", "B0", "0008"))
@@ -107,6 +109,10 @@ def main():
     tl = []
     for t in ("tword", "tgrid", "tdeck", "tlayout"):
         tl += ["echo compiling " + t, "compile %s.cc keep=%s" % (t, t), "link %s %s keep=%s.exe" % (t, " ".join(o.lower() for o in objs), t)]
+    for t in ("tword", "tgrid", "tdeck", "tlayout"):       # one test per session: TESTALL outgrows the shell
+        one = ["compile %s.cc keep=%s" % (t, t), "link %s %s keep=%s.exe" % (t, " ".join(o.lower() for o in objs), t), "echo done"]
+        nm = "B" + t.upper()
+        open(os.path.join(a.out, nm), "w", newline="").write("\r".join(one) + "\r"); files.append((nm, "B0", "0006"))
     tl.append("echo done")
     open(os.path.join(a.out, "TESTALL"), "w", newline="").write("\r".join(tl) + "\r"); files.append(("TESTALL", "B0", "0006"))
     open(os.path.join(a.out, "COMPALL"), "w", newline="").write("\r".join(lines) + "\r")

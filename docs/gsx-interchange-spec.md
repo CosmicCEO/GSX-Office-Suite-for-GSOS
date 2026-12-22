@@ -88,8 +88,8 @@ repeat count:
 |---|---|---|
 | 1 | font | `u8` index into FONT |
 | 2 | size | `u16` eighth-points |
-| 3 | face | `u8` bits equal to the QuickDraw II text-face bits: bold 1, italic 2, underline 4, outline 8, shadow 16 **[verify]** |
-| 4 | color | `col` |
+| 3 | face | `u8` bits equal to the QuickDraw II text-face bits: bold 1, italic 2, underline 4, outline 8, shadow 16 **[verify]**; strikethrough 32, superscript 64, subscript 128 (not QuickDraw bits) |
+| 4 | color | `col` (`u8` index into COLR) |
 | 5 | background | `col` |
 | 10 | align | `u8` 0 left, 1 center, 2 right, 3 justify |
 | 11 | indent-left, 12 indent-right, 13 indent-first | `s16` len |

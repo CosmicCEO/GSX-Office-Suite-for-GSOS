@@ -13,8 +13,11 @@ static void apply_props(const gx_props *p, gx_eff *e, gx_ovr *o) {
   if ((v = gx_props_get(p, GP_FONT, &n)) && n >= 1) { e->font = v[0]; if (o) { o->has_font = 1; o->font = v[0]; } }
   if ((v = gx_props_get(p, GP_SIZE, &n)) && n >= 2) { e->size8 = (gx_u16)(v[0] | (v[1] << 8)); if (o) { o->has_size = 1; o->size = e->size8; } }
   if ((v = gx_props_get(p, GP_FACE, &n)) && n >= 1) { e->face = v[0]; if (o) { o->has_face = 1; o->face = v[0]; } }
+  if ((v = gx_props_get(p, GP_COLOR, &n)) && n >= 1) e->color = v[0];
+  if ((v = gx_props_get(p, GP_BG, &n)) && n >= 1) e->back = v[0];
   if (!o) {
     if ((v = gx_props_get(p, GP_ALIGN, &n)) && n >= 1) e->align = v[0];
+    if ((v = gx_props_get(p, GP_LIST, &n)) && n >= 2) { e->list = v[0]; e->level = v[1] > 8 ? 8 : v[1]; }
     if ((v = gx_props_get(p, GP_INDENT_L, &n)) && n >= 2) e->indent_l = (gx_s16)(v[0] | (v[1] << 8));
     if ((v = gx_props_get(p, GP_INDENT_R, &n)) && n >= 2) e->indent_r = (gx_s16)(v[0] | (v[1] << 8));
     if ((v = gx_props_get(p, GP_INDENT_FIRST, &n)) && n >= 2) e->indent_first = (gx_s16)(v[0] | (v[1] << 8));
@@ -33,12 +36,12 @@ static void apply_style_chain(const gx_common *c, gx_u8 id, gx_eff *e, gx_ovr *o
   for (i = n - 1; i >= 0; i--) apply_props(&gx_common_style(c, chain[i])->props, e, o);
 }
 static void eff_default(gx_eff *e) {
-  memset(e, 0, sizeof *e); e->size8 = 96; e->line_pct = 100;
+  memset(e, 0, sizeof *e); e->size8 = 96; e->line_pct = 100; e->color = e->back = 255;
 }
 void gx_eff_par(const gx_common *c, const gx_story *s, gx_u32 off, gx_eff *e) {
   gx_u32 st, p = gx_story_par_index(s, off, &st);
   eff_default(e); apply_style_chain(c, s->pars[p].style, e, NULL); apply_props(&s->pars[p].props, e, NULL);
-  /* direct paragraph props were applied through the non-override path, so alignment etc. are included */
+  if (e->list) e->indent_l = (gx_s16)(e->indent_l + GX_LIST_INDENT * (e->level + 1));   /* room for the marker */
 }
 static void run_ovr(const gx_common *c, const gx_run *r, gx_ovr *o) {
   gx_eff tmp; memset(o, 0, sizeof *o); eff_default(&tmp);
@@ -51,6 +54,9 @@ void gx_eff_char(const gx_common *c, const gx_story *s, gx_u32 off, gx_eff *e) {
   if (o.has_font) e->font = o.font;
   if (o.has_size) e->size8 = o.size;
   if (o.has_face) e->face = o.face;
+  { gx_u32 n; const gx_u8 *v;
+    if ((v = gx_props_get(&s->runs[r].props, GP_COLOR, &n)) && n >= 1) e->color = v[0];
+    if ((v = gx_props_get(&s->runs[r].props, GP_BG, &n)) && n >= 1) e->back = v[0]; }
 }
 
 void gx_layout_free(gx_layout *l) { gx_free(l->lines); gx_free(l->pary); gx_free(l->parline); memset(l, 0, sizeof *l); }
