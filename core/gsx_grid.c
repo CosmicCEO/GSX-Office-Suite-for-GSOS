@@ -7,7 +7,7 @@
 #define GX_MAX_CELLS 1000000u
 
 /* ---------- model ---------- */
-static void sheet_free(gx_sheet *sh) {
+void gx_sheet_free(gx_sheet *sh) {
   gx_u32 i;
   if (!sh) return;
   for (i = 0; i < sh->ncells; i++) gx_free(sh->cells[i].tok);
@@ -37,7 +37,7 @@ gx_grid *gx_grid_new(void) {
 void gx_grid_free(gx_grid *g) {
   gx_u32 i;
   if (!g) return;
-  for (i = 0; i < g->nsheets; i++) sheet_free(g->sheets[i]);
+  for (i = 0; i < g->nsheets; i++) gx_sheet_free(g->sheets[i]);
   for (i = 0; i < g->nsst; i++) gx_free(g->sst[i]);
   for (i = 0; i < g->nfmts; i++) gx_free(g->fmts[i]);
   gx_free(g->sheets); gx_free(g->sst); gx_free(g->fmts); gx_free(g->xfs); gx_common_free(&g->c); gx_free(g);
@@ -706,7 +706,7 @@ int gx_grid_load(const void *data, gx_u32 len, gx_grid **out) {
         } else if (gx_tag_critical(k->tag)) { rc = GX_E_CRITICAL; goto bad; }
       }
       /* the constructor created Sheet1: drop it, then load sheets */
-      if (g->nsheets) { sheet_free(g->sheets[0]); gx_free(g->sheets); g->sheets = NULL; g->nsheets = 0; }
+      if (g->nsheets) { gx_sheet_free(g->sheets[0]); gx_free(g->sheets); g->sheets = NULL; g->nsheets = 0; }
       if (!g->nsst) { rc = GX_E_FORMAT; goto bad; }
       if (!g->nfmts || !g->nxfs) { rc = GX_E_FORMAT; goto bad; }
       for (i = 0; i < g->nxfs; i++) if (g->xfs[i].numfmt >= g->nfmts) { rc = GX_E_FORMAT; goto bad; }

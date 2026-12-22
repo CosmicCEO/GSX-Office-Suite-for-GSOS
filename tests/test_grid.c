@@ -280,4 +280,30 @@ static void test_hostile(void) {
   }
   gx_wb_free(&w); CHECK(1);
 }
-int main(void) { RUN(test_arith); RUN(test_func_set_a); RUN(test_func_set_b); RUN(test_edit_ops); RUN(test_decimals); RUN(test_chain); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }
+static void test_replace(void) {
+  G = gx_grid_new();
+  IN("A1", "Rent due"); IN("A2", "rent"); IN("B1", "100"); IN("B2", "=B1+100");
+  CHECK_EQ(gx_grid_replace(G, S(), "rent", "Lease"), 2); CHECK(!strcmp(disp("A1"), "Lease due"));
+  CHECK_EQ(gx_grid_replace(G, S(), "100", "250"), 2); gx_grid_recalc(G); CHECK(numat("B2") == 500);
+  CHECK_EQ(gx_grid_replace(G, S(), "Lease due", ""), 1); CHECK(!strcmp(disp("A2"), "Lease"));
+  CHECK_EQ(gx_grid_replace(G, S(), "=", "(("), 0);
+  gx_grid_free(G);
+}
+
+static void test_sheet_ops(void) {
+  gx_sheet *b, *c; G = gx_grid_new();
+  b = gx_grid_add_sheet(G, "Two"); c = gx_grid_add_sheet(G, "Three"); CHECK(b && c);
+  gx_grid_set_number(G, b, 0, 0, 5); gx_grid_set_number(G, c, 0, 0, 7);
+  IN("A1", "=Two!A1+Three!A1"); gx_grid_recalc(G); CHECK(numat("A1") == 12);
+  CHECK_EQ(gx_grid_move_sheet(G, 2, 0), 0); CHECK(G->sheets[0] == c);
+  CHECK(numat("A1") == 7);                                             /* S() is the first sheet: now Three */
+  CHECK_EQ(gx_sheet_cell(G->sheets[1], 0, 0)->cnum, 12);
+  CHECK_EQ(gx_grid_move_sheet(G, 0, 2), 0); CHECK(numat("A1") == 12);
+  CHECK_EQ(gx_grid_delete_sheet(G, 1), 0); CHECK_EQ(G->nsheets, 2); CHECK_EQ(errat("A1"), GE_REF);
+  CHECK_EQ(gx_grid_rename_sheet(G, 1, "Data"), 0); CHECK(gx_grid_rename_sheet(G, 0, "data") != 0); CHECK(gx_grid_rename_sheet(G, 0, "a!b") != 0);
+  CHECK_EQ(gx_grid_delete_sheet(G, 0), 0); CHECK(gx_grid_delete_sheet(G, 0) != 0);
+  CHECK_EQ(gx_grid_restyle(G, G->sheets[0], 0, 0, 0, 0, GX_XF_WRAP, 0), 0); CHECK(G->xfs[gx_sheet_cell(G->sheets[0], 0, 0)->xf].valign & GX_WRAP);
+  gx_grid_free(G);
+}
+
+int main(void) { RUN(test_sheet_ops); RUN(test_replace); RUN(test_arith); RUN(test_func_set_a); RUN(test_func_set_b); RUN(test_edit_ops); RUN(test_decimals); RUN(test_chain); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }

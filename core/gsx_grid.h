@@ -40,6 +40,7 @@ typedef struct {
 
 gx_grid *gx_grid_new(void);                    /* one empty sheet "Sheet1" */
 void gx_grid_free(gx_grid *g);
+void gx_sheet_free(gx_sheet *sh);
 gx_sheet *gx_grid_add_sheet(gx_grid *g, const char *name);
 gx_u32 gx_grid_sst_add(gx_grid *g, const char *s);        /* interned; returns index */
 int  gx_grid_fmt_add(gx_grid *g, const char *code);       /* interned; returns index */
@@ -61,12 +62,18 @@ int  gx_grid_cell_ref(gx_wbuf *w, gx_u32 row, gx_u16 col);                      
 int  gx_grid_parse_ref(const char *s, gx_u32 *row, gx_u16 *col);                     /* "A1" -> 0-based; 0 ok */
 int  gx_grid_sort(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2, gx_u16 keycol, int descending);
 /* editing (gsx_edit.c) */
-enum { GX_XF_FACE = 0, GX_XF_HALIGN = 1, GX_XF_NUMFMT = 2, GX_XF_FONT = 3, GX_XF_SIZE = 4 };   /* FACE toggles the given bits of the first cell */
+enum { GX_XF_FACE = 0, GX_XF_HALIGN = 1, GX_XF_NUMFMT = 2, GX_XF_FONT = 3, GX_XF_SIZE = 4, GX_XF_WRAP = 5 };
+#define GX_WRAP   0x80u                       /* in gx_xf.valign */
+#define GX_HIDDEN 0x8000u                     /* in a column width or row height; the size is kept for unhiding */
+int  gx_grid_delete_sheet(gx_grid *g, gx_u32 index);                    /* references to it become #REF! */
+int  gx_grid_move_sheet(gx_grid *g, gx_u32 from, gx_u32 to);
+int  gx_grid_rename_sheet(gx_grid *g, gx_u32 index, const char *name);   /* unique, 1..31 characters */   /* FACE toggles the given bits of the first cell */
 int  gx_grid_shift(gx_grid *g, gx_sheet *sh, int columns, gx_u32 at, long n);   /* insert (n > 0) or delete (n < 0) rows or columns */
 void gx_grid_move_refs(gx_grid *g, gx_gcell *c, long drow, long dcol);          /* relative references of one formula */
 int  gx_grid_copy_cell(gx_grid *g, gx_sheet *sh, gx_u32 sr, gx_u16 sc, gx_u32 dr, gx_u16 dc);
 int  gx_grid_restyle(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2, int what, gx_u32 value);
 void gx_numfmt_decimals(const char *code, int delta, char *out, size_t cap);    /* one decimal more (1) or fewer (-1) */
+long gx_grid_replace(gx_grid *g, gx_sheet *sh, const char *what, const char *with);   /* in typed text and formulas; cells changed */
 int  gx_grid_set_merge(gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2);
 
 int  gx_numfmt(const char *code, double v, gx_wbuf *w);                              /* formatted number, UTF-8 */

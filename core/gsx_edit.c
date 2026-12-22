@@ -1,9 +1,11 @@
 /* Sheet editing: insert and delete rows or columns, copy, restyle. References in formulas follow the cells. */
 #include "gsx_grid_int.h"
 #include <string.h>
+#include <stdio.h>
+#include <ctype.h>
 
 /* How one rewrite treats references. shift: insert/delete at `at` on sheet `target`. Otherwise: move relative refs. */
-typedef struct { int shift, columns, target, own; gx_u32 at; long n, drow, dcol; } Ed;
+typedef struct { int shift, columns, target, own; gx_u32 at; long n, drow, dcol; const int *map; } Ed;   /* map: new place of each sheet, -1 = gone */
 
 /* one end of a reference under insert/delete; -1 = deleted or pushed off. end: this is the far end of a range */
 static long shifted(long x, const Ed *d, int end, long limit) {
@@ -53,10 +55,17 @@ static int rewrite(gx_gcell *c, const Ed *d) {
   gx_wb_init(&w); gx_rb_init(&r, c->tok, c->ntok);
   while (!gx_rb_eof(&r) && !r.err) {
     gx_u8 t = gx_rb_u8(&r); int sheet = d->own, k; gx_u32 mark = w.len; Ref a, b;
-    if (t == T_SHEET) { sheet = gx_rb_u8(&r); gx_wb_u8(&w, T_SHEET); gx_wb_u8(&w, (gx_u8)sheet); t = gx_rb_u8(&r); }
+    if (t == T_SHEET) {
+      int to; sheet = gx_rb_u8(&r); to = d->map ? d->map[sheet] : sheet; t = gx_rb_u8(&r);
+      if (to < 0) {                                             /* the sheet it names was deleted */
+        rd_ref(&r, &a); if (t == T_RANGE) rd_ref(&r, &b);
+        gx_wb_u8(&w, T_ERR); gx_wb_u8(&w, GE_REF); continue;
+      }
+      gx_wb_u8(&w, T_SHEET); gx_wb_u8(&w, (gx_u8)to);
+    }
     if (t == T_REF || t == T_RANGE) {
       rd_ref(&r, &a); if (t == T_RANGE) rd_ref(&r, &b);
-      if (adjust(d, sheet, &a, t == T_RANGE ? &b : NULL)) { gx_wb_u8(&w, t); wr_ref(&w, &a); if (t == T_RANGE) wr_ref(&w, &b); }
+      if (d->map || adjust(d, sheet, &a, t == T_RANGE ? &b : NULL)) { gx_wb_u8(&w, t); wr_ref(&w, &a); if (t == T_RANGE) wr_ref(&w, &b); }
       else { w.len = mark; gx_wb_u8(&w, T_ERR); gx_wb_u8(&w, GE_REF); }
       continue;
     }
@@ -83,6 +92,43 @@ void gx_grid_move_refs(gx_grid *g, gx_gcell *c, long drow, long dcol) {
   if (!c || c->type != GC_FORMULA) return;
   memset(&d, 0, sizeof d); d.drow = drow; d.dcol = dcol;
   rewrite(c, &d);
+}
+
+/* Deletes (to < 0) or moves a sheet, rewriting every reference that names a sheet. */
+static int reorder(gx_grid *g, gx_u32 from, long to) {
+  static int map[256]; Ed d; gx_u32 s, i, k; gx_sheet *sh;
+  if (from >= g->nsheets || to >= (long)g->nsheets || (to < 0 && g->nsheets < 2)) return GX_E_LIMIT;
+  for (s = 0; s < 256; s++) {
+    k = s;
+    if (s == from) { map[s] = to < 0 ? -1 : (int)to; continue; }
+    if (s > from) k--;
+    if (to >= 0 && k >= (gx_u32)to) k++;
+    map[s] = (int)k;
+  }
+  memset(&d, 0, sizeof d); d.map = map;
+  for (s = 0; s < g->nsheets; s++) for (i = 0; i < g->sheets[s]->ncells; i++) {
+    gx_gcell *c = &g->sheets[s]->cells[i];
+    if (c->type == GC_FORMULA && s != from) { d.own = (int)s; if (rewrite(c, &d)) return GX_E_NOMEM; }
+    else if (c->type == GC_FORMULA && to >= 0) { d.own = (int)s; if (rewrite(c, &d)) return GX_E_NOMEM; }
+  }
+  sh = g->sheets[from];
+  memmove(g->sheets + from, g->sheets + from + 1, (g->nsheets - from - 1) * sizeof g->sheets[0]);
+  if (to < 0) { g->nsheets--; gx_sheet_free(sh); }
+  else { memmove(g->sheets + to + 1, g->sheets + to, (g->nsheets - 1 - (gx_u32)to) * sizeof g->sheets[0]); g->sheets[to] = sh; }
+  return gx_grid_recalc(g);
+}
+int gx_grid_delete_sheet(gx_grid *g, gx_u32 index) { return reorder(g, index, -1L); }
+int gx_grid_move_sheet(gx_grid *g, gx_u32 from, gx_u32 to) { return reorder(g, from, (long)to); }
+int gx_grid_rename_sheet(gx_grid *g, gx_u32 index, const char *name) {
+  gx_u32 i; size_t n = strlen(name);
+  if (index >= g->nsheets || !n || n > 31 || strpbrk(name, "!'[]:*?/\\")) return GX_E_FORMAT;
+  for (i = 0; i < g->nsheets; i++) {
+    const char *a = g->sheets[i]->name, *b = name;
+    while (*a && toupper((unsigned char)*a) == toupper((unsigned char)*b)) a++, b++;
+    if (i != index && !*a && !*b) return GX_E_FORMAT;
+  }
+  strcpy(g->sheets[index]->name, name);
+  return GX_OK;
 }
 
 int gx_grid_shift(gx_grid *g, gx_sheet *sh, int columns, gx_u32 at, long n) {
@@ -148,6 +194,7 @@ int gx_grid_copy_cell(gx_grid *g, gx_sheet *sh, gx_u32 sr, gx_u16 sc, gx_u32 dr,
 
 int gx_grid_restyle(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2, int what, gx_u32 value) {
   gx_u32 r; gx_u16 c; gx_gcell *first = gx_sheet_cell(sh, r1, c1); int on = 1;
+  if (what == GX_XF_WRAP) on = !first || !(g->xfs[first->xf].valign & GX_WRAP);
   if (what == GX_XF_FACE) on = !first || (g->xfs[first->xf].face & value) != value;    /* all on, or all off */
   for (r = r1; r <= r2; r++) for (c = c1; c <= c2; c++) {
     gx_gcell *x = gx_sheet_touch(sh, r, c); gx_xf xf; int id;
@@ -157,6 +204,7 @@ int gx_grid_restyle(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, g
     else if (what == GX_XF_HALIGN) xf.halign = (gx_u8)value;
     else if (what == GX_XF_FONT) xf.font = (gx_u8)value;
     else if (what == GX_XF_SIZE) xf.size8 = (gx_u16)value;
+    else if (what == GX_XF_WRAP) xf.valign = (gx_u8)(on ? (xf.valign | GX_WRAP) : (xf.valign & ~GX_WRAP));
     else xf.numfmt = value;
     id = gx_grid_xf_add(g, &xf);
     if (id < 0) return GX_E_NOMEM;
@@ -180,4 +228,36 @@ void gx_numfmt_decimals(const char *code, int delta, char *out, size_t cap) {
     size_t cut = (last && out[last - 1] == '.') ? 2 : 1;
     memmove(out + last + 1 - cut, out + last + 1, n - last);
   }
+}
+
+/* Case-blind replace in what each cell was typed as. A result that is no longer a valid formula stays as it was. */
+static char was[512], now[512];
+long gx_grid_replace(gx_grid *g, gx_sheet *sh, const char *what, const char *with) {
+  gx_u32 i; long count = 0; size_t n = strlen(what), m = strlen(with);
+  if (!n) return 0;
+  for (i = 0; i < sh->ncells; i++) {
+    gx_gcell *c = &sh->cells[i]; const char *p; size_t k, len = 0; int hit = 0, ep;
+    gx_u32 row = c->row; gx_u16 col = c->col;
+    if (c->type == GC_STR) { if (strlen(gx_grid_str(g, c->str)) >= sizeof was) continue; strcpy(was, gx_grid_str(g, c->str)); }
+    else if (c->type == GC_NUM) sprintf(was, "%.15g", c->num);
+    else if (c->type == GC_FORMULA) {
+      gx_wbuf w; gx_wb_init(&w);
+      if (gx_grid_formula_text(g, c, &w) || w.err || w.len >= sizeof was - 1) { gx_wb_free(&w); continue; }
+      was[0] = '='; memcpy(was + 1, w.p, (size_t)w.len); was[w.len + 1] = 0; gx_wb_free(&w);
+    } else continue;
+    for (p = was; *p;) {
+      for (k = 0; k < n && toupper((unsigned char)p[k]) == toupper((unsigned char)what[k]); k++) ;
+      if (k == n && len + m < sizeof now - 1) { memcpy(now + len, with, m); len += m; p += n; hit = 1; }
+      else if (len < sizeof now - 1) now[len++] = *p++;
+      else break;
+    }
+    if (!hit || *p) continue;
+    now[len] = 0;
+    if (c->type == GC_FORMULA) { if (now[0] != '=' || !now[1] || gx_grid_set_formula(g, sh, row, col, now + 1, &ep)) continue; }
+    else if (c->type == GC_STR) { if (gx_grid_set_string(g, sh, row, col, now)) continue; }
+    else if (gx_grid_set_input(g, sh, row, col, now)) continue;
+    count++;
+    if (!len) i--;                                      /* the cell went away: the next one took its place */
+  }
+  return count;
 }

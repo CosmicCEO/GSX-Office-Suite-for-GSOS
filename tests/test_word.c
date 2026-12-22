@@ -230,4 +230,15 @@ static void test_lists_and_counts(void) {
   if (e) { CHECK(e->c.features & GFT_LISTS); gx_wdoc_free(e); }
   gx_wb_free(&w); gx_wdoc_free(d);
 }
-int main(void) { RUN(test_table_edit); RUN(test_lists_and_counts); RUN(test_container); RUN(test_worked_example); RUN(test_edit); RUN(test_undo_join); RUN(test_find); RUN(test_justify_slack); RUN(test_serialize_story); RUN(test_utf8); RUN(test_tables_and_text); RUN(test_layout); DONE(); }
+static void test_change_case(void) {
+  gx_wdoc *d = gx_wdoc_new(); gx_wbuf w; gx_u8 bold = GF_BOLD;
+  gx_story_insert(d->body, 0, "hELLO there", 11); gx_story_format(d->body, 0, 5, GP_FACE, &bold, 1);
+  CHECK_EQ(gx_story_change_case(d->body, 0, 11, GX_CASE_TITLE), GX_OK); CHECK(!memcmp(d->body->text, "Hello There", 11));
+  CHECK_EQ(gx_story_change_case(d->body, 0, 5, GX_CASE_UPPER), GX_OK); CHECK(!memcmp(d->body->text, "HELLO There", 11));
+  CHECK_EQ(gx_story_undo(d->body), GX_OK); CHECK(!memcmp(d->body->text, "Hello There", 11));
+  CHECK(gx_story_change_case(d->body, 5, 99, GX_CASE_LOWER) != GX_OK);
+  gx_wb_init(&w); CHECK_EQ(gx_wdoc_save(d, &w), 0); gx_wb_free(&w);
+  gx_wdoc_free(d);
+}
+
+int main(void) { RUN(test_change_case); RUN(test_table_edit); RUN(test_lists_and_counts); RUN(test_container); RUN(test_worked_example); RUN(test_edit); RUN(test_undo_join); RUN(test_find); RUN(test_justify_slack); RUN(test_serialize_story); RUN(test_utf8); RUN(test_tables_and_text); RUN(test_layout); DONE(); }

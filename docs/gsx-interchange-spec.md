@@ -187,6 +187,8 @@ GRID (GROUP)
          SORT  last sort key, optional
 ```
 
+Column widths and row heights: bit 15 (0x8000) marks a hidden column or row; the other bits keep its size. Cell format `vAlign` bit 7 (0x80) means wrap text.
+
 **`CELL`:** one record per **non-empty** row: `vu rowIndex`, `vu cellCount`, then per cell: `vu colDelta` (from the previous cell in the row, starting at −1), `vu xfmtIdx`, `u8 type`, and a payload.
 
 | Type | Payload |

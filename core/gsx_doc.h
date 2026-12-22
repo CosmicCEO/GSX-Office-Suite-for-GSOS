@@ -66,6 +66,8 @@ int  gx_story_undo(gx_story *s);
 int  gx_story_redo(gx_story *s);
 enum { GX_FIND_CASE = 1, GX_FIND_WORD = 2 };
 long gx_story_find(const gx_story *s, gx_u32 from, const char *what, gx_u32 n, int flags);    /* offset, or -1 */
+enum { GX_CASE_UPPER = 0, GX_CASE_LOWER = 1, GX_CASE_TITLE = 2 };
+int  gx_story_change_case(gx_story *s, gx_u32 off, gx_u32 n, int mode);   /* A-Z only; formatting stays; one undo step */
 long gx_story_replace_all(gx_story *s, const char *what, gx_u32 n, const char *with, gx_u32 m, int flags);   /* count; one undo step */
 void gx_story_undo_join(gx_story *s);   /* make the last edit part of the one before it */
 gx_node *gx_story_to_node(const gx_story *s, int *err);

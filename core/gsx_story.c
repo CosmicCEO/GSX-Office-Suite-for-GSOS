@@ -517,6 +517,19 @@ long gx_story_find(const gx_story *s, gx_u32 from, const char *what, gx_u32 n, i
   return -1;
 }
 
+int gx_story_change_case(gx_story *s, gx_u32 off, gx_u32 n, int mode) {
+  gx_u32 i; int rc;
+  if (off > s->tlen || n > s->tlen - off) return GX_E_FORMAT;
+  if ((rc = begin_edit(s)) != GX_OK) return rc;
+  for (i = off; i < off + n; i++) {
+    gx_u8 c = fold(s->text[i]);
+    if (c < 'a' || c > 'z') continue;
+    if (mode == GX_CASE_UPPER || (mode == GX_CASE_TITLE && (!i || !wordy(s->text[i - 1])))) c = (gx_u8)(c - 32);
+    s->text[i] = c;
+  }
+  return GX_OK;
+}
+
 long gx_story_replace_all(gx_story *s, const char *what, gx_u32 n, const char *with, gx_u32 m, int flags) {
   long at, count = 0; gx_u32 from = 0;
   while ((at = gx_story_find(s, from, what, n, flags)) >= 0) {
