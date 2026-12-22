@@ -117,7 +117,7 @@ Slides now launches (L-030 solved: the ORCA shell session broke after the Slides
 | Undo and redo | Snapshot undo exists in the core; expose in all three apps | 0.2 |
 | Shared font and size handling | Bitmap font availability, nearest-size matching, and the same on import in the bridge | 0.2 |
 | Shared table engine | Write, Grids and Slides use one grid structure; build it once | 0.4 |
-| Memory budget | Apps are about 250 KB each because each links the whole core; measure under the Memory Manager and consider a shared tool or code segments loaded on demand | 0.4 |
+| Memory budget | Each app links only the core it calls (125 to 280 KB). All start at 1.25 MB; Write and Grids do not at 1 MB `[emu]` | 0.4 |
 | Speed | Incremental layout exists; keep a typing benchmark in the emulator; target one keystroke repaint inside half a second at 2.8 MHz | each release |
 | Bridge | Keep up with every feature marked preserved: round-trip tests per feature, a loss report line for anything degraded | each release |
 | Craft catalog re-survey | Rerun `tools/feature_matrix.py` at each craft-libs pin bump and review new rows | at each pin bump |

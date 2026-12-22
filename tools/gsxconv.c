@@ -140,6 +140,29 @@ static int import_word(Lines *L, gx_wbuf *out) {
   if (!rc) rc = gx_wdoc_save(d, out);
   gx_wdoc_free(d); return rc;
 }
+/* formatting that gsxt cannot carry yet: say so rather than drop it silently */
+static void word_unkept(const gx_wdoc *d) {
+  static const char *what[7] = { "strikethrough/superscript/subscript", "text colour", "highlight", "font", "font size", "bullets/numbering", "page break" };
+  unsigned seen = 0; gx_u32 i, k;
+  for (i = 0; i < d->c.nstories; i++) {
+    const gx_story *s = d->c.stories[i];
+    for (k = 0; k < s->nruns; k++) {
+      const gx_props *p = &s->runs[k].props;
+      if (gx_props_u8(p, GP_FACE, 0) & (GF_STRIKE | GF_SUPER | GF_SUB)) seen |= 1;
+      if (gx_props_get(p, GP_COLOR, NULL)) seen |= 2;
+      if (gx_props_get(p, GP_BG, NULL)) seen |= 4;
+      if (gx_props_get(p, GP_FONT, NULL)) seen |= 8;
+      if (gx_props_get(p, GP_SIZE, NULL)) seen |= 16;
+    }
+    for (k = 0; k < s->npars; k++) if (gx_props_get(&s->pars[k].props, GP_LIST, NULL)) seen |= 32;
+    if (s->tlen && memchr(s->text, 0x0C, s->tlen)) seen |= 64;
+  }
+  for (k = 0; k < 7; k++) if (seen & (1u << k)) loss(what[k], "dropped");
+}
+static void grid_unkept(const gx_grid *g) {
+  gx_u32 i;
+  for (i = 0; i < g->nxfs; i++) if (g->xfs[i].font || g->xfs[i].size8 != 80) { loss("cell font/size", "dropped"); return; }
+}
 static int export_word(const gx_wdoc *d, gx_wbuf *w) {
   const gx_story *b = d->body; gx_u32 pi, start = 0;
   gx_wb_bytes(w, "GSXT\t1\nfamily\tword\n", 19);
@@ -300,8 +323,8 @@ int main(int argc, char **argv) {
     if (!rc) rc = spit(argv[3], w.p, w.len);
   } else if (!strcmp(argv[1], "export") && argc == 4) {
     if ((rc = gx_wdoc_peek_family(buf, n, &fam))) goto err;
-    if (fam == GFAM_WORD) { gx_wdoc *d; if (!(rc = gx_wdoc_load(buf, n, &d))) { rc = export_word(d, &w); gx_wdoc_free(d); } }
-    else if (fam == GFAM_GRID) { gx_grid *g; if (!(rc = gx_grid_load(buf, n, &g))) { rc = export_grid(g, &w); gx_grid_free(g); } }
+    if (fam == GFAM_WORD) { gx_wdoc *d; if (!(rc = gx_wdoc_load(buf, n, &d))) { word_unkept(d); rc = export_word(d, &w); gx_wdoc_free(d); } }
+    else if (fam == GFAM_GRID) { gx_grid *g; if (!(rc = gx_grid_load(buf, n, &g))) { grid_unkept(g); rc = export_grid(g, &w); gx_grid_free(g); } }
     else if (fam == GFAM_DECK) { gx_deck *d; if (!(rc = gx_deck_load(buf, n, &d))) { rc = export_deck(d, &w); gx_deck_free(d); } }
     else rc = GX_E_FAMILY;
     if (!rc) rc = spit(argv[3], w.p, w.len);
