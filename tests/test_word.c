@@ -241,4 +241,17 @@ static void test_change_case(void) {
   gx_wdoc_free(d);
 }
 
-int main(void) { RUN(test_change_case); RUN(test_table_edit); RUN(test_lists_and_counts); RUN(test_container); RUN(test_worked_example); RUN(test_edit); RUN(test_undo_join); RUN(test_find); RUN(test_justify_slack); RUN(test_serialize_story); RUN(test_utf8); RUN(test_tables_and_text); RUN(test_layout); DONE(); }
+static void test_cell_shading_and_notes(void) {
+  gx_wdoc *d = gx_wdoc_new(), *e = NULL; gx_wbuf w; gx_table *t; gx_u8 col = 3; gx_u32 v; gx_story *n; gx_u8 p[4];
+  t = gx_wdoc_insert_table(d, 0, 2, 2); CHECK(t);
+  CHECK_EQ(gx_props_set(&t->cells[1].props, GP_SHADING, &col, 1), GX_OK); t->flags |= GX_TABLE_NOBORDER;
+  n = gx_common_new_story(&d->c, 2); gx_story_insert(n, 0, "see the annex", 13); v = n->oid;
+  p[0] = (gx_u8)v; p[1] = (gx_u8)(v >> 8); p[2] = (gx_u8)(v >> 16); p[3] = (gx_u8)(v >> 24);
+  CHECK_EQ(gx_story_insert_marker(d->body, d->body->tlen - 1, GM_FOOTREF, p, 4), GX_OK);
+  gx_wb_init(&w); CHECK_EQ(gx_wdoc_save(d, &w), 0); CHECK_EQ(gx_wdoc_load(w.p, w.len, &e), 0); gx_wb_free(&w);
+  CHECK(e && (e->tables[0]->flags & GX_TABLE_NOBORDER) && gx_props_u8(&e->tables[0]->cells[1].props, GP_SHADING, 0) == 3);
+  CHECK(gx_common_find_story(&e->c, v) && gx_common_find_story(&e->c, v)->tlen == 14);
+  gx_wdoc_free(e); gx_wdoc_free(d);
+}
+
+int main(void) { RUN(test_cell_shading_and_notes); RUN(test_change_case); RUN(test_table_edit); RUN(test_lists_and_counts); RUN(test_container); RUN(test_worked_example); RUN(test_edit); RUN(test_undo_join); RUN(test_find); RUN(test_justify_slack); RUN(test_serialize_story); RUN(test_utf8); RUN(test_tables_and_text); RUN(test_layout); DONE(); }

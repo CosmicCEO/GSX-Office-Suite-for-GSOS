@@ -153,6 +153,8 @@ gx_u32 gx_story_list_number(const gx_common *c, const gx_story *s, gx_u32 off); 
 void gx_wdoc_counts(const gx_wdoc *d, gx_u32 *words, gx_u32 *chars, gx_u32 *pars);
 
 /* ---------- layout ---------- */
+extern gx_u16 gx_layout_zoom;          /* percent; scales line heights (the measure function scales widths) */
+#define GX_TABLE_NOBORDER 0x80u        /* in gx_table.flags */
 typedef gx_u16 (*gx_measure_fn)(void *ctx, gx_u8 font, gx_u16 size8, gx_u8 face, gx_u8 ch);  /* advance in eighth-points */
 typedef struct { gx_u8 font, face, align; gx_u16 size8; gx_s16 indent_l, indent_r, indent_first; gx_u16 space_before, space_after, line_pct;
                  gx_u8 color, back, list, level; } gx_eff;                 /* color, back: palette index, 255 = none set */

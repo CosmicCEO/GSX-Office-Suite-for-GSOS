@@ -74,15 +74,18 @@ typedef struct {
   gx_ovr *ovr; gx_eff *pareff; int depth;
 } LCtx;
 
+gx_u16 gx_layout_zoom = 100;
+
 static gx_u16 adv(LCtx *L, const gx_eff *pe, const gx_ovr *o, gx_u8 ch, gx_u32 xnow) {
   gx_u8 font = pe->font, face = pe->face; gx_u16 size = pe->size8;
   if (o->has_font) { font = o->font; }
   if (o->has_size) { size = o->size; }
   if (o->has_face) { face = o->face; }
   if (ch == 0x09) { gx_u32 nx = ((xnow / TAB_STOP) + 1) * TAB_STOP; return (gx_u16)(nx - xnow); }
-  if (ch == GM_SOFTHYPHEN || ch == GM_OBJECT || ch == GM_FOOTREF || ch == 0x0B || ch == 0x0C || ch == GM_CR) return 0;
+  if (ch == GM_SOFTHYPHEN || ch == GM_OBJECT || ch == 0x0B || ch == 0x0C || ch == GM_CR) return 0;
   if (ch == GM_FOREIGN) ch = '?';
   if (ch == GM_FIELD) ch = '#';
+  if (ch == GM_FOOTREF) { ch = '8'; face |= GF_SUPER; }          /* drawn as the note's number */
   return L->m(L->ctx, font, size, face, ch);
 }
 
@@ -97,7 +100,7 @@ static int table_rows(const gx_common *c, const gx_wdoc *d, const gx_table *t, g
       for (k = 0; k < (ce->colspan ? ce->colspan : 1u) && cidx + k < t->cols; k++) w += t->colw[cidx + k];
       cs = gx_common_find_story(c, ce->story_oid); if (!cs) continue;
       w = w > 2 * PAD_X + 16 ? w - 2 * PAD_X : 16;
-      ch = story_height(c, d, cs, (gx_u16)w, m, ctx, depth + 1) + 2 * PAD_Y;
+      ch = story_height(c, d, cs, (gx_u16)(w * gx_layout_zoom / 100u), m, ctx, depth + 1) + 2 * PAD_Y;
       if (ce->rowspan > 1) ch = ch / ce->rowspan;
       if (ch > h) h = ch;
     }
@@ -189,7 +192,7 @@ static int layout_range(const gx_common *c, const gx_wdoc *d, const gx_story *s,
       }
       if (!maxsize) maxsize = pe->size8;
       {
-        gx_u32 lh = (maxsize * 12u / 10u) * pe->line_pct / 100u; if (!lh) lh = 1;
+        gx_u32 lh = (maxsize * 12u / 10u) * pe->line_pct / 100u * gx_layout_zoom / 100u; if (!lh) lh = 1;
         if (page_h && y + lh > page_h && !first_on_page) { page++; y = 0; first_on_page = 1; }
         memset(&ln, 0, sizeof ln); ln.start = lstart; ln.len = lend - lstart; ln.par = p; ln.height = (gx_u16)lh;
         ln.width = (gx_u16)(lw > 65535 ? 65535 : lw); ln.y = y; ln.page = page;
