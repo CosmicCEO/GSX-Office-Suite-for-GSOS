@@ -1356,14 +1356,14 @@ static void CloseDocWindow(void) {
 /* ---- menus --------------------------------------------------------------------------------- */
 
 static void InitMenus(void) {
-  InsertMenu(NewMenu(">> Cells\\N14\r"
+  InsertMenu(NewMenu(">> Cell\\N14\r"
                      "--Select Cell\\N600\r" "--Select Row\\N601\r" "--Select Column\\N602\r" "--Select Table\\N603V\r"
                      "--Delete Cells...\\N604\r" "--Repeat Header Row\\N605\r" "--Formula...\\N606V\r"
                      "--Sort A to Z\\N608\r" "--Sort Z to A\\N609V\r"
                      "--Table Style...\\N611\r" "--New Style...\\N612\r" "--Modify Style...\\N613\r" "--Delete Style...\\N614V\r"
                      "--Border Painter\\N615\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">> Head\\N13\r"
+  InsertMenu(NewMenu(">> Hdr\\N13\r"
                      "--Edit Header\\N400\r" "--Edit Footer\\N401\r" "--Close Header/Footer\\N402V\r"
                      "--Page Number\\N403\r" "--Number Format...\\N412\r" "--Position...\\N411V\r"
                      "--Remove Header\\N404\r" "--Remove Footer\\N405V\r"
@@ -1381,11 +1381,11 @@ static void InitMenus(void) {
                      "--100%\\N382\r" "--150%\\N383\r" "--200%\\N384\r" "--Page Width\\N385V\r"
                      "--Page Up\\N628\r" "--Page Down\\N629V\r" "--Extend Selection\\N631*Kk\r" "--Column Selection\\N632*Jj\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">> Insert\\N10\r"
+  InsertMenu(NewMenu(">> Ins\\N10\r"
                      "--Page Break\\N313\r" "--Footnote...\\N390\r" "--Edit Footnote...\\N391V\r" "--Symbol...\\N392\r" "--Next Footnote\\N627V\r"
                      "--Border\\N393\r" "--Shade Gray\\N394\r" "--Shade Yellow\\N395\r" "--No Shading\\N396\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">> Table\\N9\r"
+  InsertMenu(NewMenu(">> Tbl\\N9\r"
                      "--Insert Table...\\N360V\r"
                      "--Row Above\\N361\r"
                      "--Row Below\\N362\r"
@@ -1413,7 +1413,7 @@ static void InitMenus(void) {
                      "--Mark Green\\N357\r"
                      "--Mark Pink\\N358\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">> Define\\N15\r"
+  InsertMenu(NewMenu(">> Make\\N15\r"
                      "--Create a Style...\\N642\r" "--Modify Style...\\N643\r" "--Update to Match\\N644\r" "--Delete Style...\\N645V\r"
                      "--Manage Styles...\\N646\r" "--Style Inspector...\\N647V\r" "--Use for New Documents\\N648\r"
                      ".\r"), 0);
@@ -1491,7 +1491,7 @@ static void InitMenus(void) {
                      "--Word Count\\N314\r"
                      "--Go Back\\N623*Dd\r"
                                           ".\r"), 0);
-  InsertMenu(NewMenu(">> File\\N2\r"
+  InsertMenu(NewMenu(">>File\\N2\r"
                      "--New\\N263*Nn\r"
                      "--New from Template...\\N660\r"
                      "--Open...\\N259*Oo\r"
