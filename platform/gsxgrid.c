@@ -2060,7 +2060,7 @@ static void ShowGrid(void) {
 }
 
 static void InitMenus(void) {
-  InsertMenu(NewMenu(">>Sheet\\N9\r"
+  InsertMenu(NewMenu(">> Sheet\\N9\r"
                      "--Next Sheet\\N480\r"
                      "--Previous Sheet\\N481V\r"
                      "--New Sheet\\N482\r"
@@ -2069,7 +2069,7 @@ static void InitMenus(void) {
                      "--Move Left\\N485\r"
                      "--Move Right\\N486\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">>Table\\N13\r"
+  InsertMenu(NewMenu(">> Table\\N13\r"
                      "--Insert Table...\\N550V\r"
                      "--Table Name...\\N551\r"
                      "--Resize Table...\\N552\r"
@@ -2083,7 +2083,7 @@ static void InitMenus(void) {
                      "--Banded Columns\\N560V\r"
                      "--Table Styles...\\N561\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">>Data\\N6\r"
+  InsertMenu(NewMenu(">> Data\\N6\r"
                      "--Sort A to Z\\N400\r"
                      "--Sort Z to A\\N401\r"
                      "--Custom Sort...\\N520\r"
@@ -2095,7 +2095,7 @@ static void InitMenus(void) {
                      "--Manual Calculation\\N403\r"
                      "--Show Formulas\\N404\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">>Formulas\\N8\r"
+  InsertMenu(NewMenu(">> Formulas\\N8\r"
                      "--AutoSum\\N308V*==\r"
                      "--Recently Used...\\N420V\r"
                      "--Financial...\\N421\r"
@@ -2110,7 +2110,7 @@ static void InitMenus(void) {
                      "--Use in Formula...\\N434\r"
                      "--Create from Selection...\\N435\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">>Rows\\N5\r"
+  InsertMenu(NewMenu(">> Rows\\N5\r"
                      "--Wider Column\\N304*]}\r"
                      "--Narrower Column\\N305*[{\r"
                      "--Taller Row\\N306\r"
@@ -2122,7 +2122,7 @@ static void InitMenus(void) {
                      "--AutoFit Row Height\\N313\r"
                      "--AutoFit Column Width\\N314\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">>Cells\\N11\r"
+  InsertMenu(NewMenu(">> Cells\\N11\r"
                      "--Insert Rows\\N300\r"
                      "--Insert Columns\\N301\r"
                      "--Insert, Shift Down\\N506\r"
@@ -2138,7 +2138,7 @@ static void InitMenus(void) {
                      "--Fill Left\\N511\r"
                      "--Fill Series\\N512\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">>Styles\\N12\r"
+  InsertMenu(NewMenu(">> Styles\\N12\r"
                      "--Normal\\N530\r"
                      "--Title\\N531\r"
                      "--Heading\\N532\r"
@@ -2149,7 +2149,7 @@ static void InitMenus(void) {
                      "--Total\\N537V\r"
                      "--Format as Table\\N505\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">>Font\\N7\r"
+  InsertMenu(NewMenu(">> Font\\N7\r"
                      "--Default\\N440\r"
                      "--Geneva\\N442\r"
                      "--Times\\N443\r"
@@ -2164,7 +2164,7 @@ static void InitMenus(void) {
                      "--Larger\\N456\r"
                      "--Smaller\\N457\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">>Format\\N4\r"
+  InsertMenu(NewMenu(">> Format\\N4\r"
                      "--Bold\\N270*Bb\r"
                      "--Italic\\N271*Ii\r"
                      "--Underline\\N272*Uu\r"
@@ -2179,7 +2179,7 @@ static void InitMenus(void) {
                      "--Indent More\\N500\r"
                      "--Indent Less\\N501\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">>View\\N10\r"
+  InsertMenu(NewMenu(">> View\\N10\r"
                      "--Formula Bar\\N522\r"
                      "--Ruler\\N521V\r"
                      "--Zoom...\\N523\r"
@@ -2190,7 +2190,7 @@ static void InitMenus(void) {
                      "--Freeze First Column\\N492\r"
                      "--Unfreeze\\N493\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">>Edit\\N3\r"
+  InsertMenu(NewMenu(">> Edit\\N3\r"
                      "--Undo\\N250*Zz\r"
                      "--Redo\\N266V*Yy\r"
                      "--Cut\\N251*Xx\r"

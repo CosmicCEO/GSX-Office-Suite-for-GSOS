@@ -1380,7 +1380,7 @@ static void CloseDocWindow(void) {
 /* ---- menus --------------------------------------------------------------------------------- */
 
 static void InitMenus(void) {
-  InsertMenu(NewMenu(">>Page\\N12\r"
+  InsertMenu(NewMenu(">> Page\\N12\r"
                      "--Margins...\\N420V\r"
                      "--Portrait\\N421\r"
                      "--Landscape\\N422V\r"
@@ -1395,7 +1395,7 @@ static void InitMenus(void) {
                      "--Previous Section\\N409\r"
                      "--Next Section\\N410\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">>Table\\N9\r"
+  InsertMenu(NewMenu(">> Table\\N9\r"
                      "--Insert Table...\\N360V\r"
                      "--Insert Row/Column...\\N683\r"
                      "--Delete...\\N684\r"
@@ -1411,7 +1411,7 @@ static void InitMenus(void) {
                      "--Table Style...\\N687\r"
                      "--Border Painter\\N615\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">>Styles\\N7\r"
+  InsertMenu(NewMenu(">> Styles\\N7\r"
                      "--Normal\\N320\r"
                      "--Heading 1\\N321\r"
                      "--Heading 2\\N322\r"
@@ -1427,7 +1427,7 @@ static void InitMenus(void) {
                      "--Manage Styles...\\N646\r"
                      "--Update to Match\\N644\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">>Paragraph\\N6\r"
+  InsertMenu(NewMenu(">> Paragraph\\N6\r"
                      "--Align Left\\N274*Ll\r"
                      "--Align Center\\N275*Ee\r"
                      "--Align Right\\N276\r"
@@ -1443,7 +1443,7 @@ static void InitMenus(void) {
                      "--Change Case...\\N688\r"
                      "--Sort Paragraphs\\N616\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">>Font\\N5\r"
+  InsertMenu(NewMenu(">> Font\\N5\r"
                      "--Shaston\\N280*11\r"
                      "--Geneva\\N281*22\r"
                      "--Helvetica\\N282*33\r"
@@ -1459,7 +1459,7 @@ static void InitMenus(void) {
                      "--Bigger\\N296*+=\r"
                      "--Smaller\\N297*-_\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">>Format\\N4\r"
+  InsertMenu(NewMenu(">> Format\\N4\r"
                      "--Bold\\N270*Bb\r"
                      "--Italic\\N271*Ii\r"
                      "--Underline\\N272*Uu\r"
@@ -1475,7 +1475,7 @@ static void InitMenus(void) {
                      "--Copy Format\\N318\r"
                      "--Paste Format\\N319\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">>Insert\\N10\r"
+  InsertMenu(NewMenu(">> Insert\\N10\r"
                      "--Page Break\\N313\r"
                      "--Section Break\\N429\r"
                      "--Column Break\\N430V\r"
@@ -1485,12 +1485,12 @@ static void InitMenus(void) {
                      "--Next Footnote\\N627V\r"
                      "--Symbol...\\N392\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">>View\\N11\r"
+  InsertMenu(NewMenu(">> View\\N11\r"
                      "--Ruler\\N380*Rr\r" "--Full Screen\\N381V\r"
                      "--100%\\N382\r" "--150%\\N383\r" "--200%\\N384\r" "--Page Width\\N385V\r"
                      "--Page Up\\N628\r" "--Page Down\\N629V\r" "--Extend Selection\\N631*Kk\r" "--Column Selection\\N632\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">>Edit\\N3\r"
+  InsertMenu(NewMenu(">> Edit\\N3\r"
                      "--Undo\\N265*Zz\r"
                      "--Redo\\N264V*Yy\r"
                      "--Cut\\N251*Xx\r"
