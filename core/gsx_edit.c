@@ -1,11 +1,13 @@
 /* Sheet editing: insert and delete rows or columns, copy, restyle. References in formulas follow the cells. */
 #include "gsx_grid_int.h"
+#include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
 #include <ctype.h>
 
 /* How one rewrite treats references. shift: insert/delete at `at` on sheet `target`. Otherwise: move relative refs. */
-typedef struct { int shift, columns, target, own; gx_u32 at; long n, drow, dcol; const int *map; } Ed;   /* map: new place of each sheet, -1 = gone */
+typedef struct { int shift, columns, target, own; gx_u32 at; long n, drow, dcol; const int *map; int band; long lo, hi; } Ed;   /* band: only cells whose other coordinate is in lo..hi move */
+typedef Ed EdBand;   /* map: new place of each sheet, -1 = gone */
 
 /* one end of a reference under insert/delete; -1 = deleted or pushed off. end: this is the far end of a range */
 static long shifted(long x, const Ed *d, int end, long limit) {
@@ -24,6 +26,10 @@ static int adjust(const Ed *d, int sheet, Ref *a, Ref *b) {
   if (d->shift) {
     long lo, hi, limit = d->columns ? (long)GX_MAX_COLS : (long)GX_MAX_ROWS;
     if (sheet != d->target) return 1;
+    if (d->band) {                                       /* a range moves only if it lies wholly in the band */
+      long p = d->columns ? a->row : a->col, q = b ? (d->columns ? b->row : b->col) : p;
+      if (p < d->lo || q > d->hi) return 1;
+    }
     lo = d->columns ? a->col : a->row;
     if (b) {
       hi = d->columns ? b->col : b->row;
@@ -205,6 +211,13 @@ int gx_grid_restyle(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, g
     else if (what == GX_XF_FONT) xf.font = (gx_u8)value;
     else if (what == GX_XF_SIZE) xf.size8 = (gx_u16)value;
     else if (what == GX_XF_WRAP) xf.valign = (gx_u8)(on ? (xf.valign | GX_WRAP) : (xf.valign & ~GX_WRAP));
+    else if (what == GX_XF_INDENT) {
+      int lv = (int)((xf.valign & GX_INDENT_MASK) >> GX_INDENT_SHIFT) + (value ? 1 : -1);
+      lv = lv < 0 ? 0 : lv > 7 ? 7 : lv;
+      xf.valign = (gx_u8)((xf.valign & ~GX_INDENT_MASK) | (lv << GX_INDENT_SHIFT));
+    } else if (what == GX_XF_FG) xf.fg = (gx_u8)value;
+    else if (what == GX_XF_BG) xf.bg = (gx_u8)value;
+    else if (what == GX_XF_BORDERS) xf.borders = (gx_u8)value;
     else xf.numfmt = value;
     id = gx_grid_xf_add(g, &xf);
     if (id < 0) return GX_E_NOMEM;
@@ -260,4 +273,92 @@ long gx_grid_replace(gx_grid *g, gx_sheet *sh, const char *what, const char *wit
     if (!len) i--;                                      /* the cell went away: the next one took its place */
   }
   return count;
+}
+
+gx_merge *gx_sheet_merge_at(const gx_sheet *sh, gx_u32 row, gx_u16 col) {
+  gx_u32 i;
+  for (i = 0; i < sh->nmerges; i++) {
+    gx_merge *m = &sh->merges[i];
+    if (row >= m->r1 && row <= m->r2 && col >= m->c1 && col <= m->c2) return m;
+  }
+  return NULL;
+}
+
+int gx_grid_unmerge(gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2) {
+  gx_u32 i, keep = 0; int n = 0;
+  for (i = 0; i < sh->nmerges; i++) {
+    gx_merge m = sh->merges[i];
+    if (r2 < m.r1 || r1 > m.r2 || c2 < m.c1 || c1 > m.c2) sh->merges[keep++] = m; else n++;
+  }
+  sh->nmerges = keep;
+  return n;
+}
+
+static int by_place(const void *a, const void *b) {
+  const gx_gcell *x = (const gx_gcell *)a, *y = (const gx_gcell *)b;
+  if (x->row != y->row) return x->row < y->row ? -1 : 1;
+  return x->col < y->col ? -1 : x->col > y->col;
+}
+
+int gx_grid_shift_cells(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2, int down, int insert) {
+  Ed d; gx_u32 s, i, keep = 0; long limit = down ? (long)GX_MAX_ROWS : (long)GX_MAX_COLS, n;
+  if (r2 < r1 || c2 < c1) return GX_E_FORMAT;
+  memset(&d, 0, sizeof d); d.shift = 1; d.band = 1; d.columns = !down; d.target = -1;
+  d.at = down ? r1 : c1; n = down ? (long)(r2 - r1) + 1 : (long)(c2 - c1) + 1; d.n = insert ? n : -n;
+  d.lo = down ? (long)c1 : (long)r1; d.hi = down ? (long)c2 : (long)r2;
+  for (s = 0; s < g->nsheets; s++) if (g->sheets[s] == sh) d.target = (int)s;
+  if (d.target < 0) return GX_E_FORMAT;
+  for (i = 0; i < sh->nmerges; i++) {                  /* a merged block cannot be torn apart */
+    const gx_merge *m = &sh->merges[i];
+    long a = down ? (long)m->c1 : (long)m->r1, b = down ? (long)m->c2 : (long)m->r2, end = down ? (long)m->r2 : (long)m->c2;
+    if (b >= d.lo && a <= d.hi && end >= (long)d.at && (a < d.lo || b > d.hi)) return GX_E_FORMAT;
+  }
+  if (insert) for (i = 0; i < sh->ncells; i++) {
+    long p = down ? (long)sh->cells[i].col : (long)sh->cells[i].row, x = down ? (long)sh->cells[i].row : (long)sh->cells[i].col;
+    if (p >= d.lo && p <= d.hi && x >= (long)d.at && x + n >= limit) return GX_E_LIMIT;
+  }
+  for (s = 0; s < g->nsheets; s++) for (i = 0; i < g->sheets[s]->ncells; i++) {
+    gx_gcell *c = &g->sheets[s]->cells[i];
+    if (c->type == GC_FORMULA) { d.own = (int)s; if (rewrite(c, &d)) return GX_E_NOMEM; }
+  }
+  for (i = 0; i < sh->ncells; i++) {
+    gx_gcell c = sh->cells[i];
+    long p = down ? (long)c.col : (long)c.row;
+    if (p >= d.lo && p <= d.hi) {
+      long x = shifted(down ? (long)c.row : (long)c.col, &d, 0, limit);
+      if (x < 0) { gx_free(c.tok); continue; }
+      if (down) c.row = (gx_u32)x; else c.col = (gx_u16)x;
+    }
+    sh->cells[keep++] = c;
+  }
+  sh->ncells = keep;
+  if (keep) qsort(sh->cells, keep, sizeof sh->cells[0], by_place);
+  for (i = 0, keep = 0; i < sh->nmerges; i++) {
+    gx_merge m = sh->merges[i]; Ref a, b;
+    a.row = m.r1; a.col = m.c1; a.fl = 0; b.row = m.r2; b.col = m.c2; b.fl = 0;
+    if (!adjust(&d, d.target, &a, &b)) continue;
+    m.r1 = (gx_u32)a.row; m.c1 = (gx_u16)a.col; m.r2 = (gx_u32)b.row; m.c2 = (gx_u16)b.col;
+    sh->merges[keep++] = m;
+  }
+  sh->nmerges = keep;
+  return gx_grid_recalc(g);
+}
+
+int gx_grid_fill_series(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2, int down) {
+  gx_u32 line, nlines = down ? (gx_u32)(c2 - c1) + 1 : r2 - r1 + 1, len = down ? r2 - r1 + 1 : (gx_u32)(c2 - c1) + 1, k; int done = 0;
+  for (line = 0; line < nlines; line++) {
+    gx_u32 r0 = down ? r1 : r1 + line; gx_u16 k0 = down ? (gx_u16)(c1 + line) : c1;
+    gx_gcell *a = gx_sheet_cell(sh, r0, k0), *b; double first, step = 1; gx_u32 xf, from = 1;
+    if (!a || a->type != GC_NUM) continue;
+    first = a->num; xf = a->xf;
+    b = len > 1 ? gx_sheet_cell(sh, down ? r0 + 1 : r0, down ? k0 : (gx_u16)(k0 + 1)) : NULL;
+    if (b && b->type == GC_NUM) { step = b->num - first; from = 2; }
+    for (k = from; k < len; k++) {
+      gx_u32 r = down ? r0 + k : r0; gx_u16 c = down ? k0 : (gx_u16)(k0 + k); gx_gcell *x;
+      if (gx_grid_set_number(g, sh, r, c, first + step * (double)k)) return GX_E_LIMIT;
+      if ((x = gx_sheet_cell(sh, r, c)) != NULL) x->xf = xf;
+      done = 1;
+    }
+  }
+  return done ? gx_grid_recalc(g) : GX_E_FORMAT;
 }

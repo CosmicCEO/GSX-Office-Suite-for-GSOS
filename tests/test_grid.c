@@ -336,4 +336,25 @@ static void test_history(void) {
   gx_hist_clear(&h); gx_grid_free(G);
 }
 
-int main(void) { RUN(test_history); RUN(test_sheet_ops); RUN(test_replace); RUN(test_arith); RUN(test_func_set_a); RUN(test_func_set_b); RUN(test_edit_ops); RUN(test_decimals); RUN(test_chain); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }
+static void test_cells_merge_series(void) {
+  gx_grid *g = gx_grid_new(); gx_sheet *sh = g->sheets[0]; gx_wbuf w; const gx_gcell *c;
+  gx_grid_set_number(g, sh, 0, 0, 1); gx_grid_set_number(g, sh, 1, 0, 3);
+  CHECK(gx_grid_fill_series(g, sh, 0, 0, 3, 0, 1) == GX_OK);
+  CHECK(gx_sheet_cell(sh, 3, 0)->num == 7);
+  CHECK(gx_grid_set_formula(g, sh, 0, 2, "A2+A4", NULL) == GX_OK);
+  CHECK(gx_grid_shift_cells(g, sh, 1, 0, 2, 0, 1, 1) == GX_OK);          /* two cells inserted in column A */
+  CHECK(!gx_sheet_cell(sh, 1, 0) && gx_sheet_cell(sh, 3, 0)->num == 3 && gx_sheet_cell(sh, 0, 2)->cnum == 10);
+  CHECK(gx_grid_shift_cells(g, sh, 1, 0, 2, 0, 1, 0) == GX_OK);
+  CHECK(gx_sheet_cell(sh, 1, 0)->num == 3 && gx_sheet_cell(sh, 0, 2)->cnum == 10);
+  CHECK(gx_grid_shift_cells(g, sh, 0, 0, 0, 0, 0, 1) == GX_OK);           /* one inserted, shifting right */
+  CHECK(gx_sheet_cell(sh, 0, 1)->num == 1 && gx_sheet_cell(sh, 0, 3) && gx_sheet_cell(sh, 0, 3)->cnum == 10);
+  CHECK(gx_grid_set_merge(sh, 5, 1, 6, 2) == GX_OK && gx_sheet_merge_at(sh, 6, 2) && !gx_sheet_merge_at(sh, 7, 2));
+  CHECK(gx_grid_shift_cells(g, sh, 0, 1, 0, 1, 1, 1) != GX_OK);           /* would tear the merged block */
+  CHECK(gx_grid_unmerge(sh, 5, 1, 5, 1) == 1 && !gx_sheet_merge_at(sh, 6, 2));
+  CHECK(gx_grid_restyle(g, sh, 0, 1, 0, 1, GX_XF_INDENT, 1) == GX_OK && gx_grid_restyle(g, sh, 0, 1, 0, 1, GX_XF_BG, 2) == GX_OK);
+  c = gx_sheet_cell(sh, 0, 1);
+  CHECK(((g->xfs[c->xf].valign & GX_INDENT_MASK) >> GX_INDENT_SHIFT) == 1 && g->xfs[c->xf].bg == 2);
+  gx_wb_init(&w); CHECK(gx_grid_save(g, &w) == 0); gx_wb_free(&w);
+  gx_grid_free(g);
+}
+int main(void) { RUN(test_cells_merge_series); RUN(test_history); RUN(test_sheet_ops); RUN(test_replace); RUN(test_arith); RUN(test_func_set_a); RUN(test_func_set_b); RUN(test_edit_ops); RUN(test_decimals); RUN(test_chain); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }

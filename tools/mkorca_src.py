@@ -64,6 +64,7 @@ def main():
     srcs = [os.path.join(ROOT, "core", f) for f in sorted(os.listdir(os.path.join(ROOT, "core"))) if f.endswith((".c", ".h", ".inc"))]
     srcs.append(os.path.join(ROOT, "ondevice", "gsxsmoke.c"))
     srcs.append(os.path.join(ROOT, "platform", "gsxtext.h"))
+    srcs.append(os.path.join(ROOT, "platform", "gsxcolor.h"))
     for p in srcs:
         fn = os.path.basename(p)
         if fn == "gsxsmoke.c": name = "GSXSMOKE.CC"

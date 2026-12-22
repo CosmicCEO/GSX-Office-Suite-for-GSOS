@@ -48,22 +48,8 @@ static int PxWidth(gx_u8 font, gx_u16 size8, gx_u8 face, unsigned char ch) {
 /* Draw bytes of a story from start for len, switching text face where the character attributes change.
  * The pen must already be at the baseline start. Control bytes (markers, line ends) are skipped. */
 /* Draw one run; the underline is drawn by hand because the face bit did not show on the device. */
-/* The sixteen dithered colours of the standard 640 palette, as $0RGB. */
-static const gx_u16 qdRgb[16] = { 0x000, 0x007, 0x770, 0x777, 0x700, 0x707, 0xF70, 0xF77, 0x070, 0x077, 0x7F0, 0x7F7, 0x777, 0x77F, 0xFF7, 0xFFF };
-static int QDColor(gx_u8 idx, int none) {
-  int i, best = none; unsigned dist = 0xFFFF; gx_u16 c; const gx_common *cm = Common();
-  if (!cm || idx >= cm->npalette) return none;
-  c = cm->palette[idx];
-  for (i = 0; i < 16; i++) {
-    int r = (int)((c >> 8) & 15) - (int)((qdRgb[i] >> 8) & 15), g = (int)((c >> 4) & 15) - (int)((qdRgb[i] >> 4) & 15), b = (int)(c & 15) - (int)(qdRgb[i] & 15);
-    unsigned d = (unsigned)(r * r + g * g + b * b);
-    if (d < dist) { dist = d; best = i; }
-  }
-  return best;
-}
-
-/* SetSolidPenPat keeps two bits in 640 mode; the sixteen dithers need the whole pattern byte */
-static void Dither(int n) { static unsigned char pat[32]; memset(pat, n * 17, sizeof pat); SetPenPat((Pointer)pat); }
+#include "gsxcolor.h"
+static int QDColor(gx_u8 idx, int none) { return QDColorIn(Common(), idx, none); }
 
 /* one run of the same look; the pen stays on the baseline. QuickDraw text colours keep only two bits in 640 mode,
  * so text is drawn black on white and then painted: OR turns the black pixels into the text colour, and BIC with the

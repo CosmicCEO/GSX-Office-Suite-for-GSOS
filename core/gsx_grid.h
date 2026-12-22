@@ -62,7 +62,11 @@ int  gx_grid_cell_ref(gx_wbuf *w, gx_u32 row, gx_u16 col);                      
 int  gx_grid_parse_ref(const char *s, gx_u32 *row, gx_u16 *col);                     /* "A1" -> 0-based; 0 ok */
 int  gx_grid_sort(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2, gx_u16 keycol, int descending);
 /* editing (gsx_edit.c) */
-enum { GX_XF_FACE = 0, GX_XF_HALIGN = 1, GX_XF_NUMFMT = 2, GX_XF_FONT = 3, GX_XF_SIZE = 4, GX_XF_WRAP = 5 };
+enum { GX_XF_FACE = 0, GX_XF_HALIGN = 1, GX_XF_NUMFMT = 2, GX_XF_FONT = 3, GX_XF_SIZE = 4, GX_XF_WRAP = 5,
+       GX_XF_INDENT = 6 /* value 1: one level in, 0: one out */, GX_XF_FG = 7, GX_XF_BG = 8, GX_XF_BORDERS = 9 };   /* fg, bg: palette index, 0 = the default */
+#define GX_INDENT_SHIFT 4
+#define GX_INDENT_MASK  0x70u                 /* in gx_xf.valign: indent level 0..7 */
+#define GX_NOCOLOR 0u                         /* so palette entry 0 of a sheet file is always black */
 #define GX_WRAP   0x80u                       /* in gx_xf.valign */
 #define GX_HIDDEN 0x8000u                     /* in a column width or row height; the size is kept for unhiding */
 int  gx_grid_delete_sheet(gx_grid *g, gx_u32 index);                    /* references to it become #REF! */
@@ -74,6 +78,12 @@ int  gx_grid_copy_cell(gx_grid *g, gx_sheet *sh, gx_u32 sr, gx_u16 sc, gx_u32 dr
 int  gx_grid_restyle(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2, int what, gx_u32 value);
 void gx_numfmt_decimals(const char *code, int delta, char *out, size_t cap);    /* one decimal more (1) or fewer (-1) */
 long gx_grid_replace(gx_grid *g, gx_sheet *sh, const char *what, const char *with);   /* in typed text and formulas; cells changed */
+gx_merge *gx_sheet_merge_at(const gx_sheet *sh, gx_u32 row, gx_u16 col);        /* NULL if the cell is not merged */
+int  gx_grid_unmerge(gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2);   /* every merge touching the block; count */
+/* Insert or delete a block of cells, shifting the cells below (down) or to the right of it. References follow. */
+int  gx_grid_shift_cells(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2, int down, int insert);
+/* Continue each column (down) or row of the block as a number series: the step is the second value less the first, or 1. */
+int  gx_grid_fill_series(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2, int down);
 int  gx_grid_set_merge(gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2);
 
 int  gx_numfmt(const char *code, double v, gx_wbuf *w);                              /* formatted number, UTF-8 */
