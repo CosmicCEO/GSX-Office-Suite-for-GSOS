@@ -3073,7 +3073,7 @@ static void Undo(int redo) {
 }
 
 static void InitMenus(void) {
-  InsertMenu(NewMenu(">> Trans\\N10\r"
+  InsertMenu(NewMenu(">>Transitions\\N10\r"
                      "--None\\N310\r"
                      "--Cut\\N311\r"
                      "--Fade\\N312\r"
@@ -3210,7 +3210,7 @@ static void InitMenus(void) {
                      "--Save\\N261*Ss\r"
                      "--Save As...\\N262\r"
                      "--Properties...\\N400\r"
-                     "--Close\\N255V\r"
+                     "--Close\\N255V*Ww\r"
                      "--Show From Start\\N290*Gg\r"
                      "--Show From This Slide\\N291*Rr\r"
                      "--Quit\\N256*Qq\r"

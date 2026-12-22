@@ -530,6 +530,8 @@ static int Ask(const char *msg, const char *yes, const char *other);
 static void RulerClick(int x, unsigned mods);
 static void SnapLayout(void);
 static int AskText(const char *prompt, char *buf);
+static int ReadInches(const char *p, gx_u16 *out, int max);
+static void WriteInches(char *out, gx_u16 v);
 static void DrawContents(void);
 static int EnsureCaretVisible(void);
 static void RefreshAll(void);
@@ -1378,93 +1380,70 @@ static void CloseDocWindow(void) {
 /* ---- menus --------------------------------------------------------------------------------- */
 
 static void InitMenus(void) {
-  InsertMenu(NewMenu(">> Cell\\N14\r"
-                     "--Select Cell\\N600\r" "--Select Row\\N601\r" "--Select Column\\N602\r" "--Select Table\\N603V\r"
-                     "--Delete Cells...\\N604\r" "--Repeat Header Row\\N605\r" "--Formula...\\N606V\r"
-                     "--Sort A to Z\\N608\r" "--Sort Z to A\\N609V\r"
-                     "--Table Style...\\N611\r" "--New Style...\\N612\r" "--Modify Style...\\N613\r" "--Delete Style...\\N614V\r"
-                     "--Border Painter\\N615\r"
+  InsertMenu(NewMenu(">>Page\\N12\r"
+                     "--Margins...\\N420V\r"
+                     "--Portrait\\N421\r"
+                     "--Landscape\\N422V\r"
+                     "--Paper Size...\\N680\r"
+                     "--Columns...\\N681V\r"
+                     "--Edit Header\\N400\r"
+                     "--Edit Footer\\N401\r"
+                     "--Close Header/Footer\\N402V\r"
+                     "--Number Format...\\N412\r"
+                     "--Number Position...\\N411\r"
+                     "--Header Options...\\N682V\r"
+                     "--Previous Section\\N409\r"
+                     "--Next Section\\N410\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">> Hdr\\N13\r"
-                     "--Edit Header\\N400\r" "--Edit Footer\\N401\r" "--Close Header/Footer\\N402V\r"
-                     "--Page Number\\N403\r" "--Number Format...\\N412\r" "--Position...\\N411V\r"
-                     "--Remove Header\\N404\r" "--Remove Footer\\N405V\r"
-                     "--Different First Page\\N406\r" "--Different Odd & Even\\N407\r" "--Link to Previous\\N408\r"
-                     "--Previous Section\\N409\r" "--Next Section\\N410\r"
-                     ".\r"), 0);
-  InsertMenu(NewMenu(">> Page\\N12\r"
-                     "--Margins...\\N420V\r" "--Portrait\\N421\r" "--Landscape\\N422V\r"
-                     "--Letter\\N423\r" "--Legal\\N424\r" "--A4\\N425V\r"
-                     "--One Column\\N426\r" "--Two Columns\\N427\r" "--Three Columns\\N428V\r"
-                     "--Section Break\\N429\r" "--Column Break\\N430\r"
-                     ".\r"), 0);
-  InsertMenu(NewMenu(">> View\\N11\r"
-                     "--Ruler\\N380*Rr\r" "--Full Screen\\N381V\r"
-                     "--100%\\N382\r" "--150%\\N383\r" "--200%\\N384\r" "--Page Width\\N385V\r"
-                     "--Page Up\\N628\r" "--Page Down\\N629V\r" "--Extend Selection\\N631*Kk\r" "--Column Selection\\N632*Jj\r"
-                     ".\r"), 0);
-  InsertMenu(NewMenu(">> Ins\\N10\r"
-                     "--Page Break\\N313\r" "--Footnote...\\N390\r" "--Edit Footnote...\\N391V\r" "--Symbol...\\N392\r" "--Next Footnote\\N627V\r"
-                     "--Border\\N393\r" "--Shade Gray\\N394\r" "--Shade Yellow\\N395\r" "--No Shading\\N396\r"
-                     ".\r"), 0);
-  InsertMenu(NewMenu(">> Tbl\\N9\r"
+  InsertMenu(NewMenu(">>Table\\N9\r"
                      "--Insert Table...\\N360V\r"
-                     "--Row Above\\N361\r"
-                     "--Row Below\\N362\r"
-                     "--Column Left\\N363\r"
-                     "--Column Right\\N364V\r"
-                     "--Delete Row\\N365\r"
-                     "--Delete Column\\N366\r"
-                     "--Delete Table\\N367V\r"
+                     "--Insert Row/Column...\\N683\r"
+                     "--Delete...\\N684\r"
+                     "--Select...\\N685V\r"
                      "--Merge with Right\\N368\r"
                      "--Split Cell\\N369V\r"
-                     "--Wider Column\\N370\r"
-                     "--Narrower Column\\N371\r"
-                     "--Taller Row\\N372\r"
-                     "--Shorter Row\\N373\r"
-                     "--AutoFit Columns\\N374\r"
+                     "--Column Width...\\N670\r"
+                     "--Row Height...\\N671\r"
+                     "--AutoFit Columns\\N374V\r"
+                     "--Repeat Header Row\\N605\r"
+                     "--Formula...\\N606\r"
+                     "--Sort...\\N686V\r"
+                     "--Table Style...\\N687\r"
+                     "--Border Painter\\N615\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">> Color\\N8\r"
-                     "--Black\\N350\r"
-                     "--Red\\N351\r"
-                     "--Blue\\N352\r"
-                     "--Green\\N353V\r"
-                     "--No Highlight\\N354\r"
-                     "--Mark Yellow\\N355\r"
-                     "--Mark Blue\\N356\r"
-                     "--Mark Green\\N357\r"
-                     "--Mark Pink\\N358\r"
-                     ".\r"), 0);
-  InsertMenu(NewMenu(">> Make\\N15\r"
-                     "--Create a Style...\\N642\r" "--Modify Style...\\N643\r" "--Update to Match\\N644\r" "--Delete Style...\\N645V\r"
-                     "--Manage Styles...\\N646\r" "--Style Inspector...\\N647V\r" "--Use for New Documents\\N648\r"
-                     ".\r"), 0);
-  InsertMenu(NewMenu(">> Styles\\N7\r"
-                     "--Styles Gallery...\\N640\r" "--Styles Pane...\\N641\r" "--Apply Styles...\\N649V\r"
+  InsertMenu(NewMenu(">>Styles\\N7\r"
                      "--Normal\\N320\r"
                      "--Heading 1\\N321\r"
                      "--Heading 2\\N322\r"
                      "--Heading 3\\N326\r"
-                     "--Title\\N323V\r"
+                     "--Title\\N323\r"
                      "--Strong\\N324\r"
-                     "--Emphasis\\N325\r"
+                     "--Emphasis\\N325V\r"
+                     "--Style Gallery...\\N640\r"
+                     "--Styles Pane...\\N641\r"
+                     "--Apply Styles...\\N649\r"
                      "--Character Style...\\N650\r"
+                     "--Style Inspector...\\N647V\r"
+                     "--Manage Styles...\\N646\r"
+                     "--Update to Match\\N644\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">> Para\\N6\r"
+  InsertMenu(NewMenu(">>Paragraph\\N6\r"
+                     "--Align Left\\N274*Ll\r"
+                     "--Align Center\\N275*Ee\r"
+                     "--Align Right\\N276\r"
+                     "--Justify\\N277V*Jj\r"
                      "--Increase Indent\\N300*]}\r"
                      "--Decrease Indent\\N301*[{\r"
                      "--Single Spacing\\N302\r"
                      "--One and a Half\\N303\r"
-                     "--Double Spacing\\N304V\r"
+                     "--Double Spacing\\N304\r"
                      "--Space After\\N305V\r"
                      "--Bullets\\N306\r"
                      "--Numbering\\N307V\r"
-                     "--UPPERCASE\\N315\r"
-                     "--lowercase\\N316\r"
-                     "--Title Case\\N317V\r"
+                     "--Change Case...\\N688\r"
                      "--Sort Paragraphs\\N616\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">> Font\\N5\r"
+  InsertMenu(NewMenu(">>Font\\N5\r"
                      "--Shaston\\N280*11\r"
                      "--Geneva\\N281*22\r"
                      "--Helvetica\\N282*33\r"
@@ -1480,23 +1459,38 @@ static void InitMenus(void) {
                      "--Bigger\\N296*+=\r"
                      "--Smaller\\N297*-_\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">> Style\\N4\r"
+  InsertMenu(NewMenu(">>Format\\N4\r"
                      "--Bold\\N270*Bb\r"
                      "--Italic\\N271*Ii\r"
                      "--Underline\\N272*Uu\r"
                      "--Strikethrough\\N340\r"
                      "--Superscript\\N341\r"
-                     "--Subscript\\N342\r"
+                     "--Subscript\\N342V\r"
                      "--Plain\\N273*Pp\r"
-                     "--Clear All Formatting\\N626\r"
-                     "--Align Left\\N274*Ll\r"
-                     "--Align Center\\N275*Ee\r"
-                     "--Align Right\\N276\r"
-                     "--Justify\\N277V\r"
+                     "--Clear All Formatting\\N626V\r"
+                     "--Text Color...\\N689\r"
+                     "--Highlight...\\N690\r"
+                     "--Border\\N393\r"
+                     "--Shading...\\N691V\r"
                      "--Copy Format\\N318\r"
                      "--Paste Format\\N319\r"
                      ".\r"), 0);
-  InsertMenu(NewMenu(">> Edit\\N3\r"
+  InsertMenu(NewMenu(">>Insert\\N10\r"
+                     "--Page Break\\N313\r"
+                     "--Section Break\\N429\r"
+                     "--Column Break\\N430V\r"
+                     "--Page Number\\N403V\r"
+                     "--Footnote...\\N390\r"
+                     "--Edit Footnote...\\N391\r"
+                     "--Next Footnote\\N627V\r"
+                     "--Symbol...\\N392\r"
+                     ".\r"), 0);
+  InsertMenu(NewMenu(">>View\\N11\r"
+                     "--Ruler\\N380*Rr\r" "--Full Screen\\N381V\r"
+                     "--100%\\N382\r" "--150%\\N383\r" "--200%\\N384\r" "--Page Width\\N385V\r"
+                     "--Page Up\\N628\r" "--Page Down\\N629V\r" "--Extend Selection\\N631*Kk\r" "--Column Selection\\N632\r"
+                     ".\r"), 0);
+  InsertMenu(NewMenu(">>Edit\\N3\r"
                      "--Undo\\N265*Zz\r"
                      "--Redo\\N264V*Yy\r"
                      "--Cut\\N251*Xx\r"
@@ -1523,7 +1517,7 @@ static void InitMenus(void) {
                      "--Save as Template...\\N661\r"
                      "--Personal Templates...\\N662\r"
                      "--Properties...\\N663\r"
-                     "--Close\\N255V\r"
+                     "--Close\\N255V*Ww\r"
                      "--Quit\\N256*Qq\r"
                      ".\r"), 0);
   InsertMenu(NewMenu(">>@\\XN1\r"
@@ -2034,6 +2028,19 @@ static void PaintEdge(gx_table *t, gx_u32 idx, int x, int y) {
   dirty = 1; CaretOff(); StartDrawing(docWindow); DrawContents(); CaretOn();
 }
 
+static void TableSize(int rows) {           /* the caret's column width or row height, in inches */
+  static char t[FIND_MAX + 1]; gx_table *tb = cellTab; gx_u32 idx = cellIdx, r, c; gx_u16 v;
+  if (!Editable() || !cellStory || !tb) { Ask("Click in a table cell first.", "OK", NULL); return; }
+  r = idx / tb->cols; c = idx % tb->cols;
+  WriteInches(t, rows ? tb->rowh[r] : tb->colw[c]);
+  if (!AskText(rows ? "Row height (in), 0 = fit the text:" : "Column width (in):", t)) return;
+  if (ReadInches(t, &v, 1) != 1 || (!rows && (v < 288 || v > 6000)) || v > 4000 + (rows ? 0 : 2000)) { SysBeep(); return; }
+  ExitCell(); CaretOff();
+  if (rows) tb->rowh[r] = v; else tb->colw[c] = v;
+  dirty = 1; RefreshAll();
+  EnterCell(tb, idx, 1);
+}
+
 static void TableCommand(int item) {
   gx_table *t = cellTab; gx_u32 idx = cellIdx, r, c, cols; int rc = GX_OK;
   if (item == tab_Insert) { InsertTable(); return; }
@@ -2055,12 +2062,6 @@ static void TableCommand(int item) {
       return; }
     case tab_Merge:    rc = gx_table_merge_right(t, idx); break;
     case tab_Split:    rc = gx_table_split(t, idx); break;
-    case tab_Wider:    if (t->colw[c] < 6000) t->colw[c] += 288; break;
-    case tab_Narrower: if (t->colw[c] >= 576) t->colw[c] -= 288; break;
-    case tab_Taller: case tab_Shorter: {
-      gx_u16 *h = RowHeights(t);
-      if (h) { gx_u16 now = h[r]; free(h); if (item == tab_Taller) { if (now < 4000) t->rowh[r] = (gx_u16)(now + 96); } else t->rowh[r] = (gx_u16)(t->rowh[r] > 96 ? t->rowh[r] - 96 : 0); }
-      break; }
     case tab_AutoFit:  AutoFit(t); break;
     default: break;
   }
@@ -2731,6 +2732,7 @@ static void DeleteStyle(void) {
   if (id >= 0) DeleteStyleId(id);
   CaretOn();
 }
+static void SetDefaultStyles(void);
 static void ManageStyles(void) {
   int k, r;
   if (!StyleReady()) return;
@@ -2738,8 +2740,10 @@ static void ManageStyles(void) {
     char msg[96]; const gx_style *st;
     StyleList("Manage Styles", 3, 0, -1);
     PickAdd("New style...", -1);
+    PickAdd("Use these styles for new documents", -1);
     k = Pick();
     if (k < 0) break;
+    if (k == pickN - 1) { SetDefaultStyles(); continue; }
     if (pickStyle[k] < 0) { CreateStyle(); continue; }
     st = gx_common_style(&doc->c, (gx_u8)pickStyle[k]);
     sprintf(msg, "Style %.20s:", st->name);
@@ -3041,8 +3045,48 @@ static void SaveAsTemplate(void) {
   if (!WriteTo(path)) Ask("Could not write beside the program.", "OK", NULL);
 }
 
+/* A menu item too long for its menu opens a list; each line is one of the old commands. */
+static int Submenu(int item) {
+  static const char *const paper[] = { "Letter", "Legal", "A4" };
+  static const char *const cols[] = { "One Column", "Two Columns", "Three Columns" };
+  static const char *const head[] = { "Different First Page", "Different Odd & Even", "Link to Previous", "Remove Header", "Remove Footer" };
+  static const char *const ins[] = { "Row Above", "Row Below", "Column Left", "Column Right" };
+  static const char *const del[] = { "Row", "Column", "Cells...", "Table" };
+  static const char *const sel[] = { "Cell", "Row", "Column", "Table" };
+  static const char *const sort[] = { "A to Z", "Z to A" };
+  static const char *const tsty[] = { "Apply...", "New...", "Modify...", "Delete..." };
+  static const char *const cas[] = { "UPPERCASE", "lowercase", "Title Case" };
+  static const char *const text[] = { "Black", "Red", "Blue", "Green" };
+  static const char *const mark[] = { "No Highlight", "Yellow", "Blue", "Green", "Pink" };
+  static const char *const shade[] = { "Gray", "Yellow", "No Shading" };
+  static const struct { int item; const char *title; const char *const *name; int n, id[5]; } sub[] = {
+    { 680, "Paper Size", paper, 3, { 423, 424, 425 } },
+    { 681, "Columns", cols, 3, { 426, 427, 428 } },
+    { 682, "Header Options", head, 5, { 406, 407, 408, 404, 405 } },
+    { 683, "Insert", ins, 4, { tab_RowAbove, tab_RowBelow, tab_ColLeft, tab_ColRight } },
+    { 684, "Delete", del, 4, { tab_DelRow, tab_DelCol, 604, tab_Delete } },
+    { 685, "Select", sel, 4, { 600, 601, 602, 603 } },
+    { 686, "Sort", sort, 2, { 608, 609 } },
+    { 687, "Table Style", tsty, 4, { 611, 612, 613, 614 } },
+    { 688, "Change Case", cas, 3, { 315, 316, 317 } },
+    { 689, "Text Color", text, 4, { 350, 351, 352, 353 } },
+    { 690, "Highlight", mark, 5, { 354, 355, 356, 357, 358 } },
+    { 691, "Shading", shade, 3, { 394, 395, 396 } } };
+  int i, k;
+  for (i = 0; i < (int)(sizeof sub / sizeof sub[0]); i++) if (sub[i].item == item) {
+    PickClear(sub[i].title);
+    for (k = 0; k < sub[i].n; k++) PickAdd(sub[i].name[k], -1);
+    k = Pick();
+    CaretOn();
+    return k < 0 || k >= sub[i].n ? 0 : sub[i].id[k];
+  }
+  return item;
+}
+
 static void HandleMenu(int item) {
   int menu = (int)(lastEvent.wmTaskData >> 16);   /* read now: the save dialog reuses lastEvent */
+  item = Submenu(item);
+  if (item == 670 || item == 671) { TableSize(item == 671); HiliteMenu(0, menu); return; }
   if (item >= tab_Insert && item <= tab_AutoFit) { TableCommand(item); HiliteMenu(0, menu); return; }
   switch (item) {
     case 306:        DoList(GL_BULLET); break;
