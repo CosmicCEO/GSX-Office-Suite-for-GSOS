@@ -55,3 +55,49 @@ int gx_table_formula(gx_wdoc *d, const gx_table *t, gx_u32 idx, const char *expr
   }
   gx_grid_free(g); return rc;
 }
+
+/* A cell's text without its closing return, cut to the formula results' length. */
+static void cell_now(const gx_story *s, char *out) {
+  gx_u32 n = s->tlen ? s->tlen - 1 : 0;
+  if (n > 31) n = 31;
+  memcpy(out, s->text, n); out[n] = 0;
+}
+static int put_cell(gx_story *s, const char *text) {          /* the old formatting carries over */
+  gx_u32 old = s->tlen - 1, n = (gx_u32)strlen(text); int rc;
+  if (n && (rc = gx_story_insert(s, old, text, n))) return rc;
+  if (old) { if ((rc = gx_story_delete(s, 0, old))) return rc; if (n) gx_story_undo_join(s); }
+  return GX_OK;
+}
+static int keep(gx_props *p, const char *expr, const char *result) {
+  static char v[200]; size_t a = strlen(expr), b = strlen(result);
+  if (a + b + 1 > sizeof v) return GX_E_LIMIT;
+  memcpy(v, expr, a + 1); memcpy(v + a + 1, result, b);
+  return gx_props_set(p, GP_FORMULA, v, (gx_u32)(a + 1 + b));
+}
+int gx_table_set_formula(gx_wdoc *d, gx_table *t, gx_u32 idx, const char *expr) {
+  static char out[32]; gx_story *s; int rc;
+  if ((rc = gx_table_formula(d, t, idx, expr, out))) return rc;
+  if (!(s = gx_common_find_story(&d->c, t->cells[idx].story_oid))) return GX_E_FORMAT;
+  if ((rc = keep(&t->cells[idx].props, expr, out))) return rc;
+  return put_cell(s, out);
+}
+int gx_table_recalc(gx_wdoc *d, gx_table *t) {
+  static char expr[160], was[32], now[32], out[32]; gx_u32 i, pass; int changed = 0, moved = 1;
+  for (pass = 0; pass < 3 && moved; pass++) {              /* formulas that read formulas settle in a few passes */
+    moved = 0;
+    for (i = 0; i < t->rows * t->cols; i++) {
+      gx_u32 n, a; const gx_u8 *v = gx_props_get(&t->cells[i].props, GP_FORMULA, &n); gx_story *s; int on;
+      if (!v || !(s = gx_common_find_story(&d->c, t->cells[i].story_oid))) continue;
+      for (a = 0; a < n && v[a]; a++) ;
+      if (a >= n || a >= sizeof expr || n - a - 1 >= sizeof was) { gx_props_del(&t->cells[i].props, GP_FORMULA); continue; }
+      memcpy(expr, v, a + 1); memcpy(was, v + a + 1, n - a - 1); was[n - a - 1] = 0;
+      cell_now(s, now);
+      if (strcmp(now, was)) { gx_props_del(&t->cells[i].props, GP_FORMULA); continue; }     /* typed over */
+      if (gx_table_formula(d, t, i, expr, out) || !strcmp(out, was)) continue;
+      on = s->undo_on; s->undo_on = 0;                      /* a recalculation is not the user's edit */
+      if (!put_cell(s, out) && !keep(&t->cells[i].props, expr, out)) { moved = 1; changed++; }
+      s->undo_on = on;
+    }
+  }
+  return changed;
+}

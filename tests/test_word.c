@@ -270,6 +270,16 @@ static void test_table_tools(void) {
   CHECK(gx_table_formula(d, t, 7, "=SUM(ABOVE)", out) == GX_OK && !strcmp(out, "1230"));
   CHECK(gx_table_formula(d, t, 7, "=B2*2+B3", out) == GX_OK && !strcmp(out, "2430"));
   CHECK(gx_table_formula(d, t, 0, "=SUM(ABOVE)", out) != GX_OK);
+  CHECK(gx_table_set_formula(d, t, 7, "=SUM(ABOVE)") == GX_OK && !strcmp(cell_text(d, t, 7), "1230") && gx_table_recalc(d, t) == 0);
+  { gx_story *c3 = gx_common_find_story(&d->c, t->cells[3].story_oid); gx_wbuf fw; gx_wdoc *fd = NULL; gx_u32 pn;
+    gx_story_delete(c3, 0, c3->tlen - 1); gx_story_insert(c3, 0, "2000", 4);
+    CHECK(gx_table_recalc(d, t) == 1 && !strcmp(cell_text(d, t, 7), "2030"));
+    gx_wb_init(&fw); CHECK(gx_wdoc_save(d, &fw) == 0 && gx_wdoc_load(fw.p, fw.len, &fd) == 0); gx_wb_free(&fw);
+    if (fd) { gx_u32 o; int found = 0; for (o = 0; o < fd->body->tlen && !found; o++) { gx_table *ft = gx_wdoc_table_at(fd, o); if (ft) found = gx_props_get(&ft->cells[7].props, GP_FORMULA, &pn) != NULL; } CHECK(found); gx_wdoc_free(fd); }
+    c3 = gx_common_find_story(&d->c, t->cells[7].story_oid); gx_story_insert(c3, 0, "x", 1);
+    CHECK(gx_table_recalc(d, t) == 0 && !gx_props_get(&t->cells[7].props, GP_FORMULA, &pn));
+    gx_story_delete(c3, 0, c3->tlen - 1); c3 = gx_common_find_story(&d->c, t->cells[3].story_oid);
+    gx_story_delete(c3, 0, c3->tlen - 1); gx_story_insert(c3, 0, "1,200", 5); }
   t->rowflags[0] = GX_ROW_HEADER;
   CHECK(gx_table_sort_rows(d, t, 0, 0) == GX_OK);
   CHECK(!strcmp(cell_text(d, t, 0), "Item") && !strcmp(cell_text(d, t, 2), "Apple") && !strcmp(cell_text(d, t, 4), "pear"));

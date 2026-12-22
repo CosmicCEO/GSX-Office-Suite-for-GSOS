@@ -64,6 +64,25 @@ int gx_sect_put(gx_wdoc *d, gx_u32 index, const gx_sect *s) {
   return p < 0 ? GX_E_FORMAT : put_prop(d, (gx_u32)p, s);
 }
 
+int gx_page_change(gx_wdoc *d, gx_pageundo *u, gx_u32 sect, const gx_sect *s) {
+  gx_pagestep step; int rc;
+  step.sect = sect; step.mark = d->body->edits; gx_sect_get(d, sect, &step.s);
+  if ((rc = gx_sect_put(d, sect, s))) return rc;
+  if (u->n[0] == GX_PAGE_UNDO) memmove(&u->e[0][0], &u->e[0][1], (GX_PAGE_UNDO - 1) * sizeof(gx_pagestep)), u->n[0]--;
+  u->e[0][u->n[0]++] = step; u->n[1] = 0;
+  return GX_OK;
+}
+int gx_page_undo(gx_wdoc *d, gx_pageundo *u, int redo) {
+  gx_pagestep now, *top;
+  if (!u->n[redo]) return 0;
+  top = &u->e[redo][u->n[redo] - 1];
+  if (top->mark != d->body->edits) return 0;
+  now.sect = top->sect; now.mark = top->mark; gx_sect_get(d, top->sect, &now.s);
+  if (gx_sect_put(d, top->sect, &top->s)) return 0;
+  u->n[redo]--; u->e[!redo][u->n[!redo]++] = now;
+  return 1;
+}
+
 int gx_sect_break(gx_wdoc *d, gx_u32 off) {
   gx_sect s; gx_u32 p, start; int rc; gx_u8 cr = GM_CR;
   if (off > d->body->tlen - 1) off = d->body->tlen - 1;

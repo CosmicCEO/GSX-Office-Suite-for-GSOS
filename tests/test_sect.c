@@ -50,5 +50,14 @@ int main(void) {
   gx_page_label(28, GN_LOWER, buf); CHECK(!strcmp(buf, "bb"));
   gx_page_label(3, GN_ARABIC, buf); CHECK(!strcmp(buf, "3"));
   gx_wdoc_free(d);
+  { gx_wdoc *u = gx_wdoc_new(); static gx_pageundo pu; gx_sect a, b; gx_story *bd = u->body;
+    gx_story_insert(bd, 0, "one", 3);
+    gx_sect_get(u, 0, &a); b = a; b.ml = 1152; CHECK(gx_page_change(u, &pu, 0, &b) == 0 && u->sect.ml == 1152);
+    gx_story_insert(bd, 0, "two", 3);
+    CHECK(!gx_page_undo(u, &pu, 0));                       /* the later text edit is undone first */
+    CHECK(gx_story_undo(bd) == 0 && gx_page_undo(u, &pu, 0) && u->sect.ml == a.ml);
+    CHECK(gx_page_undo(u, &pu, 1) && u->sect.ml == 1152);
+    CHECK(gx_story_redo(bd) == 0 && !gx_page_undo(u, &pu, 0) && !gx_page_undo(u, &pu, 1));
+    gx_wdoc_free(u); }
   DONE();
 }

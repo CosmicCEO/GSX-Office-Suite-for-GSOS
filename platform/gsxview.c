@@ -72,6 +72,7 @@ static int haveLay = 0;
 static int docH = 0;                   /* laid-out height in pixels */
 static gx_u32 caret = 0;               /* caret offset in the body story */
 static gx_u32 anchor = 0;               /* other end of the selection; equal to caret when nothing is selected */
+static gx_pageundo pageUndo;                /* page setup steps, ordered against the body's edits */
 static gx_story *cellStory = NULL;
 static gx_table *cellTab = NULL;
 static int blk = 0, painter = 0;             /* a block of cells selected in cellTab; Border Painter on */
@@ -106,6 +107,7 @@ static void FreeDocument(void) {
   extMode = colMode = nback = backPos = 0; docGen++;
   DropLayout(); hfPage = hfFoot = 0;
   if (doc) { gx_wdoc_free(doc); doc = NULL; }
+  memset(&pageUndo, 0, sizeof pageUndo);
   docH = 0;
 }
 
@@ -820,6 +822,7 @@ static void EnterCell(gx_table *t, gx_u32 idx, int atEnd) {
   cs = gx_common_find_story(&doc->c, t->cells[idx].story_oid);
   if (!cs) return;
   CaretOff();
+  RecalcTable(cellTab);
   if (!cellStory) bodyCaret = caret;
   cellStory = cs; cellTab = t; cellIdx = idx; blk = 0;
   anchor = caret = 0;
@@ -828,11 +831,16 @@ static void EnterCell(gx_table *t, gx_u32 idx, int atEnd) {
   CaretOn();
 }
 
+/* Stored table formulas follow their cells: run on leaving a cell and after the table changes. */
+static void RecalcTable(gx_table *t) { if (t && gx_table_recalc(doc, t)) { dirty = 1; RefreshAll(); CaretOff(); } }
+
 static void ExitCell(void) {
+  gx_table *was = cellTab;
   if (!cellStory) return;
   CaretOff();
   cellStory = NULL; cellTab = NULL; blk = 0;
   caret = anchor = bodyCaret;
+  RecalcTable(was);
   StartDrawing(docWindow);
   CaretOn();
 }
@@ -1133,7 +1141,7 @@ static void TypeKey(int c, unsigned mods) {
 static void DoUndo(void) {
   if (!Editable()) return;
   CaretOff();
-  if (gx_story_undo(ES()) == GX_OK) {
+  if ((!cellStory && gx_page_undo(doc, &pageUndo, 0)) || gx_story_undo(ES()) == GX_OK) {
     oldN = 0; if (oldLines) { free(oldLines); oldLines = NULL; }
     anchor = caret;
     RefreshAll();                       /* whole text changed: relayout and repaint */
@@ -1144,7 +1152,7 @@ static void DoUndo(void) {
 static void DoRedo(void) {
   if (!Editable()) return;
   CaretOff();
-  if (gx_story_redo(ES()) == GX_OK) {
+  if ((!cellStory && gx_page_undo(doc, &pageUndo, 1)) || gx_story_redo(ES()) == GX_OK) {
     oldN = 0; if (oldLines) { free(oldLines); oldLines = NULL; }
     anchor = caret;
     RefreshAll();                       /* whole text changed: relayout and repaint */
@@ -1930,7 +1938,7 @@ static void SortCommand(int descending) {      /* the table's rows, or the selec
     ExitCell(); CaretOff();
     if (gx_table_sort_rows(doc, t, idx % t->cols, descending) != GX_OK) Ask("Nothing to sort, or merged rows are in the way.", "OK", NULL);
     else dirty = 1;
-    RefreshAll(); EnterCell(t, idx, 0);
+    RecalcTable(t); RefreshAll(); EnterCell(t, idx, 0);
     return;
   }
   if (cellStory) { SysBeep(); return; }
@@ -1940,13 +1948,11 @@ static void SortCommand(int descending) {      /* the table's rows, or the selec
 }
 
 static void FormulaCommand(void) {
-  static char f[FIND_MAX + 1] = "=SUM(ABOVE)"; char out[32];
+  static char f[FIND_MAX + 1] = "=SUM(ABOVE)";
   if (!AskText("Formula:", f)) return;
-  if (gx_table_formula(doc, cellTab, cellIdx, f, out) != GX_OK) { Ask("That formula cannot be worked out.", "OK", NULL); return; }
+  if (gx_table_set_formula(doc, cellTab, cellIdx, f) != GX_OK) { Ask("That formula cannot be worked out.", "OK", NULL); return; }
   CaretOff();
-  if (cellStory->tlen > 1) gx_story_delete(cellStory, 0, cellStory->tlen - 1);
-  gx_story_insert(cellStory, 0, out, (gx_u32)strlen(out)); gx_story_undo_join(cellStory);
-  anchor = caret = (gx_u32)strlen(out); dirty = 1;
+  anchor = caret = cellStory->tlen - 1; dirty = 1;
   RefreshAll(); CaretOn();
 }
 
@@ -2059,6 +2065,7 @@ static void TableCommand(int item) {
     default: break;
   }
   if (rc) SysBeep();
+  RecalcTable(t);
   RefreshAll();
   if (r >= t->rows) r = t->rows - 1;
   if (c >= t->cols) c = t->cols - 1;
@@ -2069,6 +2076,7 @@ static void TableCommand(int item) {
 
 static int WriteTo(const char *path) {
   gx_wbuf w; FILE *f; size_t n, want; gx_meta m;
+  RecalcTable(cellTab);
   gx_meta_get(&doc->c, &m);                     /* dates are kept once the document has properties */
   if (m.created) { m.modified = (gx_u32)time(NULL); gx_meta_put(&doc->c, &m); }
   gx_wb_init(&w);
@@ -2435,7 +2443,8 @@ static void WriteInches(char *out, gx_u16 v) {
 
 static int PutPageSetup(gx_u32 sect, gx_sect *s) {   /* keep some room for text */
   if ((gx_u32)s->ml + s->mr + 576 > s->pagew || (gx_u32)s->mt + s->mb + 576 > s->pageh) { Ask("Those margins leave no room for text.", "OK", NULL); return 0; }
-  gx_sect_put(doc, sect, s);
+  if (gx_page_change(doc, &pageUndo, sect, s)) { SysBeep(); return 0; }
+  dirty = 1;
   if (cellStory) ExitCell();
   RefreshAll();
   return 1;
@@ -2500,7 +2509,7 @@ static void DoHFPosition(void) {
   if (!AskText("From edge (in): header footer", t)) return;
   if (ReadInches(t, v, 2) != 2) { SysBeep(); return; }
   s.head_top = v[0]; s.foot_bottom = v[1];
-  gx_sect_put(doc, sect, &s);
+  if (gx_page_change(doc, &pageUndo, sect, &s)) SysBeep(); else dirty = 1;
   RefreshAll();
 }
 
@@ -2516,7 +2525,7 @@ static void DoNumberFormat(void) {
   for (p = t + 1; *p == ' '; p++) ;
   while (*p >= '0' && *p <= '9' && start < 3000) start = start * 10 + (*p++ - '0');
   s.num_format = (gx_u8)(f - codes); s.num_start = (gx_u16)start;
-  gx_sect_put(doc, sect, &s);
+  if (gx_page_change(doc, &pageUndo, sect, &s)) SysBeep(); else dirty = 1;
   RefreshAll();
 }
 

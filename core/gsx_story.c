@@ -115,16 +115,16 @@ static int begin_edit(gx_story *s) {
   int rc;
   if (!s->undo_on) return GX_OK;
   rc = snapshot_push(s, s->undo, &s->nundo); if (rc) return rc;
-  free_snaps(s->redo, &s->nredo); return GX_OK;
+  free_snaps(s->redo, &s->nredo); s->edits++; return GX_OK;
 }
 static int restore_from(gx_story *s, gx_node *nd) {
   int err = 0; gx_story *t = gx_story_from_node(nd, &err);
   if (!t) return err;
   {
-    gx_node *u[GX_UNDO_MAX], *r[GX_UNDO_MAX]; int nu = s->nundo, nr = s->nredo, on = s->undo_on;
+    gx_node *u[GX_UNDO_MAX], *r[GX_UNDO_MAX]; int nu = s->nundo, nr = s->nredo, on = s->undo_on; gx_u32 ed = s->edits;
     memcpy(u, s->undo, sizeof u); memcpy(r, s->redo, sizeof r);
     free_content(s);
-    *s = *t; memcpy(s->undo, u, sizeof u); memcpy(s->redo, r, sizeof r); s->nundo = nu; s->nredo = nr; s->undo_on = on;
+    *s = *t; memcpy(s->undo, u, sizeof u); memcpy(s->redo, r, sizeof r); s->nundo = nu; s->nredo = nr; s->undo_on = on; s->edits = ed;
     gx_free(t);
   }
   return GX_OK;
@@ -134,18 +134,18 @@ int gx_story_undo(gx_story *s) {
   if (!s->nundo) return GX_E_FORMAT;
   rc = snapshot_push(s, s->redo, &s->nredo); if (rc) return rc;
   nd = s->undo[--s->nundo];
-  rc = restore_from(s, nd);
+  rc = restore_from(s, nd); s->edits--;
   gx_node_free_list(nd); return rc;
 }
 void gx_story_undo_join(gx_story *s) {
-  if (s->undo_on && s->nundo > 1) gx_node_free_list(s->undo[--s->nundo]);
+  if (s->undo_on && s->nundo > 1) { gx_node_free_list(s->undo[--s->nundo]); s->edits--; }
 }
 int gx_story_redo(gx_story *s) {
   gx_node *nd; int rc;
   if (!s->nredo) return GX_E_FORMAT;
   rc = snapshot_push(s, s->undo, &s->nundo); if (rc) return rc;
   nd = s->redo[--s->nredo];
-  rc = restore_from(s, nd); gx_node_free_list(nd); return rc;
+  rc = restore_from(s, nd); s->edits++; gx_node_free_list(nd); return rc;
 }
 
 /* ---------- editing ---------- */
@@ -473,10 +473,10 @@ int gx_story_set_utf8(gx_story *s, const char *utf8, gx_u32 n) {
   }
   tmp->undo_on = 1;
   {
-    gx_node *u[GX_UNDO_MAX], *r[GX_UNDO_MAX]; int nu = s->nundo, nr = s->nredo;
+    gx_node *u[GX_UNDO_MAX], *r[GX_UNDO_MAX]; int nu = s->nundo, nr = s->nredo; gx_u32 ed = s->edits;
     memcpy(u, s->undo, sizeof u); memcpy(r, s->redo, sizeof r);
     free_content(s);
-    *s = *tmp; memcpy(s->undo, u, sizeof u); memcpy(s->redo, r, sizeof r); s->nundo = nu; s->nredo = nr;
+    *s = *tmp; memcpy(s->undo, u, sizeof u); memcpy(s->redo, r, sizeof r); s->nundo = nu; s->nredo = nr; s->edits = ed + 1;
     gx_free(tmp);
   }
 done:

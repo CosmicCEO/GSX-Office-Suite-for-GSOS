@@ -9,6 +9,7 @@ enum {
   GP_ALIGN = 10, GP_INDENT_L = 11, GP_INDENT_R = 12, GP_INDENT_FIRST = 13,
   GP_SPACE_BEFORE = 14, GP_SPACE_AFTER = 15, GP_LINE_SPACING = 16, GP_TABS = 17,
   GP_KEEP_NEXT = 18, GP_PAGE_BREAK_BEFORE = 19, GP_LIST = 20, GP_SECT = 21, GP_BORDER = 30, GP_SHADING = 32, GP_TBL_BAND = 33, GP_TBL_FLAGS = 34,
+  GP_FORMULA = 43,   /* table cell: formula, NUL, the result it last wrote */
   GP_CAPS = 40,      /* 1 all capitals, 2 small capitals */
   GP_SPACING = 41,   /* signed eighth-points added after each character */
   GP_LINK = 42       /* hyperlink: kind, then slide oid or text */
@@ -51,6 +52,7 @@ typedef struct gx_story {
   gx_node *undo[GX_UNDO_MAX]; int nundo;
   gx_node *redo[GX_UNDO_MAX]; int nredo;
   int undo_on;
+  gx_u32 edits;                        /* undo steps made minus undone: orders story edits against page setup */
 } gx_story;
 
 gx_story *gx_story_new(gx_u32 oid, gx_u8 role);
@@ -197,6 +199,8 @@ int  gx_table_cell_shade(const gx_wdoc *d, const gx_table *t, gx_u32 idx);      
 int  gx_table_style_flags(const gx_wdoc *d, const gx_table *t);
 /* "=SUM(ABOVE)", "=A1*B2" ... for the cell at idx, worked out by the Grids formula engine; 0 ok, out 32 bytes */
 int  gx_table_formula(gx_wdoc *d, const gx_table *t, gx_u32 idx, const char *expr, char *out);
+int  gx_table_set_formula(gx_wdoc *d, gx_table *t, gx_u32 idx, const char *expr);   /* write the result and keep the formula */
+int  gx_table_recalc(gx_wdoc *d, gx_table *t);      /* cells changed; a cell typed over loses its formula */
 gx_u32 gx_story_list_number(const gx_common *c, const gx_story *s, gx_u32 off);   /* 1.. for a numbered paragraph */
 void gx_wdoc_counts(const gx_wdoc *d, gx_u32 *words, gx_u32 *chars, gx_u32 *pars);
 
@@ -254,6 +258,12 @@ gx_u32 gx_sect_of_par(const gx_wdoc *d, gx_u32 par);
 int  gx_sect_get(const gx_wdoc *d, gx_u32 index, gx_sect *out);
 int  gx_sect_put(gx_wdoc *d, gx_u32 index, const gx_sect *s);
 int  gx_sect_break(gx_wdoc *d, gx_u32 off);                      /* end the paragraph at off and start a section there */
+/* Page setup changes are not story edits: they keep their own undo, ordered against the body's edits. Start zeroed. */
+#define GX_PAGE_UNDO 8
+typedef struct { gx_u32 sect, mark; gx_sect s; } gx_pagestep;
+typedef struct { gx_pagestep e[2][GX_PAGE_UNDO]; int n[2]; } gx_pageundo;     /* [0] undo, [1] redo */
+int  gx_page_change(gx_wdoc *d, gx_pageundo *u, gx_u32 sect, const gx_sect *s);   /* gx_sect_put, remembered */
+int  gx_page_undo(gx_wdoc *d, gx_pageundo *u, int redo);                          /* 1: a page setup step was taken */
 gx_u16 gx_sect_colwidth(const gx_sect *s);                       /* text width of one column, eighth-points */
 void gx_sect_encode(const gx_sect *s, gx_wbuf *w);
 int  gx_sect_decode(const gx_u8 *p, gx_u32 n, gx_sect *s);
