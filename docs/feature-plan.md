@@ -42,6 +42,7 @@ The point of the large "out" and "preserved" columns: the Craft apps copy a whol
 | 0.9 | Beta | Pictures in Write and Slides from host-made SHR previews (stretch, if they fit), user guide, release candidates for the 1.0 print work |
 | **1.0** | Print and real hardware | **Printing** through the Print Manager for all three apps, page setup and print area (Grids), page layout. The same tests on a real IIgs with a real printer driver (the only gate that needs hardware) |
 | 1.5 or later | Spelling | Spelling check with a dictionary that fits; thesaurus |
+| 2.0 | Multiple documents | Two documents open at once in separate windows (for example two Slides files). Needs per-document state and a memory budget check on 1.25 MB |
 
 Every release ends with the same exit check: all suites pass in the emulator (`[emu]`), the sample round trip through the bridge is clean, the release volume boots and starts each app (`tools/build_release.py`).
 
