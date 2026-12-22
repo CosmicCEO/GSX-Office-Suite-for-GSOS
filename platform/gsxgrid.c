@@ -1,13 +1,16 @@
 /* GSX-Grids: the spreadsheet front end for the GSX Office Suite. Opens a GSX-Grids file with the portable core,
  * shows a sheet with column letters and row numbers, lets you pick a cell, type a value or formula, and saves.
  *
- * v0.1: scrolling grid, cell selection by click and arrow keys, entry bar (type to replace, Return or F2-style
- * Return to edit the current contents), recalculation, Cut/Copy/Paste/Clear of a single cell through the Scrap
- * Manager, Open (sample or Standard File), Save and Save As. Fixed 64 px columns and 12 px rows.
- * Not yet: column widths, number-format commands, ranges, merges, sort, multiple sheets, undo.
+ * Scrolling grid; a cell or a rectangle selected by click, Shift-click and (Shift-)arrow keys; entry bar;
+ * Cut/Copy/Paste/Clear and Fill Down/Right through the Scrap Manager (formulas copied inside this program move
+ * their relative references); bold, italic, underline, alignment, number formats; insert and delete rows and
+ * columns, column widths and row heights; AutoSum; New, Open, Save, Save As, with a prompt before changes are lost.
+ * Not yet: merges, sort, multiple sheets, undo.
  *
  * Written against the ORCA/C 2.3 Toolbox headers; same program shape as gsxview.c. Untested on a device until
  * run in an emulator (see docs/on-device-notes.md for the results so far). */
+
+#pragma stacksize 8192       /* formula evaluation and menu handling are deeper than the 4 KB default */
 
 #include <orca.h>
 #include <stddef.h>
@@ -38,6 +41,8 @@
 #define file_OpenDlg 259
 #define file_Save    261
 #define file_SaveAs  262
+#define file_New     263
+#define CLIP_MAX     8000
 
 #define SAMPLE_PATH ":GSX.OFFICE:SAMPLES:BUDGET"
 #define MAX_FILE    60000L
@@ -67,12 +72,27 @@ static int editing = 0;
 static char entry[ENTRY_MAX + 2];
 static int entryLen = 0;
 static const char *message = NULL;    /* shown instead of a grid when set */
+static int dirty = 0;
+static gx_u32 ancR = 0;               /* the other corner of the selection (selR/selC is the active cell) */
+static gx_u16 ancC = 0;
+static int colX[NCOLS + 1], rowY[NROWS + 1];   /* cell edges in the window, from the sheet's sizes */
+static char clip[CLIP_MAX];           /* what we last put on the Scrap, and where it came from */
+static int clipLen = -1;
+static gx_u32 clipR = 0;
+static gx_u16 clipC = 0;
+#define CLIP_XF 512
+static gx_u32 clipXf[CLIP_XF];
+static int clipCols = 0, clipCells = 0;
+static const char *askMsg = "Save changes to this sheet?";
+static const char *askLabel[3] = { "Save", "Don't Save", "Cancel" };
+static GrafPortPtr askWin = NULL;
 
 /* ---- document ----------------------------------------------------------------------------- */
 
 static void FreeGrid(void) {
   if (grid) { gx_grid_free(grid); grid = NULL; sheet = NULL; }
-  selR = 0; selC = 0; selShown = 0; editing = 0; entryLen = 0; entry[0] = 0;
+  selR = 0; selC = 0; ancR = 0; ancC = 0; selShown = 0; editing = 0; entryLen = 0; entry[0] = 0;
+  dirty = 0; curPath[0] = 0; curIsSample = 0; clipLen = -1;
 }
 
 static void LoadGrid(const char *path) {
@@ -96,13 +116,29 @@ static void LoadGrid(const char *path) {
 
 /* ---- geometry and cell text ---------------------------------------------------------------- */
 
-static void CellRect(gx_u32 r, gx_u16 c, Rect *b) {
-  b->v1 = TOP_Y + HDR_H + (int)r * ROW_H; b->v2 = b->v1 + ROW_H + 1;
-  b->h1 = HDR_W + (int)c * COL_W;         b->h2 = b->h1 + COL_W + 1;
+/* Sizes are stored in eighth-points; one point is shown as one pixel. */
+static int ColW(int c) { int w = sheet ? sheet->colw[c] / 8 : 0; return w ? w : COL_W; }
+static int RowH(int r) { int h = (sheet && (gx_u32)r < sheet->nrowh) ? sheet->rowh[r] / 8 : 0; return h ? h : ROW_H; }
+
+static void Layout(void) {
+  int i;
+  colX[0] = HDR_W; for (i = 0; i < NCOLS; i++) colX[i + 1] = colX[i] + ColW(i);
+  rowY[0] = TOP_Y + HDR_H; for (i = 0; i < NROWS; i++) rowY[i + 1] = rowY[i] + RowH(i);
 }
 
-static int DataW(void) { return HDR_W + NCOLS * COL_W + 2; }
-static int DataH(void) { return TOP_Y + HDR_H + NROWS * ROW_H + 4; }
+static void CellRect(gx_u32 r, gx_u16 c, Rect *b) {
+  b->v1 = rowY[(int)r]; b->v2 = rowY[(int)r + 1] + 1;
+  b->h1 = colX[c];      b->h2 = colX[c + 1] + 1;
+}
+
+static int DataW(void) { return colX[NCOLS] + 2; }
+static int DataH(void) { return rowY[NROWS] + 4; }
+
+/* the selected rectangle */
+static gx_u32 R1(void) { return selR < ancR ? selR : ancR; }
+static gx_u32 R2(void) { return selR < ancR ? ancR : selR; }
+static gx_u16 C1(void) { return selC < ancC ? selC : ancC; }
+static gx_u16 C2(void) { return selC < ancC ? ancC : selC; }
 
 /* Copies up to max-1 printable ASCII bytes of w into out; others become '?'. Returns the length. */
 static int FromWbuf(const gx_wbuf *w, char *out, int max) {
@@ -143,7 +179,14 @@ static int EditText(gx_u32 r, gx_u16 c, char *out, int max) {
     gx_wb_free(&w);
     return n;
   }
-  return CellText(r, c, out, max);
+  if (cell->type == GC_NUM) return sprintf(out, "%.15g", cell->num);    /* never the formatted text: "1,200" is not a number */
+  n = CellText(r, c, out + 1, max - 1);
+  if (cell->type == GC_STR) {                       /* a string that would be read back as something else */
+    char *end; (void)strtod(out + 1, &end);
+    if (out[1] == '=' || out[1] == '\'' || (n > 0 && (*end == 0 || *end == '%'))) { out[0] = '\''; return n + 1; }
+  }
+  memmove(out, out + 1, (size_t)n + 1);
+  return n;
 }
 
 /* ---- drawing -------------------------------------------------------------------------------- */
@@ -160,34 +203,56 @@ static void DrawClipped(const char *s, int n, int x0, int x1, int y, int right) 
 }
 
 static void DrawCell(gx_u32 r, gx_u16 c) {
-  Rect b; char buf[ENTRY_MAX + 2]; int n;
+  Rect b; char buf[ENTRY_MAX + 2]; int n, w, i, x, face = 0, align = 0; const gx_gcell *cell;
   CellRect(r, c, &b);
   FrameRect(&b);
   n = CellText(r, c, buf, ENTRY_MAX);
-  if (n > 0) DrawClipped(buf, n, b.h1, b.h2, b.v2 - 3, IsNumeric(gx_sheet_cell(sheet, r, c)));
+  if (n <= 0) return;
+  cell = gx_sheet_cell(sheet, r, c);
+  if (cell && cell->xf < grid->nxfs) { face = grid->xfs[cell->xf].face; align = grid->xfs[cell->xf].halign; }
+  if (!align) align = IsNumeric(cell) ? 3 : 1;
+  SetTextFace(face & ~GF_UNDERLINE);
+  w = 0;
+  for (i = 0; i < n; i++) {                                   /* clip to the cell */
+    int cw = CharWidth((int)(unsigned char)buf[i]);
+    if (w + cw > b.h2 - b.h1 - 4) break;
+    w += cw;
+  }
+  if (i < n) {
+    if (IsNumeric(cell)) {                                    /* a cut-off number reads as a different number */
+      int cw = CharWidth('#');
+      for (i = 0, w = 0; i < ENTRY_MAX && w + cw <= b.h2 - b.h1 - 4; i++, w += cw) buf[i] = '#';
+    }
+    align = 1;
+  }
+  x = align == 3 ? b.h2 - 3 - w : align == 2 ? b.h1 + (b.h2 - b.h1 - w) / 2 : b.h1 + 3;
+  MoveTo(x, b.v2 - 3);
+  DrawText((Pointer)buf, i);
+  SetTextFace(0);
+  if (face & GF_UNDERLINE) { MoveTo(x, b.v2 - 2); LineTo(x + w, b.v2 - 2); }
 }
 
 static void DrawHeaders(void) {
-  Rect b; gx_u32 r; gx_u16 c; char t[8];
+  Rect b; int r, c; char t[8];
   for (c = 0; c < NCOLS; c++) {
-    b.v1 = TOP_Y; b.v2 = TOP_Y + HDR_H + 1; b.h1 = HDR_W + (int)c * COL_W; b.h2 = b.h1 + COL_W + 1;
+    b.v1 = TOP_Y; b.v2 = TOP_Y + HDR_H + 1; b.h1 = colX[c]; b.h2 = colX[c + 1] + 1;
     FrameRect(&b);
     t[0] = (char)('A' + c); t[1] = 0;
-    MoveTo(b.h1 + COL_W / 2 - 3, b.v2 - 3); DrawText((Pointer)t, 1);
+    MoveTo((b.h1 + b.h2) / 2 - 3, b.v2 - 3); DrawText((Pointer)t, 1);
   }
   for (r = 0; r < NROWS; r++) {
     int n;
-    b.v1 = TOP_Y + HDR_H + (int)r * ROW_H; b.v2 = b.v1 + ROW_H + 1; b.h1 = 0; b.h2 = HDR_W + 1;
+    b.v1 = rowY[r]; b.v2 = rowY[r + 1] + 1; b.h1 = 0; b.h2 = HDR_W + 1;
     FrameRect(&b);
-    n = sprintf(t, "%lu", (unsigned long)(r + 1));
+    n = sprintf(t, "%d", r + 1);
     MoveTo(HDR_W - 4 - n * 6, b.v2 - 3); DrawText((Pointer)t, n);
   }
 }
 
 static void InvertSelection(void) {
   Rect b;
-  CellRect(selR, selC, &b);
-  b.v1++; b.h1++; b.v2--; b.h2--;
+  b.v1 = rowY[(int)R1()] + 1; b.v2 = rowY[(int)R2() + 1];
+  b.h1 = colX[C1()] + 1;      b.h2 = colX[C2() + 1];
   InvertRect(&b);
   selShown = !selShown;
 }
@@ -213,7 +278,7 @@ static void DrawBar(const Rect *vis) {
 }
 
 static void DrawContents(void) {
-  Rect r; gx_u32 i; gx_u16 j;
+  Rect r; int i, j;
   GetPortRect(&r);
   EraseRect(&r);
   selShown = 0;
@@ -222,11 +287,11 @@ static void DrawContents(void) {
     { const char *m = message ? message : "No grid open."; DrawText((Pointer)m, (int)strlen(m)); }
     return;
   }
+  Layout();
   DrawHeaders();
   for (i = 0; i < NROWS; i++) {
-    gx_gcell *first = NULL; (void)first;
-    if (TOP_Y + HDR_H + (int)(i + 1) * ROW_H < r.v1 || TOP_Y + HDR_H + (int)i * ROW_H > r.v2) continue;
-    for (j = 0; j < NCOLS; j++) DrawCell(i, j);
+    if (rowY[i + 1] < r.v1 || rowY[i] > r.v2) continue;
+    for (j = 0; j < NCOLS; j++) if (colX[j + 1] >= r.h1 && colX[j] <= r.h2) DrawCell((gx_u32)i, (gx_u16)j);
   }
   DrawBar(&r);
   if (!editing) InvertSelection();
@@ -259,54 +324,81 @@ static void EnsureSelVisible(void) {
   if (nx != vis.h1 || ny != vis.v1) SetContentOrigin(nx, ny, docWindow);
 }
 
-static void SelectCell(gx_u32 r, gx_u16 c) {
+static void Select(gx_u32 r, gx_u16 c, int extend) {
   if (!grid) return;
   if (r >= NROWS) r = NROWS - 1;
   if (c >= NCOLS) c = NCOLS - 1;
   if (editing) { editing = 0; entryLen = 0; entry[0] = 0; }
   SelHide();
   selR = r; selC = c;
+  if (!extend) { ancR = r; ancC = c; }
   StartDrawing(docWindow);
   EnsureSelVisible();
   RedrawAll();
 }
 
+static void SelectCell(gx_u32 r, gx_u16 c) { Select(r, c, 0); }
+
 /* ---- editing -------------------------------------------------------------------------------- */
+
+static void Changed(void) {
+  gx_grid_recalc(grid);
+  dirty = 1; editing = 0; entryLen = 0; entry[0] = 0;
+  Layout();
+  if (docWindow) SetDataSize(DataW(), DataH(), docWindow);
+  RedrawAll();
+}
 
 static void Commit(void) {
   entry[entryLen] = 0;
-  if (gx_grid_set_input(grid, sheet, selR, selC, entry) == 0) gx_grid_recalc(grid);
+  if (gx_grid_set_input(grid, sheet, selR, selC, entry) == 0) dirty = 1;
   else SysBeep();
+  gx_grid_recalc(grid);
   editing = 0; entryLen = 0; entry[0] = 0;
   RedrawAll();
 }
 
 static void BeginEdit(int fromCell) {
   if (editing) return;
+  ancR = selR; ancC = selC;
   editing = 1; entryLen = 0; entry[0] = 0;
   if (fromCell) entryLen = EditText(selR, selC, entry, ENTRY_MAX);
   SelHide();
-  RefreshBar();
-}
-
-static void ClearCell(void) {
-  if (!grid) return;
-  gx_sheet_clear(sheet, selR, selC);
-  gx_grid_recalc(grid);
-  editing = 0; entryLen = 0;
   RedrawAll();
 }
 
-static void DoCopy(void) {
-  char buf[ENTRY_MAX + 2]; int n;
+static void ClearSelection(void) {
+  gx_u32 r; gx_u16 c;
   if (!grid) return;
-  n = EditText(selR, selC, buf, ENTRY_MAX);
+  for (r = R1(); r <= R2(); r++) for (c = C1(); c <= C2(); c++) {
+    gx_gcell *cell = gx_sheet_cell(sheet, r, c);
+    if (!cell) continue;
+    if (cell->xf) gx_grid_set_string(grid, sheet, r, c, ""), gx_sheet_cell(sheet, r, c)->type = GC_BLANK;   /* keep the format */
+    else gx_sheet_clear(sheet, r, c);
+  }
+  Changed();
+}
+
+/* The selection as tab-separated lines. Returns 0 if it does not fit. */
+static int DoCopy(void) {
+  gx_u32 r; gx_u16 c; int n = 0;
+  if (!grid) return 0;
+  clipCols = C2() - C1() + 1; clipCells = 0;
+  for (r = R1(); r <= R2(); r++) for (c = C1(); c <= C2(); c++) {
+    if (n + ENTRY_MAX + 2 > CLIP_MAX) { SysBeep(); return 0; }
+    n += EditText(r, c, clip + n, ENTRY_MAX);
+    if (clipCells < CLIP_XF) { const gx_gcell *x = gx_sheet_cell(sheet, r, c); clipXf[clipCells++] = x ? x->xf : 0; }
+    if (c < C2()) clip[n++] = 9; else if (r < R2()) clip[n++] = 13;
+  }
+  clipLen = n; clipR = R1(); clipC = C1();
   ZeroScrap();
-  PutScrap((LongWord)n, 0, (Pointer)buf);
+  PutScrap((LongWord)n, 0, (Pointer)clip);
+  return 1;
 }
 
 static void DoPaste(void) {
-  LongWord size; Handle h; char *src; int n = 0; LongWord i;
+  LongWord size, i; Handle h; char *src; char one[ENTRY_MAX + 2]; int n = 0, own;
+  gx_u32 r; gx_u16 c;
   if (!grid) return;
   size = GetScrapSize(0);
   if (size == 0 || size > 0x7FFFL) return;
@@ -314,21 +406,113 @@ static void DoPaste(void) {
   if (!h) return;
   HLock(h);
   src = (char *)*h;
-  entry[0] = 0;
-  for (i = 0; i < size && n < ENTRY_MAX; i++) {
-    unsigned char ch = (unsigned char)src[i];
-    if (ch == 0x0D || ch == 0x0A) break;           /* a cell holds one line */
-    if (ch >= 32 && ch < 127) entry[n++] = (char)ch;
+  own = clipLen >= 0 && size == (LongWord)clipLen && !memcmp(src, clip, (size_t)clipLen);
+  r = R1(); c = C1();
+  for (i = 0; i <= size; i++) {
+    unsigned char ch = i < size ? (unsigned char)src[i] : 13;
+    if (ch == 9 || ch == 13 || ch == 10) {
+      one[n] = 0;
+      if (c < NCOLS && r < NROWS) {
+        gx_grid_set_input(grid, sheet, r, c, one);
+        if (own) {
+          gx_gcell *x = gx_sheet_cell(sheet, r, c);
+          long k = (long)(r - R1()) * clipCols + (c - C1());
+          if (k < clipCells && clipXf[k]) { x = gx_sheet_touch(sheet, r, c); if (x) x->xf = clipXf[k]; }
+          gx_grid_move_refs(grid, x, (long)R1() - (long)clipR, (long)C1() - (long)clipC);
+        }
+      }
+      n = 0;
+      if (ch == 9) c++;
+      else { c = C1(); r++; if (i + 1 == size) break; }
+    } else if (ch >= 32 && ch < 127 && n < ENTRY_MAX) one[n++] = (char)ch;
   }
   HUnlock(h);
-  entryLen = n; entry[n] = 0;
-  Commit();
+  Changed();
 }
 
-static void DoCut(void) { DoCopy(); ClearCell(); }
+static void DoCut(void) { if (DoCopy()) ClearSelection(); }
+
+static void DoFill(int right) {
+  gx_u32 r; gx_u16 c;
+  if (!grid) return;
+  for (r = R1(); r <= R2(); r++) for (c = C1(); c <= C2(); c++) {
+    if (right) { if (c > C1()) gx_grid_copy_cell(grid, sheet, r, C1(), r, c); }
+    else if (r > R1()) gx_grid_copy_cell(grid, sheet, R1(), c, r, c);
+  }
+  Changed();
+}
+
+static void Restyle(int what, gx_u32 value) {
+  if (!grid) return;
+  if (gx_grid_restyle(grid, sheet, R1(), C1(), R2(), C2(), what, value) != 0) SysBeep();
+  Changed();
+}
+
+static void SetFormat(const char *code) {
+  int f;
+  if (!grid) return;
+  f = gx_grid_fmt_add(grid, code);
+  if (f >= 0) Restyle(GX_XF_NUMFMT, (gx_u32)f);
+}
+
+static void Decimals(int delta) {
+  const gx_gcell *cell; char code[48];
+  if (!grid) return;
+  cell = gx_sheet_cell(sheet, selR, selC);
+  gx_numfmt_decimals(cell ? grid->fmts[grid->xfs[cell->xf].numfmt] : "General", delta, code, sizeof code);
+  if (code[0]) SetFormat(code);
+}
+
+static void Shift(int columns, long sign) {
+  gx_u32 at = columns ? (gx_u32)C1() : R1(), count = columns ? (gx_u32)(C2() - C1()) + 1 : R2() - R1() + 1;
+  if (!grid) return;
+  if (gx_grid_shift(grid, sheet, columns, at, sign * (long)count) != 0) SysBeep();
+  Changed();
+}
+
+static void Resize(int columns, int delta) {
+  int i, px;
+  if (!grid) return;
+  if (columns) {
+    for (i = C1(); i <= C2(); i++) {
+      px = ColW(i) + delta; if (px < 16) px = 16; if (px > 240) px = 240;
+      sheet->colw[i] = (gx_u16)(px * 8);
+    }
+  } else {
+    int last = (int)R2();
+    if ((gx_u32)last >= sheet->nrowh) {
+      gx_u16 *np = (gx_u16 *)gx_realloc(sheet->rowh, (gx_u32)(last + 1) * 2u);
+      if (!np) { SysBeep(); return; }
+      memset(np + sheet->nrowh, 0, (size_t)((gx_u32)(last + 1) - sheet->nrowh) * 2);
+      sheet->rowh = np; sheet->nrowh = (gx_u32)(last + 1);
+    }
+    for (i = (int)R1(); i <= last; i++) {
+      px = RowH(i) + delta; if (px < 12) px = 12; if (px > 40) px = 40;
+      sheet->rowh[i] = (gx_u16)(px * 8);
+    }
+  }
+  Changed();
+}
+
+/* =SUM over the numbers directly above the active cell, else to its left. */
+static void AutoSum(void) {
+  long r, c; char text[24]; int up;
+  if (!grid) return;
+  for (r = (long)selR - 1; r >= 0 && IsNumeric(gx_sheet_cell(sheet, (gx_u32)r, selC)); r--) ;
+  up = r < (long)selR - 1;
+  if (up) sprintf(text, "=SUM(%c%ld:%c%ld)", 'A' + selC, r + 2, 'A' + selC, (long)selR);
+  else {
+    for (c = (long)selC - 1; c >= 0 && IsNumeric(gx_sheet_cell(sheet, selR, (gx_u16)c)); c--) ;
+    if (c == (long)selC - 1) { SysBeep(); return; }
+    sprintf(text, "=SUM(%c%lu:%c%lu)", (int)('A' + c + 1), (unsigned long)selR + 1, 'A' + selC - 1, (unsigned long)selR + 1);
+  }
+  ancR = selR; ancC = selC;
+  gx_grid_set_input(grid, sheet, selR, selC, text);
+  Changed();
+}
 
 static void TypeKey(int c, unsigned mods) {
-  (void)mods;
+  int ext = (mods & 0x0200) != 0;                  /* Shift */
   if (!grid || message) return;
   if (editing) {
     if (c == 0x0D) { Commit(); SelectCell(selR + 1, selC); return; }
@@ -339,30 +523,30 @@ static void TypeKey(int c, unsigned mods) {
     return;
   }
   switch (c) {
-    case 0x08: if (selC > 0) SelectCell(selR, selC - 1); return;
-    case 0x15: SelectCell(selR, selC + 1); return;
-    case 0x0B: if (selR > 0) SelectCell(selR - 1, selC); return;
-    case 0x0A: SelectCell(selR + 1, selC); return;
+    case 0x08: if (selC > 0) Select(selR, selC - 1, ext); return;
+    case 0x15: Select(selR, selC + 1, ext); return;
+    case 0x0B: if (selR > 0) Select(selR - 1, selC, ext); return;
+    case 0x0A: Select(selR + 1, selC, ext); return;
     case 0x09: SelectCell(selR, selC + 1); return;
     case 0x0D: BeginEdit(1); return;               /* Return: edit the current contents */
-    case 0x7F: case 0x06: ClearCell(); return;
+    case 0x7F: case 0x06: ClearSelection(); return;
     default: break;
   }
   if (c >= 32 && c < 127) { BeginEdit(0); TypeKey(c, 0); }     /* typing starts a fresh entry */
 }
 
 static void ClickInContent(void) {
-  Point p; gx_u32 r; gx_u16 c;
+  Point p; int r, c;
   if (!grid || message) return;
   p = lastEvent.where;
   StartDrawing(docWindow);
   GlobalToLocal(&p);
   if (p.h < HDR_W || p.v < TOP_Y + HDR_H) return;
-  c = (gx_u16)((p.h - HDR_W) / COL_W);
-  r = (gx_u32)((p.v - (TOP_Y + HDR_H)) / ROW_H);
+  for (c = 0; c < NCOLS && p.h >= colX[c + 1]; c++) ;
+  for (r = 0; r < NROWS && p.v >= rowY[r + 1]; r++) ;
   if (c >= NCOLS || r >= NROWS) return;
   if (editing) Commit();
-  SelectCell(r, c);
+  Select((gx_u32)r, (gx_u16)c, (lastEvent.modifiers & 0x0200) != 0);
 }
 
 /* ---- files ---------------------------------------------------------------------------------- */
@@ -380,25 +564,90 @@ static int WriteTo(const char *path) {
   return n == want;
 }
 
-static void SaveAs(void) {
+static int SaveAs(void) {
   static SFReplyRec reply;
   static char prompt[] = "\pSave GSX-Grids file as:";
   static char defname[] = "\pUntitled";
   char path[130]; int n;
-  if (!grid) return;
+  if (!grid) return 0;
   SFPutFile(100, 50, (Pointer)prompt, (Pointer)defname, 15, &reply);
-  if (!reply.good) return;
+  if (!reply.good) return 0;
   n = (unsigned char)reply.fullPathname[0];
   memcpy(path, reply.fullPathname + 1, (size_t)n);
   path[n] = 0;
-  if (WriteTo(path)) { strncpy(curPath, path, sizeof curPath - 1); curPath[sizeof curPath - 1] = 0; curIsSample = 0; }
-  else SysBeep();
+  if (WriteTo(path)) { strncpy(curPath, path, sizeof curPath - 1); curPath[sizeof curPath - 1] = 0; curIsSample = 0; dirty = 0; return 1; }
+  SysBeep();
+  return 0;
 }
 
-static void DoSave(void) {
-  if (!grid) return;
-  if (curIsSample || curPath[0] == 0) { SaveAs(); return; }
-  if (!WriteTo(curPath)) SysBeep();
+static int DoSave(void) {
+  if (!grid) return 1;
+  if (curIsSample || curPath[0] == 0) return SaveAs();
+  if (!WriteTo(curPath)) { SysBeep(); return 0; }
+  dirty = 0;
+  return 1;
+}
+
+static const int askX0[3] = { 14, 104, 224 }, askX1[3] = { 94, 214, 304 };
+
+static void AskContents(void) {
+  Rect r; int i, k, w; const char *t;
+  MoveTo(14, 20);
+  DrawText((Pointer)askMsg, (int)strlen(askMsg));
+  for (i = 0; i < 3; i++) {
+    SetRect(&r, askX0[i], 40, askX1[i], 60);
+    EraseRect(&r); FrameRect(&r);
+    if (i == 0) { InsetRect(&r, -2, -2); FrameRect(&r); }      /* default button: Return */
+    t = askLabel[i]; w = 0;
+    for (k = 0; t[k]; k++) w += CharWidth(t[k]);
+    MoveTo(askX0[i] + (askX1[i] - askX0[i] - w) / 2, 54);
+    DrawText((Pointer)t, (int)strlen(t));
+  }
+}
+
+static int AskSave(void) {                 /* 1 = Save, 2 = Don't Save, 0 = Cancel */
+  static ParamList wp; static char title[] = "\pGSX-Grids";
+  int result = -1, i;
+  memset(&wp, 0, sizeof wp);
+  wp.paramLength = 78;
+  wp.wFrameBits  = 0xC0E4;
+  wp.wTitle      = (Pointer)title;
+  wp.wDataH = 70; wp.wDataW = 320; wp.wMaxH = 70; wp.wMaxW = 320;
+  wp.wPosition.v1 = 60; wp.wPosition.h1 = 150; wp.wPosition.v2 = 138; wp.wPosition.h2 = 480;
+  wp.wPlane = (GrafPortPtr)topMost;
+  askWin = NewWindow(&wp);
+  if (!askWin) return 0;
+  SetContentDraw((VoidProcPtr)AskContents, askWin);
+  StartDrawing(askWin); AskContents();
+  while (result < 0) {
+    int ev = TaskMaster(0x076E, &lastEvent);
+    if (FrontWindow() != askWin) SelectWindow(askWin);
+    if (ev == wInGoAway) result = 0;
+    else if (ev == wInSpecial || ev == wInMenuBar) HiliteMenu(0, (int)(lastEvent.wmTaskData >> 16));
+    else if (ev == keyDownEvt) {
+      int c = (int)(lastEvent.message & 0xFF);
+      if (c >= 'A' && c <= 'Z') c += 32;
+      if (c == 0x0D || c == 's') result = 1;
+      else if (c == 'd' || c == 'n') result = 2;
+      else if (c == 0x1B || c == 'c' || c == '.') result = 0;
+    } else if (ev == wInContent) {
+      Point p = lastEvent.where;
+      StartDrawing(askWin); GlobalToLocal(&p);
+      if (p.v >= 40 && p.v < 60) for (i = 0; i < 3; i++) if (p.h >= askX0[i] && p.h < askX1[i]) result = (i == 0) ? 1 : (i == 1 ? 2 : 0);
+    }
+  }
+  CloseWindow(askWin); askWin = NULL;
+  if (docWindow) StartDrawing(docWindow);
+  return result;
+}
+
+/* Is it safe to drop the current sheet? */
+static int MayDiscard(void) {
+  int a;
+  if (editing) Commit();
+  if (!grid || !dirty) return 1;
+  a = AskSave();
+  return a == 1 ? DoSave() : a == 2;
 }
 
 static int OpenWithDialog(void) {
@@ -419,6 +668,7 @@ static int OpenWithDialog(void) {
 static void OpenDocWindow(void) {
   static ParamList wp;
   if (docWindow) return;
+  Layout();
   memset(&wp, 0, sizeof wp);
   wp.paramLength = 78;
   wp.wFrameBits  = 0xDDE4;             /* title, close, zoom, grow, both scroll bars, movable */
@@ -447,18 +697,48 @@ static void ShowGrid(void) {
 }
 
 static void InitMenus(void) {
+  InsertMenu(NewMenu(">> Sheet \\N5\r"
+                     "--Insert Rows\\N300\r"
+                     "--Insert Columns\\N301\r"
+                     "--Delete Rows\\N302\r"
+                     "--Delete Columns\\N303V\r"
+                     "--Wider Column\\N304*]}\r"
+                     "--Narrower Column\\N305*[{\r"
+                     "--Taller Row\\N306\r"
+                     "--Shorter Row\\N307V\r"
+                     "--AutoSum\\N308*==\r"
+                     ".\r"), 0);
+  InsertMenu(NewMenu(">> Format \\N4\r"
+                     "--Bold\\N270*Bb\r"
+                     "--Italic\\N271*Ii\r"
+                     "--Underline\\N272*Uu\r"
+                     "--Align General\\N273\r"
+                     "--Align Left\\N274\r"
+                     "--Align Center\\N275\r"
+                     "--Align Right\\N276V\r"
+                     "--General\\N280\r"
+                     "--Number\\N281\r"
+                     "--Comma\\N282\r"
+                     "--Currency\\N283\r"
+                     "--Percent\\N284\r"
+                     "--More Decimals\\N285\r"
+                     "--Fewer Decimals\\N286\r"
+                     ".\r"), 0);
   InsertMenu(NewMenu(">> Edit \\N3\r"
                      "--Cut\\N251*Xx\r"
                      "--Copy\\N252*Cc\r"
                      "--Paste\\N253*Vv\r"
-                     "--Clear\\N254\r"
+                     "--Clear\\N254V\r"
+                     "--Fill Down\\N260*Dd\r"
+                     "--Fill Right\\N264*Rr\r"
                      ".\r"), 0);
   InsertMenu(NewMenu(">>  File \\N2\r"
+                     "--New\\N263*Nn\r"
                      "--Open...\\N259*Oo\r"
                      "--Open Sample\\N258\r"
                      "--Save\\N261*Ss\r"
                      "--Save As...\\N262\r"
-                     "--Close\\N255V\r"
+                     "--Close\\N255V*Ww\r"
                      "--Quit\\N256*Qq\r"
                      ".\r"), 0);
   InsertMenu(NewMenu(">>@\\XN1\r"
@@ -469,27 +749,67 @@ static void InitMenus(void) {
   DrawMenuBar();
 }
 
+static void NewSheet(void) {
+  FreeGrid();
+  message = NULL;
+  grid = gx_grid_new();
+  if (!grid) { message = "Out of memory."; return; }
+  sheet = grid->sheets[0];
+}
+
+static void CloseDoc(void) {
+  if (!MayDiscard()) return;
+  FreeGrid();
+  CloseDocWindow();
+}
+
 static void HandleMenu(int item) {
+  int menu = (int)(lastEvent.wmTaskData >> 16);      /* AskSave runs its own event loop: copy first */
   switch (item) {
-    case file_Open:    LoadGrid(SAMPLE_PATH); ShowGrid(); break;
-    case file_OpenDlg: if (OpenWithDialog()) ShowGrid(); break;
+    case file_New:     if (MayDiscard()) { NewSheet(); ShowGrid(); } break;
+    case file_Open:    if (MayDiscard()) { LoadGrid(SAMPLE_PATH); ShowGrid(); } break;
+    case file_OpenDlg: if (MayDiscard() && OpenWithDialog()) ShowGrid(); break;
     case 251: DoCut(); break;
     case 252: DoCopy(); break;
     case 253: DoPaste(); break;
-    case 254: ClearCell(); break;
+    case 254: ClearSelection(); break;
+    case 260: DoFill(0); break;
+    case 264: DoFill(1); break;
+    case 270: Restyle(GX_XF_FACE, GF_BOLD); break;
+    case 271: Restyle(GX_XF_FACE, GF_ITALIC); break;
+    case 272: Restyle(GX_XF_FACE, GF_UNDERLINE); break;
+    case 273: case 274: case 275: case 276: Restyle(GX_XF_HALIGN, (gx_u32)(item - 273)); break;
+    case 280: SetFormat("General"); break;
+    case 281: SetFormat("0.00"); break;
+    case 282: SetFormat("#,##0.00"); break;
+    case 283: SetFormat("$#,##0.00"); break;
+    case 284: SetFormat("0%"); break;
+    case 285: Decimals(1); break;
+    case 286: Decimals(-1); break;
+    case 300: Shift(0, 1L); break;
+    case 301: Shift(1, 1L); break;
+    case 302: Shift(0, -1L); break;
+    case 303: Shift(1, -1L); break;
+    case 304: Resize(1, 16); break;
+    case 305: Resize(1, -16); break;
+    case 306: Resize(0, 2); break;
+    case 307: Resize(0, -2); break;
+    case 308: AutoSum(); break;
     case file_Save:   DoSave(); break;
     case file_SaveAs: SaveAs(); break;
-    case file_Close:  CloseDocWindow(); break;
-    case file_Quit:   done = 1; break;
+    case file_Close:  CloseDoc(); break;
+    case file_Quit:   if (MayDiscard()) done = 1; break;
     case apple_About:
+      if (!MayDiscard()) break;
       FreeGrid();
-      message = "GSX-Grids 0.2 - part of the GSX Office Suite (MIT).";
+      message = "GSX-Grids 0.3 - part of the GSX Office Suite (MIT).";
+      CloseDocWindow();
       OpenDocWindow();
       if (docWindow) RedrawAll();
       break;
     default: break;
   }
-  HiliteMenu(0, (int)(lastEvent.wmTaskData >> 16));
+  HiliteMenu(0, menu);
 }
 
 int main(void) {
@@ -508,7 +828,7 @@ int main(void) {
     switch (event) {
       case wInSpecial:
       case wInMenuBar:  HandleMenu((int)lastEvent.wmTaskData); break;
-      case wInGoAway:   CloseDocWindow(); break;
+      case wInGoAway:   CloseDoc(); break;
       case wInContent:  ClickInContent(); break;
       case keyDownEvt:
       case autoKeyEvt:  TypeKey((int)(lastEvent.message & 0xFF), lastEvent.modifiers); break;

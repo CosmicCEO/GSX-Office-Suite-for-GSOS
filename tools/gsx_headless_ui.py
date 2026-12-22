@@ -50,6 +50,15 @@ def main():
         if a.app == "grid":
             m.click(133, 155); m.run(seconds=2); m.type("500\r"); m.run(seconds=3); shot(m, "2_b3")
             m.click(197, 131); m.run(seconds=2); m.type("=B2*2\r"); m.run(seconds=3); shot(m, "3_formula")
+            # editing (0.3): range by Shift+Down, styles, copy and paste of formulas, AutoSum, fill, formats
+            def down(shift=False):
+                if shift: m.key(0x38, down=True)
+                m.key(0x3D); m.key(0x38, down=False) if shift else None; m.run(seconds=1)
+            m.click(133, 131); m.run(seconds=2); down(True); down(True); m.hotkey("b", apple=True); m.run(seconds=3); shot(m, "3b_bold_range")
+            m.hotkey("c", apple=True); m.run(seconds=2); m.click(261, 131); m.run(seconds=2); m.hotkey("v", apple=True); m.run(seconds=4); shot(m, "3c_pasted")
+            m.click(133, 203); m.run(seconds=2); m.hotkey("=", apple=True); m.run(seconds=4); shot(m, "3d_autosum")
+            m.click(325, 131); m.run(seconds=2); m.type("7\r"); m.run(seconds=2); m.click(325, 131); m.run(seconds=2); down(True); down(True)
+            m.hotkey("d", apple=True); m.run(seconds=4); shot(m, "3e_fill_down")
             m.hotkey("s", apple=True); m.run(seconds=5); shot(m, "4_save_dialog")
             m.type("RT1\r"); m.run(seconds=6)                       # Save As ... RT1
             m.hotkey("o", apple=True); m.run(seconds=5); shot(m, "5_open_dialog")

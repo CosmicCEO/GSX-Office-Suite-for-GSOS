@@ -36,7 +36,7 @@ Core files: `gsx_base`, `gsx_story`, `gsx_common`, `gsx_word`, `gsx_layout`, `gs
 
 ## Open items (carry forward)
 
-- 0.2 is tagged `v0.2`. Of 0.3, function set A is done (`core/gsx_func.c`, device `tgrid.exe` 454/0); the rest of 0.3 (Write styles, find and replace, justify, indent, spacing; Grids editing) and 0.4 to 0.7 are open. Releases as in `docs/feature-plan.md`. Carried from 0.2: the on-device command registry is not built; Shift-Return line break is not wired; caret blink is not verified from screenshots.
+- 0.2 is tagged `v0.2`. Of 0.3, function set A (`core/gsx_func.c`) and Grids editing (`core/gsx_edit.c`, `platform/gsxgrid.c`) are done; the Write half of 0.3 (style palette, find and replace, justify, indent, spacing, plain-text paste) and 0.4 to 0.7 are open. Releases as in `docs/feature-plan.md`. Carried from 0.2: the on-device command registry is not built; Shift-Return line break is not wired; caret blink is not verified from screenshots.
 - Reflow on window resize (width fixed at 600 px).
 - Real-hardware run; Memory Manager measurements; speed.
 - Independent mount of the ProDOS image.

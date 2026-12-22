@@ -91,3 +91,9 @@ Seen in `view_10_ask_on_quit` (Apple-Q at the prompt): the menu bar title area i
 
 **L-045 · `[emu]` · A local named like a typedef breaks ORCA/C.**
 Moving the evaluator types `V` and `E` into a shared header made `static const char *E[]` in `gsx_grid.c` fail with `':' expected`. Host compilers accept the shadowing. Fix: long, prefixed type names (`gx_val`, `gx_ectx`).
+
+**L-046 · `[emu]` · Copying a cell's shown text turns numbers into strings.**
+Copy and the entry bar used the formatted value (`1,200.00`), which does not parse back as a number, so pasting or re-entering it silently changed the type. Fix: edit and copy the unformatted value. A number that does not fit its cell is drawn as `####`, never cut off.
+
+**L-047 · `[emu]` · Recursive cell evaluation overflows the 65816 stack.**
+Each reference to a not-yet-calculated formula cost a 2.7 KB value array plus frames, on a 4 KB stack: `tgrid.exe` died with `Detected trashed memory` ($0682) while every host run passed. It passed once by luck when run in the same shell session as the build. Fix: value stack on the heap, and cells calculated from a heap work list in dependency order. Run each suite in a fresh session before trusting it.

@@ -118,6 +118,69 @@ static void test_func_set_a(void) {
   FX("ROUNDUP(1,1E+300)", "1"); FX("LEFT(\"ab\",1E+120)", "ab");
   gx_grid_free(G);
 }
+static const char *src_of(const char *ref) {
+  static char out[120]; gx_u32 r = 0; gx_u16 c = 0; gx_gcell *x; gx_wbuf w;
+  out[0] = 0; gx_grid_parse_ref(ref, &r, &c); x = gx_sheet_cell(G->sheets[0], r, c);
+  if (!x || x->type != GC_FORMULA) return out;
+  gx_wb_init(&w); gx_grid_formula_text(G, x, &w);
+  if (w.len < sizeof out) { memcpy(out, w.p, w.len); out[w.len] = 0; }
+  gx_wb_free(&w); return out;
+}
+static void test_edit_ops(void) {
+  gx_sheet *sh; gx_wbuf w; gx_grid *back = NULL;
+  G = gx_grid_new(); sh = G->sheets[0];
+  IN("A1", "1"); IN("A2", "2"); IN("A3", "3"); IN("B1", "=SUM(A1:A3)"); IN("B2", "=A2*10"); IN("B3", "=$A$3+A3");
+  CHECK(gx_grid_shift(G, sh, 0, 1, 2) == GX_OK);              /* two rows before row 2 */
+  CHECK(!strcmp(src_of("B1"), "SUM(A1:A5)")); CHECK(!strcmp(src_of("B4"), "A4*10")); CHECK(!strcmp(src_of("B5"), "$A$5+A5"));
+  CHECK(!strcmp(disp("B1"), "6")); CHECK(!gx_sheet_cell(sh, 1, 0));
+  CHECK(gx_grid_shift(G, sh, 0, 1, -3) == GX_OK);             /* delete rows 2..4: the two new ones and the old row 2 */
+  CHECK(!strcmp(src_of("B1"), "SUM(A1:A2)")); CHECK(!strcmp(src_of("B2"), "$A$2+A2")); CHECK(!strcmp(disp("B1"), "4"));
+  IN("C1", "=A2"); CHECK(gx_grid_shift(G, sh, 0, 1, -1) == GX_OK);
+  CHECK(!strcmp(src_of("C1"), "#REF!")); CHECK(!strcmp(disp("C1"), "#REF!")); CHECK(!strcmp(src_of("B1"), "SUM(A1:A1)"));
+  gx_grid_free(G);
+  G = gx_grid_new(); sh = G->sheets[0];
+  IN("A1", "5"); IN("B1", "=A1*2"); sh->colw[1] = 90;
+  CHECK(gx_grid_shift(G, sh, 1, 0, 1) == GX_OK);              /* a column before A */
+  CHECK(!strcmp(src_of("C1"), "B1*2")); CHECK(sh->colw[2] == 90 && sh->colw[1] == 0); CHECK(!strcmp(disp("C1"), "10"));
+  CHECK(gx_grid_shift(G, sh, 1, 0, -1) == GX_OK); CHECK(!strcmp(src_of("B1"), "A1*2"));
+  /* copy moves relative references only */
+  IN("A2", "7"); IN("B1", "=A1+$A$1");
+  CHECK(gx_grid_copy_cell(G, sh, 0, 1, 1, 1) == GX_OK); gx_grid_recalc(G);
+  CHECK(!strcmp(src_of("B2"), "A2+$A$1")); CHECK(!strcmp(disp("B2"), "12"));
+  CHECK(gx_grid_copy_cell(G, sh, 0, 1, 0, 0) == GX_OK);       /* A1-relative reference leaves the sheet */
+  CHECK(!strcmp(src_of("A1"), "#REF!+$A$1"));
+  CHECK(gx_grid_copy_cell(G, sh, 5, 5, 1, 1) == GX_OK); CHECK(!gx_sheet_cell(sh, 1, 1));   /* copying an empty cell clears */
+  /* styles */
+  IN("D1", "0.5"); IN("D2", "1234.5");
+  CHECK(gx_grid_restyle(G, sh, 0, 3, 1, 3, GX_XF_NUMFMT, (gx_u32)gx_grid_fmt_add(G, "#,##0.00")) == GX_OK);
+  CHECK(!strcmp(disp("D2"), "1,234.50"));
+  CHECK(gx_grid_restyle(G, sh, 0, 3, 1, 3, GX_XF_FACE, 1) == GX_OK); CHECK(G->xfs[gx_sheet_cell(sh, 0, 3)->xf].face == 1);
+  CHECK(gx_grid_restyle(G, sh, 0, 3, 0, 3, GX_XF_HALIGN, 2) == GX_OK);
+  gx_wb_init(&w); CHECK(!gx_grid_save(G, &w)); CHECK(!gx_grid_load(w.p, w.len, &back));
+  if (back) { gx_gcell *x = gx_sheet_cell(back->sheets[0], 0, 3); CHECK(x && back->xfs[x->xf].halign == 2 && back->xfs[x->xf].face == 1); gx_grid_free(back); }
+  gx_wb_free(&w); gx_grid_free(G);
+}
+static void DEC(const char *in, int d, const char *want) { char out[40]; gx_numfmt_decimals(in, d, out, sizeof out); CHECK(!strcmp(out, want)); }
+/* A1 = A2+1 = ... : every reference is to a cell not yet calculated */
+static void chain(int len, const char *want) {
+  int i; char ref[8], f[12];
+  G = gx_grid_new();
+  for (i = 1; i < len; i++) { sprintf(ref, "A%d", i); sprintf(f, "=A%d+1", i + 1); IN(ref, f); }
+  sprintf(ref, "A%d", len); IN(ref, "1");
+  gx_grid_recalc(G); CHECK(!strcmp(disp("A1"), want));
+  gx_grid_free(G);
+}
+static void test_chain(void) {
+  chain(30, "30"); chain(300, "300");
+  G = gx_grid_new();                                     /* circles stay errors, through a range too */
+  IN("A1", "=B1+1"); IN("B1", "=SUM(A1:A3)"); IN("C1", "=C1"); IN("D1", "=2");
+  gx_grid_recalc(G); CHECK(!strcmp(disp("A1"), "#VALUE!")); CHECK(!strcmp(disp("B1"), "#VALUE!")); CHECK(!strcmp(disp("C1"), "#VALUE!")); CHECK(!strcmp(disp("D1"), "2"));
+  gx_grid_free(G);
+}
+static void test_decimals(void) {
+  DEC("General", 1, "0.0"); DEC("General", -1, "0"); DEC("0.00", 1, "0.000"); DEC("#,##0.00", -1, "#,##0.0"); DEC("0.0%", -1, "0%");
+  DEC("$#,##0", 1, "$#,##0.0"); DEC("0", -1, "0");
+}
 static void test_numfmt(void) {
   CHECK(!strcmp(numf("General", 0.1 + 0.2), "0.3")); CHECK(!strcmp(numf("General", 1234567), "1234567")); CHECK(!strcmp(numf("General", -0.5), "-0.5"));
   CHECK(!strcmp(numf("0", 2.5), "3")); CHECK(!strcmp(numf("0", -2.5), "-3")); CHECK(!strcmp(numf("0.00", 1.005), "1.01")); CHECK(!strcmp(numf("0.00", 0.0), "0.00"));
@@ -189,4 +252,4 @@ static void test_hostile(void) {
   }
   gx_wb_free(&w); CHECK(1);
 }
-int main(void) { RUN(test_arith); RUN(test_func_set_a); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }
+int main(void) { RUN(test_arith); RUN(test_func_set_a); RUN(test_edit_ops); RUN(test_decimals); RUN(test_chain); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }

@@ -176,6 +176,7 @@ GRID (GROUP)
   NFMT   number formats: vu count, then count × lstr (spreadsheet-style format code, e.g. "#,##0.00")
   XFMT   cell formats: vu count, then per format: u8 fontIdx, vu sizeEighthPts, u8 face, col fg, col bg,
          u8 hAlign, u8 vAlign, vu numFmtIdx, u8 borders (4 × 2-bit weights)
+                hAlign: 0 general (numbers right, text left), 1 left, 2 centre, 3 right
   SHET   (GROUP, one per sheet)
          SHDR  oid, pstr name, vu usedRows, vu usedCols
          COLS  run-length column widths: vu runs, then runs × {vu count, u16 width}
