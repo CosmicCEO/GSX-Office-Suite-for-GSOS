@@ -16,19 +16,24 @@ typedef struct {
   gx_u32 oid; gx_u8 kind, role, fill, line, linew;
   gx_s16 x, y; gx_u16 w, h;
   gx_u32 ref;                  /* story oid (text) or image oid (preserved IMAG) */
+  gx_props p;                  /* BX_*; owned by the box */
 } gx_box;
 typedef struct { gx_u8 role; gx_s16 x, y; gx_u16 w, h; gx_u32 style_oid; } gx_ph;
 typedef struct { gx_u32 oid; gx_u8 bg; gx_box *boxes; gx_u32 nboxes; } gx_master;
-typedef struct { gx_u32 oid, master_oid; gx_ph *ph; gx_u32 nph; } gx_layout_def;
+#define GX_NAME_LEN 24
+typedef struct { gx_u32 oid, master_oid; gx_ph *ph; gx_u32 nph; char name[GX_NAME_LEN]; gx_box *boxes; gx_u32 nboxes; } gx_layout_def;  /* boxes: art on the layout */
 typedef struct { gx_u8 kind, advance, dir; gx_u16 duration_ms, delay_ms; } gx_trans;
 typedef struct {
   gx_u32 oid, layout_oid, notes_oid; gx_box *boxes; gx_u32 nboxes; gx_trans tran; gx_node *extras;
+  gx_props p;                  /* SL_* */
 } gx_slide;
 typedef struct {
   gx_common c; gx_u16 sw, sh;
   gx_master *masters; gx_u32 nmasters;
   gx_layout_def *layouts; gx_u32 nlayouts;
   gx_slide *slides; gx_u32 nslides;
+  gx_props p;                  /* DP_* */
+  gx_master nm, hm;            /* notes and handout masters */
 } gx_deck;
 
 gx_deck *gx_deck_new(void);                       /* 4:3 slide, one master, layouts: Title, Title+Body */
@@ -59,4 +64,87 @@ int  gx_deck_from_outline(gx_deck *d, const char *utf8, gx_u32 n);          /* "
 int  gx_deck_to_text(const gx_deck *d, gx_wbuf *w);                         /* slide titles/bodies/notes as UTF-8 */
 int  gx_deck_save(const gx_deck *d, gx_wbuf *out);
 int  gx_deck_load(const void *data, gx_u32 len, gx_deck **out);
+
+/* ---- 0.7: properties, layouts, masters, themes, arranging, sizes (gsx_deckx.c) ---- */
+enum { BX_VALIGN = 1, BX_ML, BX_MT, BX_MR, BX_MB, BX_NOWRAP, BX_AUTOFIT, BX_COLS, BX_LINK, BX_TABLE, BX_EFFECT };
+enum { SL_HIDDEN = 1, SL_HIDEBG, SL_BG, SL_NOCLICK };
+enum { DP_THEME = 1, DP_VARIANT, DP_COLORS, DP_FONTS, DP_EFFECT, DP_BGSTYLE, DP_BG, DP_SLOTS,
+       DP_TITLE = 16, DP_SUBJECT, DP_AUTHOR, DP_KEYWORDS, DP_COMMENTS, DP_PERPAGE };
+enum { GFILL_SOLID = 1, GFILL_GRADIENT = 2, GFILL_PATTERN = 3 };
+typedef struct { gx_u8 kind, c1, c2; } gx_bg;
+enum { GLK_SLIDE = 1, GLK_NEXT, GLK_PREV, GLK_FIRST, GLK_LAST, GLK_END, GLK_URL };
+enum { GR_TEXT = 7, GR_TABLEPH = 8, GR_THEMEART = 9 };  /* extra placeholder roles; art a theme put on the master */
+#define GX_SCHEME_SLOTS 8                              /* palette 0..7 follow the colour scheme: dark, light, accents */
+
+void gx_free_boxes(gx_box *b, gx_u32 n);
+int  gx_copy_box(gx_box *to, const gx_box *from);      /* plain copy plus its own props */
+const char *gx_deck_layout_name(const gx_deck *d, gx_u32 i);
+int  gx_deck_layout_index(const gx_deck *d, gx_u32 oid);
+int  gx_deck_insert_layout(gx_deck *d, const char *name);             /* a title-and-content layout at the end; its index */
+int  gx_deck_rename_layout(gx_deck *d, gx_u32 i, const char *name);
+int  gx_deck_delete_layout(gx_deck *d, gx_u32 i);                     /* refused while a slide uses it, or for the last one */
+int  gx_deck_reset_slide(gx_deck *d, gx_u32 i);                       /* placeholders back to the layout's places and looks */
+
+/* Master view: the slides are swapped for one editable page per master: slide master, each layout, notes master,
+ * handout master. Close writes the pages back and restores the slides. */
+typedef struct { gx_slide *slides; gx_u32 nslides; int open; } gx_mview;
+int  gx_deck_mv_open(gx_deck *d, gx_mview *mv);
+int  gx_deck_mv_close(gx_deck *d, gx_mview *mv);
+
+extern const char *const gx_theme_names[]; extern const char *const gx_colors_names[]; extern const char *const gx_fonts_names[];
+extern const char *const gx_effect_names[]; extern const char *const gx_bgstyle_names[]; extern const char *const gx_variant_names[];
+enum { GX_NTHEMES = 6, GX_NCOLORSETS = 7, GX_NFONTSETS = 5, GX_NEFFECTS = 3, GX_NBGSTYLES = 4, GX_NVARIANTS = 4 };
+int  gx_deck_theme(gx_deck *d, int i);
+int  gx_deck_variant(gx_deck *d, int i);
+int  gx_deck_colors(gx_deck *d, int i);
+int  gx_deck_fonts(gx_deck *d, int i);
+void gx_deck_effect(gx_deck *d, int i);
+void gx_deck_bg_style(gx_deck *d, int i);
+int  gx_deck_bg_get(const gx_deck *d, const gx_slide *s, gx_bg *bg);  /* what is behind a slide (NULL: the master) */
+void gx_deck_bg_set(gx_deck *d, gx_slide *s, const gx_bg *bg);        /* s NULL: every slide; bg NULL: follow the theme */
+
+/* mask: bit i of mask[i / 32] is box i. One box aligns to the slide. */
+enum { GAL_LEFT, GAL_CENTER, GAL_RIGHT, GAL_TOP, GAL_MIDDLE, GAL_BOTTOM, GAL_DIST_H, GAL_DIST_V };
+int  gx_deck_align(const gx_deck *d, gx_slide *s, const gx_u32 mask[2], int how);
+int  gx_deck_set_size(gx_deck *d, gx_u16 w, gx_u16 h);                /* boxes and placeholders scale with it */
+/* copy [off, off+n) of src, with its character formatting, into dst at at */
+int  gx_story_paste_from(gx_story *dst, gx_u32 at, const gx_story *src, gx_u32 off, gx_u32 n);
+
+/* internal to the deck files */
+int  gx_deck_put(gx_node *parent, const char *tag, gx_wbuf *w);
+void gx_deck_wboxes(gx_wbuf *w, const gx_box *b, gx_u32 n);
+int  gx_deck_rboxes(gx_rbuf *r, gx_box **out, gx_u32 *n);
+int  gx_deckx_save(const gx_deck *d, gx_node *deck_group);
+int  gx_deckx_save_slide(const gx_slide *s, gx_node *slide_group);
+int  gx_deckx_take(gx_deck *d, const gx_node *k);                      /* 1 taken, 0 not ours, < 0 error */
+int  gx_deckx_take_slide(gx_slide *s, const gx_node *k);
+void gx_deck_drop_box_story(gx_deck *d, gx_u32 oid);
+
+/* ---- 0.7: table boxes (gsx_dtable.c) ----
+ * The text stays a story (row per paragraph, tabs between cells); sizes, styles and cells sit in BX_TABLE. */
+#define GX_DT_ROWS 16
+#define GX_DT_COLS 10
+enum { GTO_HEADER = 1, GTO_TOTAL = 2, GTO_BANDROWS = 4, GTO_FIRSTCOL = 8, GTO_LASTCOL = 16, GTO_BANDCOLS = 32 };
+typedef struct { gx_u8 fill, borders, halign, valign, margin, cs, rs; } gx_dcell;   /* cs == 0: covered by a merge */
+typedef struct {
+  gx_u8 rows, cols, style, opts;
+  gx_u16 colw[GX_DT_COLS];              /* shares of the box width */
+  gx_u16 rowh[GX_DT_ROWS];              /* eighth-points; 0 = one line */
+  gx_dcell c[GX_DT_ROWS][GX_DT_COLS];
+} gx_dtab;
+extern const char *const gx_dt_style_names[];
+enum { GX_DT_NSTYLES = 5 };
+int  gx_dtab_get(const gx_deck *d, const gx_box *b, gx_dtab *t);
+int  gx_dtab_put(gx_box *b, const gx_dtab *t);
+void gx_dtab_text(const gx_story *s, int r, int c, gx_u32 *start, gx_u32 *end);   /* bytes of a cell */
+void gx_dtab_cell_at(const gx_story *s, gx_u32 off, int *r, int *c);
+int  gx_dtab_insert_row(gx_deck *d, gx_box *b, int at);
+int  gx_dtab_delete_row(gx_deck *d, gx_box *b, int at);
+int  gx_dtab_insert_col(gx_deck *d, gx_box *b, int at);
+int  gx_dtab_delete_col(gx_deck *d, gx_box *b, int at);
+int  gx_dtab_merge(gx_deck *d, gx_box *b, int r0, int c0, int r1, int c1);
+int  gx_dtab_split(gx_deck *d, gx_box *b, int r, int c, int rows);      /* side by side, or one above the other */
+void gx_dtab_distribute(gx_dtab *t, int rows, gx_u16 box_h);
+/* The look of a cell: fill slot (255 none) and whether its text is bold. */
+void gx_dtab_look(const gx_dtab *t, int r, int c, gx_u8 *fill, int *bold);
 #endif

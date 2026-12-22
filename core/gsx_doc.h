@@ -8,7 +8,10 @@ enum {
   GP_FONT = 1, GP_SIZE = 2, GP_FACE = 3, GP_COLOR = 4, GP_BG = 5,
   GP_ALIGN = 10, GP_INDENT_L = 11, GP_INDENT_R = 12, GP_INDENT_FIRST = 13,
   GP_SPACE_BEFORE = 14, GP_SPACE_AFTER = 15, GP_LINE_SPACING = 16, GP_TABS = 17,
-  GP_KEEP_NEXT = 18, GP_PAGE_BREAK_BEFORE = 19, GP_LIST = 20, GP_SECT = 21, GP_BORDER = 30, GP_SHADING = 32, GP_TBL_BAND = 33, GP_TBL_FLAGS = 34
+  GP_KEEP_NEXT = 18, GP_PAGE_BREAK_BEFORE = 19, GP_LIST = 20, GP_SECT = 21, GP_BORDER = 30, GP_SHADING = 32, GP_TBL_BAND = 33, GP_TBL_FLAGS = 34,
+  GP_CAPS = 40,      /* 1 all capitals, 2 small capitals */
+  GP_SPACING = 41,   /* signed eighth-points added after each character */
+  GP_LINK = 42       /* hyperlink: kind, then slide oid or text */
 };
 /* face bits = QuickDraw II text face bits */
 enum { GF_BOLD = 1, GF_ITALIC = 2, GF_UNDERLINE = 4, GF_OUTLINE = 8, GF_SHADOW = 16,
@@ -67,7 +70,7 @@ int  gx_story_undo(gx_story *s);
 int  gx_story_redo(gx_story *s);
 enum { GX_FIND_CASE = 1, GX_FIND_WORD = 2 };
 long gx_story_find(const gx_story *s, gx_u32 from, const char *what, gx_u32 n, int flags);    /* offset, or -1 */
-enum { GX_CASE_UPPER = 0, GX_CASE_LOWER = 1, GX_CASE_TITLE = 2 };
+enum { GX_CASE_UPPER = 0, GX_CASE_LOWER = 1, GX_CASE_TITLE = 2, GX_CASE_SENTENCE = 3, GX_CASE_TOGGLE = 4 };
 int  gx_story_change_case(gx_story *s, gx_u32 off, gx_u32 n, int mode);   /* A-Z only; formatting stays; one undo step */
 long gx_story_replace_all(gx_story *s, const char *what, gx_u32 n, const char *with, gx_u32 m, int flags);   /* count; one undo step */
 void gx_story_undo_join(gx_story *s);   /* make the last edit part of the one before it */
@@ -195,7 +198,8 @@ extern gx_u16 gx_layout_zoom;          /* percent; scales line heights (the meas
 #define GX_TABLE_NOBORDER 0x80u        /* in gx_table.flags */
 typedef gx_u16 (*gx_measure_fn)(void *ctx, gx_u8 font, gx_u16 size8, gx_u8 face, gx_u8 ch);  /* advance in eighth-points */
 typedef struct { gx_u8 font, face, align; gx_u16 size8; gx_s16 indent_l, indent_r, indent_first; gx_u16 space_before, space_after, line_pct;
-                 gx_u8 color, back, list, level; } gx_eff;                 /* color, back: palette index, 255 = none set */
+                 gx_u8 color, back, list, level;
+                 gx_u8 caps; signed char spacing; const gx_u8 *tabs; gx_u16 tabn; } gx_eff;   /* tabs: GP_TABS, 3 bytes a stop (position u16, GT_* kind) */                 /* color, back: palette index, 255 = none set */
 void gx_eff_par(const gx_common *c, const gx_story *s, gx_u32 off, gx_eff *e);   /* paragraph level (align, indents, spacing, and its dominant char attrs) */
 void gx_eff_char(const gx_common *c, const gx_story *s, gx_u32 off, gx_eff *e);  /* char attrs at off, on top of paragraph */
 
@@ -205,6 +209,11 @@ void gx_layout_free(gx_layout *l);
 /* Lay out a story into width (eighth-points). line.y is relative to the top of the line's page content area.
  * page_h = 0 means a single unbounded page. Tables (d may be NULL if none) are laid out as one block line per table.
  * line.justify is set for justified lines that are not the last line of their paragraph. */
+enum { GTAB_LEFT = 0, GTAB_CENTER = 1, GTAB_RIGHT = 2, GTAB_DECIMAL = 3 };
+/* Width of the tab at byte k of s, xnow eighth-points into its line. */
+gx_u16 gx_tab_advance(const gx_common *c, const gx_story *s, gx_u32 k, gx_u32 xnow, gx_measure_fn m, void *ctx);
+/* What is measured and drawn for ch under small or all capitals. */
+void gx_glyph_caps(gx_u8 caps, gx_u8 *ch, gx_u16 *size8);
 int  gx_layout_story(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx_u16 width, gx_u16 page_h, gx_measure_fn m, void *ctx, gx_layout *out);
 /* Row heights for a table at its stored column widths (rows entries). */
 int  gx_table_row_heights(const gx_common *c, const gx_wdoc *d, const gx_table *t, gx_measure_fn m, void *ctx, gx_u16 *rowh);

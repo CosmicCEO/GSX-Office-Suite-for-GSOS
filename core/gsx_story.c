@@ -527,6 +527,12 @@ int gx_story_change_case(gx_story *s, gx_u32 off, gx_u32 n, int mode) {
   for (i = off; i < off + n; i++) {
     gx_u8 c = fold(s->text[i]);
     if (c < 'a' || c > 'z') continue;
+    if (mode == GX_CASE_TOGGLE) { s->text[i] = s->text[i] == c ? (gx_u8)(c - 32) : c; continue; }
+    if (mode == GX_CASE_SENTENCE) {          /* a capital only for the first letter of a sentence or paragraph */
+      gx_u32 j = i;
+      while (j > 0 && (s->text[j - 1] == ' ' || s->text[j - 1] == '"')) j--;
+      if (!j || s->text[j - 1] == GM_CR || (j < i && (s->text[j - 1] == '.' || s->text[j - 1] == '!' || s->text[j - 1] == '?'))) c = (gx_u8)(c - 32);
+    }
     if (mode == GX_CASE_UPPER || (mode == GX_CASE_TITLE && (!i || !wordy(s->text[i - 1])))) c = (gx_u8)(c - 32);
     s->text[i] = c;
   }

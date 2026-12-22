@@ -6,7 +6,7 @@
 #define TAB_STOP 288u
 #define MAX_TABLE_DEPTH 4
 
-typedef struct { int has_font, has_size, has_face; gx_u8 font, face; gx_u16 size; } gx_ovr;
+typedef struct { int has_font, has_size, has_face, has_caps, has_spacing; gx_u8 font, face, caps; signed char spacing; gx_u16 size; } gx_ovr;
 
 static void apply_props(const gx_props *p, gx_eff *e, gx_ovr *o) {
   gx_u32 n; const gx_u8 *v;
@@ -15,7 +15,10 @@ static void apply_props(const gx_props *p, gx_eff *e, gx_ovr *o) {
   if ((v = gx_props_get(p, GP_FACE, &n)) && n >= 1) { e->face = v[0]; if (o) { o->has_face = 1; o->face = v[0]; } }
   if ((v = gx_props_get(p, GP_COLOR, &n)) && n >= 1) e->color = v[0];
   if ((v = gx_props_get(p, GP_BG, &n)) && n >= 1) e->back = v[0];
+  if ((v = gx_props_get(p, GP_CAPS, &n)) && n >= 1) { e->caps = v[0]; if (o) { o->has_caps = 1; o->caps = v[0]; } }
+  if ((v = gx_props_get(p, GP_SPACING, &n)) && n >= 1) { e->spacing = (signed char)v[0]; if (o) { o->has_spacing = 1; o->spacing = (signed char)v[0]; } }
   if (!o) {
+    if ((v = gx_props_get(p, GP_TABS, &n)) && n >= 3) { e->tabs = v; e->tabn = (gx_u16)(n / 3); }
     if ((v = gx_props_get(p, GP_ALIGN, &n)) && n >= 1) e->align = v[0];
     if ((v = gx_props_get(p, GP_LIST, &n)) && n >= 2) { e->list = v[0]; e->level = v[1] > 8 ? 8 : v[1]; }
     if ((v = gx_props_get(p, GP_INDENT_L, &n)) && n >= 2) e->indent_l = (gx_s16)(v[0] | (v[1] << 8));
@@ -54,6 +57,8 @@ void gx_eff_char(const gx_common *c, const gx_story *s, gx_u32 off, gx_eff *e) {
   if (o.has_font) e->font = o.font;
   if (o.has_size) e->size8 = o.size;
   if (o.has_face) e->face = o.face;
+  if (o.has_caps) e->caps = o.caps;
+  if (o.has_spacing) e->spacing = o.spacing;
   { gx_u32 n; const gx_u8 *v;
     if ((v = gx_props_get(&s->runs[r].props, GP_COLOR, &n)) && n >= 1) e->color = v[0];
     if ((v = gx_props_get(&s->runs[r].props, GP_BG, &n)) && n >= 1) e->back = v[0]; }
@@ -76,6 +81,35 @@ typedef struct {
 
 gx_u16 gx_layout_zoom = 100;
 
+void gx_glyph_caps(gx_u8 caps, gx_u8 *ch, gx_u16 *size8) {
+  if (!caps || *ch < 'a' || *ch > 'z') return;
+  *ch = (gx_u8)(*ch - 32);
+  if (caps == 2) *size8 = (gx_u16)(*size8 * 3u / 4u);
+}
+static gx_u16 plain_advance(const gx_common *c, const gx_story *s, gx_u32 k, gx_measure_fn m, void *ctx) {
+  gx_eff e; gx_u8 ch = s->text[k]; gx_u16 size, w;
+  if (ch < 32) return 0;
+  gx_eff_char(c, s, k, &e); size = e.size8; gx_glyph_caps(e.caps, &ch, &size);
+  w = m(ctx, e.font, size, e.face, ch);
+  return (gx_u16)((int)w + e.spacing > 0 ? (int)w + e.spacing : 0);
+}
+gx_u16 gx_tab_advance(const gx_common *c, const gx_story *s, gx_u32 k, gx_u32 xnow, gx_measure_fn m, void *ctx) {
+  gx_eff e; gx_u16 i;
+  gx_eff_par(c, s, k, &e);
+  for (i = 0; i < e.tabn; i++) {
+    gx_u32 pos = (gx_u32)e.tabs[i * 3] | ((gx_u32)e.tabs[i * 3 + 1] << 8), seg = 0, j; gx_u8 kind = e.tabs[i * 3 + 2];
+    if (pos <= xnow) continue;
+    if (kind != GTAB_LEFT) {                    /* the text up to the next tab sits against the stop */
+      for (j = k + 1; j < s->tlen && s->text[j] != 0x09 && s->text[j] != GM_CR && s->text[j] != 0x0B; j++) {
+        if (kind == GTAB_DECIMAL && s->text[j] == '.') break;
+        seg += plain_advance(c, s, j, m, ctx);
+      }
+      if (kind == GTAB_CENTER) seg /= 2;
+    }
+    return (gx_u16)(pos > xnow + seg ? pos - xnow - seg : 0);
+  }
+  return (gx_u16)(((xnow / TAB_STOP) + 1) * TAB_STOP - xnow);
+}
 static gx_u16 adv(LCtx *L, const gx_eff *pe, const gx_ovr *o, gx_u8 ch, gx_u32 xnow) {
   gx_u8 font = pe->font, face = pe->face; gx_u16 size = pe->size8;
   if (o->has_font) { font = o->font; }
@@ -86,7 +120,10 @@ static gx_u16 adv(LCtx *L, const gx_eff *pe, const gx_ovr *o, gx_u8 ch, gx_u32 x
   if (ch == GM_FOREIGN) ch = '?';
   if (ch == GM_FIELD) ch = '#';
   if (ch == GM_FOOTREF) { ch = '8'; face |= GF_SUPER; }          /* drawn as the note's number */
-  return L->m(L->ctx, font, size, face, ch);
+  { gx_u8 caps = o->has_caps ? o->caps : pe->caps; int sp = o->has_spacing ? o->spacing : pe->spacing, w;
+    gx_glyph_caps(caps, &ch, &size);
+    w = (int)L->m(L->ctx, font, size, face, ch) + sp;
+    return (gx_u16)(w > 0 ? w : 0); }
 }
 
 static gx_u32 story_height(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx_u16 width, gx_measure_fn m, void *ctx, int depth);
@@ -169,7 +206,7 @@ static int layout_range(const gx_common *c, const gx_wdoc *d, const gx_story *s,
       for (k = lstart; k < pend; k++) {
         gx_u8 ch = s->text[k]; gx_u16 cw;
         while (rr + 1 < s->nruns && k >= rrs + s->runs[rr].len) { rrs += s->runs[rr].len; rr++; }
-        cw = adv(&L, pe, &L.ovr[rr], ch, w);
+        cw = ch == 0x09 && pe->tabn ? gx_tab_advance(c, s, k, w, m, ctx) : adv(&L, pe, &L.ovr[rr], ch, w);
         if (ch == GM_CR) { lend = k + 1; forced = 1; break; }
         if (ch == 0x0B || ch == GM_COLBREAK) { lend = k + 1; forced = 1; break; }
         if (ch == 0x0C) { lend = k + 1; forced = 1; pagebreak = 1; break; }
@@ -187,7 +224,7 @@ static int layout_range(const gx_common *c, const gx_wdoc *d, const gx_story *s,
         for (q = lstart; q < lend; q++) {
           gx_u8 ch = s->text[q]; gx_u16 cw; gx_u16 sz;
           while (rq + 1 < s->nruns && q >= rqs + s->runs[rq].len) { rqs += s->runs[rq].len; rq++; }
-          cw = adv(&L, pe, &L.ovr[rq], ch, widthsofar);
+          cw = ch == 0x09 && pe->tabn ? gx_tab_advance(c, s, q, widthsofar, m, ctx) : adv(&L, pe, &L.ovr[rq], ch, widthsofar);
           sz = L.ovr[rq].has_size ? L.ovr[rq].size : pe->size8;
           if (sz > maxsize) maxsize = sz;
           widthsofar += cw;

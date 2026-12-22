@@ -5,12 +5,13 @@ static void put8(gx_props *p, gx_u8 id, gx_u8 v) { gx_props_set(p, id, &v, 1); }
 static void put16(gx_props *p, gx_u8 id, gx_u16 v) { gx_u8 b[2]; b[0] = (gx_u8)v; b[1] = (gx_u8)(v >> 8); gx_props_set(p, id, b, 2); }
 
 /* ---------- lifetime ---------- */
-static void free_slide(gx_slide *s) { gx_free(s->boxes); gx_node_free_list(s->extras); }
+static void free_slide(gx_slide *s) { gx_free_boxes(s->boxes, s->nboxes); gx_node_free_list(s->extras); gx_props_free(&s->p); }
 void gx_deck_free(gx_deck *d) {
   gx_u32 i;
   if (!d) return;
-  for (i = 0; i < d->nmasters; i++) gx_free(d->masters[i].boxes);
-  for (i = 0; i < d->nlayouts; i++) gx_free(d->layouts[i].ph);
+  for (i = 0; i < d->nmasters; i++) gx_free_boxes(d->masters[i].boxes, d->masters[i].nboxes);
+  for (i = 0; i < d->nlayouts; i++) { gx_free(d->layouts[i].ph); gx_free_boxes(d->layouts[i].boxes, d->layouts[i].nboxes); }
+  gx_free_boxes(d->nm.boxes, d->nm.nboxes); gx_free_boxes(d->hm.boxes, d->hm.nboxes); gx_props_free(&d->p);
   for (i = 0; i < d->nslides; i++) free_slide(&d->slides[i]);
   gx_free(d->masters); gx_free(d->layouts); gx_free(d->slides);
   gx_common_free(&d->c); gx_free(d);
@@ -36,6 +37,8 @@ gx_deck *gx_deck_new(void) {
   gx_common_init(&d->c, GFAM_DECK); d->sw = 5760; d->sh = 4320;
   gx_common_add_font(&d->c, "Helvetica"); gx_common_add_font(&d->c, "Times");
   gx_common_add_color(&d->c, 0x0000); gx_common_add_color(&d->c, 0x0FFF);
+  { static const gx_u16 acc[6] = { 0x007, 0x700, 0x070, 0x770, 0x707, 0x077 }; int i; for (i = 0; i < 6; i++) gx_common_add_color(&d->c, acc[i]); }
+  put8(&d->p, DP_SLOTS, 1);
   st = gx_common_add_style(&d->c, GS_PARA, "Normal", 255);
   put8(&d->c.styles[st].props, GP_FONT, 0); put16(&d->c.styles[st].props, GP_SIZE, 192);
   st = gx_common_add_style(&d->c, GS_PARA, "Title", 0);
@@ -92,13 +95,17 @@ int gx_deck_add_slide(gx_deck *d, gx_u32 layout_oid, gx_u32 at, gx_u32 *oid_out)
   memset(&ns, 0, sizeof ns); ns.oid = gx_common_new_oid(&d->c); ns.layout_oid = layout_oid; s[at] = ns;
   for (i = 0; i < l->nph; i++) {
     gx_box *b = NULL; int rc;
-    if (l->ph[i].role == GR_IMAGE) continue;
-    rc = slide_add_box(d, &d->slides[at], GB_TEXT, l->ph[i].x, l->ph[i].y, l->ph[i].w, l->ph[i].h, l->ph[i].role, &b);
+    rc = slide_add_box(d, &d->slides[at], l->ph[i].role == GR_TABLEPH ? GB_TABLE : l->ph[i].role == GR_IMAGE ? GB_RECT : GB_TEXT, l->ph[i].x, l->ph[i].y, l->ph[i].w, l->ph[i].h, l->ph[i].role, &b);
     if (rc) { gx_deck_delete_slide(d, at); return rc; }
+    if (l->ph[i].role == GR_TABLEPH) gx_story_set_utf8(gx_common_find_story(&d->c, b->ref), "\t\t\n\t\t\n\t\t", 8);
     if (l->ph[i].role == GR_TITLE) { gx_story *st = gx_common_find_story(&d->c, b->ref); gx_u32 k; for (k = 0; k < d->c.nstyles; k++) if (!strcmp(d->c.styles[k].name, "Title")) gx_story_par_style(st, 0, d->c.styles[k].id); }
   }
   gx_deck_defaults(d);
   if (oid_out) *oid_out = ns.oid; return GX_OK;
+}
+void gx_deck_drop_box_story(gx_deck *d, gx_u32 oid) {
+  gx_u32 j, k;
+  for (j = 0; j < d->c.nstories; j++) if (d->c.stories[j]->oid == oid) { gx_story_free(d->c.stories[j]); for (k = j + 1; k < d->c.nstories; k++) d->c.stories[k - 1] = d->c.stories[k]; d->c.nstories--; break; }
 }
 static void drop_stories_of(gx_deck *d, gx_slide *s) {
   gx_u32 i, j, k;
@@ -125,12 +132,14 @@ int gx_deck_duplicate_slide(gx_deck *d, gx_u32 index, gx_u32 *oid_out) {
   if (d->nslides >= GX_MAX_SLIDES) return GX_E_LIMIT;
   s = (gx_slide *)grow(d->slides, d->nslides, sizeof *s); if (!s) return GX_E_NOMEM;
   d->slides = s; o = &s[index];
-  ns = *o; ns.oid = gx_common_new_oid(&d->c); ns.nboxes = 0; ns.notes_oid = 0; ns.extras = NULL;
+  ns = *o; ns.oid = gx_common_new_oid(&d->c); ns.nboxes = 0; ns.notes_oid = 0; ns.extras = NULL; ns.p.p = NULL; ns.p.len = 0;
   ns.boxes = (gx_box *)gx_alloc((o->nboxes + 1) * (gx_u32)sizeof(gx_box)); if (!ns.boxes) return GX_E_NOMEM;
+  if (gx_props_copy(&ns.p, &o->p)) goto fail;
   for (i = 0; i < o->nboxes; i++) {
-    gx_box b = o->boxes[i];
+    gx_box b;
+    if (gx_copy_box(&b, &o->boxes[i])) goto fail;
     b.oid = gx_common_new_oid(&d->c);
-    if (GX_BOX_HAS_STORY(b.kind) && b.ref && !(b.ref = copy_story(d, b.ref))) goto fail;
+    if (GX_BOX_HAS_STORY(b.kind) && b.ref && !(b.ref = copy_story(d, b.ref))) { gx_props_free(&b.p); goto fail; }
     ns.boxes[ns.nboxes++] = b;
   }
   if (o->notes_oid && !(ns.notes_oid = copy_story(d, o->notes_oid))) goto fail;
@@ -139,7 +148,7 @@ int gx_deck_duplicate_slide(gx_deck *d, gx_u32 index, gx_u32 *oid_out) {
   if (oid_out) *oid_out = ns.oid;
   return GX_OK;
 fail:
-  drop_stories_of(d, &ns); gx_free(ns.boxes); return GX_E_NOMEM;
+  drop_stories_of(d, &ns); free_slide(&ns); return GX_E_NOMEM;
 }
 int gx_deck_move_slide(gx_deck *d, gx_u32 from, gx_u32 to) {
   gx_slide t;
@@ -153,6 +162,7 @@ int gx_deck_delete_box(gx_deck *d, gx_slide *s, gx_u32 i) {
   gx_slide tmp;
   if (i >= s->nboxes) return GX_E_FORMAT;
   tmp = *s; tmp.nboxes = 1; tmp.boxes = &s->boxes[i]; tmp.notes_oid = 0; drop_stories_of(d, &tmp);
+  gx_props_free(&s->boxes[i].p);
   memmove(&s->boxes[i], &s->boxes[i + 1], (s->nboxes - i - 1) * sizeof(gx_box)); s->nboxes--; return GX_OK;
 }
 gx_story *gx_deck_box_story(const gx_deck *d, const gx_box *b) { return GX_BOX_HAS_STORY(b->kind) && b->ref ? gx_common_find_story(&d->c, b->ref) : NULL; }
@@ -226,7 +236,8 @@ static int bring_box(gx_deck *to, gx_slide *s, gx_deck *from, const gx_box *src)
   if (s->nboxes >= GX_MAX_BOXES) return GX_E_LIMIT;
   b = (gx_box *)grow(s->boxes, s->nboxes, sizeof *b); if (!b) return GX_E_NOMEM;
   s->boxes = b;
-  if (GX_BOX_HAS_STORY(x.kind) && x.ref && !(x.ref = bring_story(to, from, x.ref))) return GX_E_NOMEM;
+  if (gx_copy_box(&x, src)) return GX_E_NOMEM;
+  if (GX_BOX_HAS_STORY(x.kind) && x.ref && !(x.ref = bring_story(to, from, x.ref))) { gx_props_free(&x.p); return GX_E_NOMEM; }
   x.oid = gx_common_new_oid(&to->c); x.fill = bring_color(to, from, x.fill); x.line = bring_color(to, from, x.line);
   s->boxes[s->nboxes++] = x; return GX_OK;
 }
@@ -236,6 +247,7 @@ static int bring_slide(gx_deck *to, gx_deck *from, const gx_slide *src, int box,
   if (at > to->nslides) at = to->nslides;
   memset(&ns, 0, sizeof ns);
   ns.oid = gx_common_new_oid(&to->c); ns.tran = src->tran;
+  if (gx_props_copy(&ns.p, &src->p)) return GX_E_NOMEM;
   ns.layout_oid = gx_deck_find_layout(to, src->layout_oid) ? src->layout_oid : to->layouts[l && l->nph < to->nlayouts && l->nph == 1 ? 2 : 0].oid;
   s = (gx_slide *)grow(to->slides, to->nslides, sizeof *s); if (!s) return GX_E_NOMEM;
   to->slides = s; memmove(&s[at + 1], &s[at], (to->nslides - at) * sizeof *s); s[at] = ns; to->nslides++;
@@ -305,7 +317,7 @@ int gx_deck_to_text(const gx_deck *d, gx_wbuf *w) {
 }
 
 /* ---------- save ---------- */
-static int put(gx_node *parent, const char *tag, gx_wbuf *w) {
+int gx_deck_put(gx_node *parent, const char *tag, gx_wbuf *w) {
   gx_node *k = gx_node_new(tag, 0); int rc;
   if (!k || w->err) { gx_node_free_list(k); gx_wb_free(w); return GX_E_NOMEM; }
   rc = gx_node_set(k, w->p, w->len); gx_wb_free(w);
@@ -316,7 +328,7 @@ static void wbox(gx_wbuf *w, const gx_box *b) {
   gx_wb_u32(w, b->oid); gx_wb_u8(w, b->kind); gx_wb_s16(w, b->x); gx_wb_s16(w, b->y); gx_wb_u16(w, b->w); gx_wb_u16(w, b->h);
   gx_wb_u8(w, b->fill); gx_wb_u8(w, b->line); gx_wb_u8(w, b->linew); gx_wb_u8(w, b->role); gx_wb_u32(w, b->ref);
 }
-static void wboxes(gx_wbuf *w, const gx_box *b, gx_u32 n) { gx_u32 i; gx_wb_u16(w, (gx_u16)n); for (i = 0; i < n; i++) wbox(w, &b[i]); }
+void gx_deck_wboxes(gx_wbuf *w, const gx_box *b, gx_u32 n) { gx_u32 i; gx_wb_u16(w, (gx_u16)n); for (i = 0; i < n; i++) wbox(w, &b[i]); }
 
 static gx_u32 deck_features(const gx_deck *d) {
   gx_u32 f = GFT_MASTERS, i, j;
@@ -332,26 +344,28 @@ int gx_deck_save(const gx_deck *d, gx_wbuf *out) {
   if ((rc = gx_common_emit(&d->c, deck_features(d), &list))) goto done;
   if ((rc = gx_common_emit_stories(&d->c, &list))) goto done;
   g = gx_node_new("DECK", GX_F_GROUP); if (!g) { rc = GX_E_NOMEM; goto done; } gx_node_append(&list, g);
-  gx_wb_init(&w); gx_wb_u16(&w, d->sw); gx_wb_u16(&w, d->sh); if ((rc = put(g, "DHDR", &w))) goto done;
+  gx_wb_init(&w); gx_wb_u16(&w, d->sw); gx_wb_u16(&w, d->sh); if ((rc = gx_deck_put(g, "DHDR", &w))) goto done;
   m = gx_node_new("MAST", GX_F_GROUP); if (!m) { rc = GX_E_NOMEM; goto done; } gx_node_add_kid(g, m);
-  for (i = 0; i < d->nmasters; i++) { gx_wb_init(&w); gx_wb_u32(&w, d->masters[i].oid); gx_wb_u8(&w, d->masters[i].bg); wboxes(&w, d->masters[i].boxes, d->masters[i].nboxes); if ((rc = put(m, "MSTR", &w))) goto done; }
+  for (i = 0; i < d->nmasters; i++) { gx_wb_init(&w); gx_wb_u32(&w, d->masters[i].oid); gx_wb_u8(&w, d->masters[i].bg); gx_deck_wboxes(&w, d->masters[i].boxes, d->masters[i].nboxes); if ((rc = gx_deck_put(m, "MSTR", &w))) goto done; }
   m = gx_node_new("LAYT", GX_F_GROUP); if (!m) { rc = GX_E_NOMEM; goto done; } gx_node_add_kid(g, m);
   for (i = 0; i < d->nlayouts; i++) {
     const gx_layout_def *l = &d->layouts[i];
     gx_wb_init(&w); gx_wb_u32(&w, l->oid); gx_wb_u32(&w, l->master_oid); gx_wb_u8(&w, (gx_u8)l->nph);
     for (j = 0; j < l->nph; j++) { gx_wb_u8(&w, l->ph[j].role); gx_wb_s16(&w, l->ph[j].x); gx_wb_s16(&w, l->ph[j].y); gx_wb_u16(&w, l->ph[j].w); gx_wb_u16(&w, l->ph[j].h); gx_wb_u32(&w, l->ph[j].style_oid); }
-    if ((rc = put(m, "LYUT", &w))) goto done;
+    if ((rc = gx_deck_put(m, "LYUT", &w))) goto done;
   }
   for (i = 0; i < d->nslides; i++) {
     const gx_slide *s = &d->slides[i];
     m = gx_node_new("SLID", GX_F_GROUP); if (!m) { rc = GX_E_NOMEM; goto done; } gx_node_add_kid(g, m);
-    gx_wb_init(&w); gx_wb_u32(&w, s->oid); gx_wb_u32(&w, s->layout_oid); if ((rc = put(m, "SHDR", &w))) goto done;
-    gx_wb_init(&w); wboxes(&w, s->boxes, s->nboxes); if ((rc = put(m, "BOXS", &w))) goto done;
-    gx_wb_init(&w); gx_wb_u32(&w, s->notes_oid); if ((rc = put(m, "NOTE", &w))) goto done;
+    gx_wb_init(&w); gx_wb_u32(&w, s->oid); gx_wb_u32(&w, s->layout_oid); if ((rc = gx_deck_put(m, "SHDR", &w))) goto done;
+    gx_wb_init(&w); gx_deck_wboxes(&w, s->boxes, s->nboxes); if ((rc = gx_deck_put(m, "BOXS", &w))) goto done;
+    gx_wb_init(&w); gx_wb_u32(&w, s->notes_oid); if ((rc = gx_deck_put(m, "NOTE", &w))) goto done;
     gx_wb_init(&w); gx_wb_u8(&w, s->tran.kind); gx_wb_u16(&w, s->tran.duration_ms); gx_wb_u8(&w, s->tran.advance); gx_wb_u16(&w, s->tran.delay_ms); gx_wb_u8(&w, s->tran.dir);
-    if ((rc = put(m, "TRAN", &w))) goto done;
+    if ((rc = gx_deck_put(m, "TRAN", &w))) goto done;
+    if ((rc = gx_deckx_save_slide(s, m))) goto done;
     if (s->extras) { gx_node *x = gx_node_clone_list(s->extras); gx_node **pp = &m->kids; if (!x) { rc = GX_E_NOMEM; goto done; } while (*pp) pp = &(*pp)->next; *pp = x; }
   }
+  if ((rc = gx_deckx_save(d, g))) goto done;
   { gx_node *x = gx_node_clone_list(d->c.extras); if (d->c.extras && !x) { rc = GX_E_NOMEM; goto done; } if (x) gx_node_append(&list, x); }
   rc = gx_serialize(list, out);
 done:
@@ -359,10 +373,11 @@ done:
 }
 
 /* ---------- load ---------- */
-static int rboxes(gx_rbuf *r, gx_box **out, gx_u32 *n) {
+int gx_deck_rboxes(gx_rbuf *r, gx_box **out, gx_u32 *n) {
   gx_u32 cnt = gx_rb_u16(r), i; gx_box *b;
   if (r->err || cnt > GX_MAX_BOXES) return GX_E_FORMAT;
   b = (gx_box *)gx_alloc(cnt * (gx_u32)sizeof *b + 1); if (!b) return GX_E_NOMEM;
+  memset(b, 0, (size_t)(cnt * (gx_u32)sizeof *b));
   for (i = 0; i < cnt; i++) {
     b[i].oid = gx_rb_u32(r); b[i].kind = gx_rb_u8(r); b[i].x = gx_rb_s16(r); b[i].y = gx_rb_s16(r); b[i].w = gx_rb_u16(r); b[i].h = gx_rb_u16(r);
     b[i].fill = gx_rb_u8(r); b[i].line = gx_rb_u8(r); b[i].linew = gx_rb_u8(r); b[i].role = gx_rb_u8(r); b[i].ref = gx_rb_u32(r);
@@ -384,7 +399,7 @@ static int load_deck(gx_deck *d, const gx_node *g) {
         m = (gx_master *)grow(d->masters, d->nmasters, sizeof *m); if (!m) return GX_E_NOMEM; d->masters = m; m += d->nmasters; memset(m, 0, sizeof *m); d->nmasters++;
         gx_rb_init(&r, s->data, s->len); m->oid = gx_rb_u32(&r); m->bg = gx_rb_u8(&r);
         if (r.err) return GX_E_FORMAT;
-        if ((rc = rboxes(&r, &m->boxes, &m->nboxes))) return rc;
+        if ((rc = gx_deck_rboxes(&r, &m->boxes, &m->nboxes))) return rc;
         if (!gx_rb_eof(&r)) return GX_E_FORMAT;
         gx_common_oid_floor(&d->c, m->oid);
       }
@@ -407,17 +422,19 @@ static int load_deck(gx_deck *d, const gx_node *g) {
       for (s = k->kids; s; s = s->next) {
         gx_rb_init(&r, s->data, s->len);
         if (!memcmp(s->tag, "SHDR", 4)) { sl->oid = gx_rb_u32(&r); sl->layout_oid = gx_rb_u32(&r); if (r.err || !gx_rb_eof(&r)) return GX_E_FORMAT; have_h = 1; }
-        else if (!memcmp(s->tag, "BOXS", 4)) { if (have_b) return GX_E_FORMAT; if ((rc = rboxes(&r, &sl->boxes, &sl->nboxes))) return rc; if (!gx_rb_eof(&r)) return GX_E_FORMAT; have_b = 1; }
+        else if (!memcmp(s->tag, "BOXS", 4)) { if (have_b) return GX_E_FORMAT; if ((rc = gx_deck_rboxes(&r, &sl->boxes, &sl->nboxes))) return rc; if (!gx_rb_eof(&r)) return GX_E_FORMAT; have_b = 1; }
         else if (!memcmp(s->tag, "NOTE", 4)) { sl->notes_oid = gx_rb_u32(&r); if (r.err || !gx_rb_eof(&r)) return GX_E_FORMAT; }
         else if (!memcmp(s->tag, "TRAN", 4)) {
           sl->tran.kind = gx_rb_u8(&r); sl->tran.duration_ms = gx_rb_u16(&r); sl->tran.advance = gx_rb_u8(&r); sl->tran.delay_ms = gx_rb_u16(&r); sl->tran.dir = gx_rb_u8(&r);
           if (r.err || !gx_rb_eof(&r) || sl->tran.kind > GT_MAXKIND || sl->tran.advance > 1 || sl->tran.dir > 3) return GX_E_FORMAT;
-        } else if (gx_tag_critical(s->tag)) return GX_E_CRITICAL;
+        } else if ((rc = gx_deckx_take_slide(sl, s))) { if (rc < 0) return rc; }
+        else if (gx_tag_critical(s->tag)) return GX_E_CRITICAL;
         else { gx_node *x = gx_node_clone(s); if (!x) return GX_E_NOMEM; gx_node_append(&sl->extras, x); }
       }
       if (!have_h) return GX_E_FORMAT;
       gx_common_oid_floor(&d->c, sl->oid);
-    } else if (gx_tag_critical(k->tag)) return GX_E_CRITICAL;
+    } else if ((rc = gx_deckx_take(d, k))) { if (rc < 0) return rc; }
+    else if (gx_tag_critical(k->tag)) return GX_E_CRITICAL;
   }
   return seen ? GX_OK : GX_E_FORMAT;
 }
