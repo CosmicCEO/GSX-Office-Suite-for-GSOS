@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Scripted screen tests for the three apps in cidergs-headless. Fails when a screen differs from the saved one.
+
+  screens.py VOLUME.2mg OUTDIR [scenario ...] [--save]
+
+VOLUME is a release volume (GSX.OFFICE). tests/screens.json holds one hash per screenshot (no images in the repo).
+--save records the current screens: look at every picture in OUTDIR before you commit the hashes. After a failure,
+compare OUTDIR/<name>.png with the picture from a good run. Paths come from options or the environment:
+CGH_DIR, CGH_ROM, CGH_BOOT_DISK, CGH_ORCA_DISK. Emulator only, not real hardware.
+"""
+import argparse, hashlib, json, os, sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+GOLDEN = os.path.join(os.path.dirname(HERE), "tests", "screens.json")
+
+
+# 640x400 screen pixels
+def cell(col, row):
+    """Centre of a Grids cell in the BUDGET sample, columns B and up, rows 2 and down."""
+    return 133 + 64 * (ord(col) - ord("B")), 159 + 24 * (row - 2)
+
+
+def settle(m, quiet=180):
+    """Wait until only something as small as a caret still changes."""
+    m.mark()
+    if not m.watch(max=60 * 120, quiet=quiet, ignore=100)["settled"]:
+        raise AssertionError("the screen never settled")
+
+
+def menu(x, item):
+    """Choose item number `item` (0 = first) of the menu whose title is at x."""
+    def act(m):
+        y = 38 + 24 * item
+        m.cmd("mouse", x=x, y=7); m.run(frames=10)
+        m.cmd("mouse", x=x, y=7, button=True); m.run(seconds=3)
+        m.cmd("mouse", x=x, y=y, button=True); m.run(seconds=1)
+        m.cmd("mouse", x=x, y=y, button=False)
+    return act
+
+
+def click(p): return lambda m: m.click(*p)
+def keys(s): return lambda m: m.type(s)
+def apple(c): return lambda m: m.hotkey(c, apple=True)
+
+
+# name: (program, [(shot name, action)]). The first shot is the app just opened.
+SCENARIOS = {
+    "write-type": ("GSXWRITE", [("typed", keys("Hello\r"))]),
+    "write-nodoc": ("GSXWRITE", [("closed", apple("w")), ("menu", menu(310, 0)), ("new", apple("n"))]),
+    "grids-type": ("GSXGRIDS", [("value", lambda m: (m.click(*cell("B", 3)), m.type("500\r"))),
+                                ("formula", lambda m: (m.click(*cell("C", 2)), m.type("=B2*2\r")))]),
+    "grids-nodoc": ("GSXGRIDS", [("closed", apple("w")), ("menu", menu(310, 0)), ("new", apple("n"))]),
+    "slides-show": ("GSXSLIDES", [("show", click((574, 39))), ("next", keys(" "))]),
+    "slides-nodoc": ("GSXSLIDES", [("closed", apple("w")), ("menu", menu(310, 0)), ("new", apple("n"))]),
+}
+
+
+def picture_hash(m, path):
+    """Save the screen to path and hash the 640x400 picture. A blinking caret gives two pictures: sample a whole
+    second and keep the smallest, so both phases give the same answer."""
+    import struct, zlib
+    seen = []
+    for _ in range(6):
+        m.png(path)
+        d = open(path, "rb").read(); i = d.index(b"IDAT")
+        raw = zlib.decompress(d[i + 4:i + 4 + struct.unpack(">I", d[i - 4:i])[0]])
+        row = 1 + 704 * 3
+        seen.append(b"".join(raw[y * row + 97:y * row + 2017] for y in range(32, 432)))
+        m.run(frames=10)
+    return hashlib.sha256(min(seen)).hexdigest()
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("volume"); ap.add_argument("outdir"); ap.add_argument("scenario", nargs="*")
+    ap.add_argument("--save", action="store_true")
+    for name, env in (("cgh", "CGH_DIR"), ("rom", "CGH_ROM"), ("boot-disk", "CGH_BOOT_DISK"), ("orca-disk", "CGH_ORCA_DISK")):
+        ap.add_argument("--" + name, default=os.environ.get(env), required=env not in os.environ)
+    a = ap.parse_args()
+    unknown = set(a.scenario) - set(SCENARIOS)
+    if unknown: ap.error("unknown scenario: %s (have: %s)" % (", ".join(unknown), ", ".join(SCENARIOS)))
+    sys.path.insert(0, os.path.join(a.cgh, "tools"))
+    from cgh import Cgh
+    from orca import Orca
+    os.makedirs(a.outdir, exist_ok=True)
+    golden = json.load(open(GOLDEN)) if os.path.exists(GOLDEN) else {}
+    failed = []
+    for name in a.scenario or SCENARIOS:
+        program, steps = SCENARIOS[name]
+        disks = {"s7d1": a.boot_disk, "s7d2": a.orca_disk, "s7d3": a.volume}
+        with Cgh(rom=a.rom, disks=disks, speed=3) as m:     # one session each (L-038)
+            o = Orca(m).start(); m.speed(3, zip_mhz=128); o.clear()
+            m.type(":GSX.OFFICE:%s\r" % program); settle(m, quiet=600)
+            for shot, act in [("open", None)] + steps:
+                if act: act(m); settle(m)
+                key = "%s-%s" % (name, shot)
+                got = picture_hash(m, os.path.join(a.outdir, key + ".png"))
+                if a.save: golden[key] = got
+                state = "saved" if a.save else "ok" if golden.get(key) == got else "NEW" if key not in golden else "DIFFERENT"
+                if state in ("NEW", "DIFFERENT"): failed.append(key)
+                print("%-22s %s" % (key, state), flush=True)
+    if a.save: json.dump(golden, open(GOLDEN, "w"), indent=1, sort_keys=True)
+    if failed: sys.exit("%d screen(s) differ or are new: %s" % (len(failed), ", ".join(failed)))
+
+
+if __name__ == "__main__":
+    main()

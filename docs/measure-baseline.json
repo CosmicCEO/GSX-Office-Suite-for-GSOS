@@ -1,0 +1,67 @@
+{
+ "grids.arrow": {
+  "median": 5.62,
+  "runs": 3,
+  "spread": 0.0
+ },
+ "grids.launch": {
+  "median": 17.02,
+  "runs": 3,
+  "spread": 0.0
+ },
+ "grids.repaint": {
+  "median": 6.03,
+  "runs": 3,
+  "spread": 0.0
+ },
+ "grids.return": {
+  "median": 11.83,
+  "runs": 3,
+  "spread": 0.0
+ },
+ "grids.type": {
+  "median": 5.63,
+  "runs": 3,
+  "spread": 0.02
+ },
+ "slides.launch": {
+  "median": 7.85,
+  "runs": 3,
+  "spread": 0.0
+ },
+ "slides.next": {
+  "median": 13.68,
+  "runs": 3,
+  "spread": 0.0
+ },
+ "slides.select": {
+  "median": 1.92,
+  "runs": 3,
+  "spread": 0.0
+ },
+ "slides.show": {
+  "median": 2.38,
+  "runs": 3,
+  "spread": 0.0
+ },
+ "write.keystroke": {
+  "median": 0.88,
+  "runs": 3,
+  "spread": 0.0
+ },
+ "write.launch": {
+  "median": 12.08,
+  "runs": 3,
+  "spread": 0.0
+ },
+ "write.repaint": {
+  "median": 2.48,
+  "runs": 3,
+  "spread": 0.0
+ },
+ "write.return": {
+  "median": 2.55,
+  "runs": 3,
+  "spread": 0.0
+ }
+}
