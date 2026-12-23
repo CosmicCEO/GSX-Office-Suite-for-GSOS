@@ -925,7 +925,7 @@ static void DoSize(int pt) {
   int i;
   if (!grid) return;
   Layout();
-  for (i = (int)R1(); i <= (int)R2(); i++) if (RawRowH(i) < pt + 3) Resize(0, pt + 3 - RawRowH(i));   /* make room */
+  for (i = (int)R1(); i <= (int)R2(); i++) if (RawRowH(i) < pt + 3) Resize(0, pt + 3 - RawRowH(i), 0);   /* make room */
   Restyle(GX_XF_SIZE, (gx_u32)(pt * 8));
 }
 
