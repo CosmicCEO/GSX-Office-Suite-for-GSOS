@@ -413,6 +413,15 @@ static void SRun(const char *buf, int n, gx_u8 face, int fg, int bg) {
 }
 static void SText(const char *s, int n) { UseFont(0, 0); SRun(s, n, 0, 0, 15); }
 
+static unsigned char grayMask[8] = { 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA };
+static unsigned char solidMask[8] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+/* see-through fills: the pen mask leaves a quarter, half or three quarters of what is underneath, in pixel pairs so
+ * that the two halves of a 640-mode colour stay together */
+static unsigned char seeMask[3][8] = {
+  { 0xFF, 0x33, 0xFF, 0xCC, 0xFF, 0x33, 0xFF, 0xCC },
+  { 0x33, 0xCC, 0x33, 0xCC, 0x33, 0xCC, 0x33, 0xCC },
+  { 0x33, 0x00, 0xCC, 0x00, 0x33, 0x00, 0xCC, 0x00 } };
+
 /* ---- tables: the text is a story (row per paragraph, tabs between cells); one TLine per cell ---- */
 
 #define TEXT_LINE   11
@@ -489,15 +498,34 @@ static void WrapTable(const gx_box *b, const gx_story *st, const Rect *r) {
   }
 }
 
+/* a fill behind text, see-through by BX_ALPHA; the flags then say what the text stands on */
+static void TextFill(int f, int see, const Rect *r) {
+  int wasDark = onDark;
+  if (see > 3) see = 0;
+  PenColor(f);
+  if (see) SetPenMask((Pointer)seeMask[see - 1]);
+  PaintRect(r);
+  SetPenMask((Pointer)solidMask);
+  SetSolidPenPat(0);
+  onDark = see < 2 ? DarkIndex(f) : wasDark;      /* mostly see-through: what is underneath decides the ink */
+  onBg = see || f != 15; plainCell = 1;
+}
+static void BoxFill(const gx_box *b, const Rect *r) {     /* a text box's own fill */
+  int f;
+  if (b == &notesBox || b->kind != GB_TEXT) return;
+  if ((f = QDColor(b->fill, -1)) >= 0) TextFill(f, gx_props_u8(&b->p, BX_ALPHA, 0), r);
+}
+
 static void DrawTable(const gx_box *b, const gx_story *st, const Rect *r) {
-  int k; int wasBg = onBg, wasDark = onDark;
+  int k; int wasBg = onBg, wasDark = onDark, see = gx_props_u8(&b->p, BX_ALPHA, 0);
   WrapTable(b, st, r);
   for (k = 0; k < nlines; k++) {
     TLine *ln = &lines[k]; const gx_dcell *x = &dt.c[ln->row][ln->col]; gx_u8 fill; int bold, f, n; gx_u32 i; static char buf[128]; int w;
     if (ln->covered) continue;
     gx_dtab_look(&dt, ln->row, ln->col, &fill, &bold);
     f = QDColor(fill, -1);
-    if (f >= 0) { PenColor(f); PaintRect(&ln->r); SetSolidPenPat(0); onDark = DarkIndex(f); onBg = f != 15; plainCell = 1; } else { onDark = wasDark; onBg = wasBg; }
+    onDark = wasDark; onBg = wasBg;
+    if (f >= 0) TextFill(f, see, &ln->r);
     { gx_u8 face = 0, look; Word fam = 0, f2; int pt = 0, p2, fg = 0, g2, bg = 15, b2;
       MoveTo(ln->x, ln->y);
       for (i = ln->start, n = 0, w = ln->x; i < ln->end && n < 127; i++) {        /* what fits in the cell */
@@ -649,10 +677,11 @@ static void DrawLineText(const gx_story *st, const gx_line *ln) {
 }
 
 static void DrawBoxText(const gx_box *b, const gx_story *st, const Rect *r) {
-  gx_u32 i; int pct = viewPct;
+  gx_u32 i; int pct = viewPct, wasBg = onBg, wasDark = onDark;
   if (b->kind == GB_TABLE) { DrawTable(b, st, r); return; }
+  BoxFill(b, r);
   EffStale();
-  if (!LayBox(b, st, r)) return;
+  if (!LayBox(b, st, r)) { onBg = wasBg; onDark = wasDark; plainCell = 0; return; }
   for (i = 0; i < lay.nlines; i++) {
     const gx_line *ln = &lay.lines[i];
     if (LineY(ln) > r->v2 + 12 && !gx_props_u8(&b->p, BX_AUTOFIT, 0)) continue;
@@ -669,17 +698,8 @@ static void DrawBoxText(const gx_box *b, const gx_story *st, const Rect *r) {
       }
     }
   }
-  viewPct = pct;
+  viewPct = pct; onBg = wasBg; onDark = wasDark; plainCell = 0;
 }
-
-static unsigned char grayMask[8] = { 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA };
-static unsigned char solidMask[8] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
-/* see-through fills: the pen mask leaves a quarter, half or three quarters of what is underneath, in pixel pairs so
- * that the two halves of a 640-mode colour stay together */
-static unsigned char seeMask[3][8] = {
-  { 0xFF, 0x33, 0xFF, 0xCC, 0xFF, 0x33, 0xFF, 0xCC },
-  { 0x33, 0xCC, 0x33, 0xCC, 0x33, 0xCC, 0x33, 0xCC },
-  { 0x33, 0x00, 0xCC, 0x00, 0x33, 0x00, 0xCC, 0x00 } };
 
 /* the line style of the shape being drawn */
 static int lineW, lineCap;
@@ -718,8 +738,7 @@ static void ShapeEdge(const gx_box *b, Rect *r, int dash, int join) {
 static void DrawShape(const gx_box *b, Rect *r) {
   int fill = QDColor(b->fill, -1), line = QDColor(b->line, -1), effect = gx_props_u8(&deck->p, DP_EFFECT, 0);
   int dash = gx_props_u8(&b->p, BX_DASH, 0), join = gx_props_u8(&b->p, BX_JOIN, 0), see = gx_props_u8(&b->p, BX_ALPHA, 0);
-  /* the width is in screen pixels on the editor's slide (150 rows) and scales with larger and smaller pictures */
-  lineW = (int)(((long)b->linew * (page.v2 - page.v1) + 75) / 150); if (lineW < 1) lineW = 1;
+  lineW = gx_line_px(gx_box_linew(b, deck->sh), page.v2 - page.v1, deck->sh);       /* points to rows of this picture */
   lineCap = gx_props_u8(&b->p, BX_CAP, 0);
   if (effect == 1 && b->kind != GB_LINE && fill >= 0 && !see && b->role != GR_THEMEART) {          /* shadow */
     Rect s = *r; OffsetRect(&s, 4, 2); SetSolidPenPat(0); if (b->kind == GB_ELLIPSE) PaintOval(&s); else PaintRect(&s);
@@ -753,6 +772,8 @@ static void DrawBoxAt(const gx_box *b, const Rect *dst, int mini) {
   if (!(st = gx_deck_box_story(deck, b))) return;
   if (!mini) { DrawBoxText(b, st, &r); return; }
   if (b->kind == GB_TABLE) { SetSolidPenPat(onDark ? 15 : 0); FrameRect(&r); MoveTo(r.h1, (r.v1 + r.v2) / 2); LineTo(r.h2 - 1, (r.v1 + r.v2) / 2); MoveTo((r.h1 + r.h2) / 2, r.v1); LineTo((r.h1 + r.h2) / 2, r.v2 - 1); SetSolidPenPat(0); return; }
+  { int wasBg = onBg, wasDark = onDark;
+  BoxFill(b, &r);
   if (b->role == GR_TITLE) {                  /* a thumbnail: the title in the system font, the rest as rules */
     static char t[40]; int n = 0, w = 0; gx_u32 i;
     UseFont(0, 0);
@@ -771,6 +792,7 @@ static void DrawBoxAt(const gx_box *b, const Rect *dst, int mini) {
     }
     SetSolidPenPat(0);
   }
+  onBg = wasBg; onDark = wasDark; plainCell = 0; }
 }
 
 /* The master's and layout's own objects under the slide, then the footer and the number. */
@@ -1166,6 +1188,7 @@ static void DrawEditMarks(void) {
   if (b != &notesBox) { FrameRect(&r); InsetRect(&r, -2, -1); FrameRect(&r); InsetRect(&r, 2, 1); }
   if (st) {
     if (b->kind == GB_TABLE) WrapTable(b, st, &r); else { EffStale(); LayBox(b, st, &r); }
+    if (b != &notesBox && b->kind == GB_TEXT && b->fill != GX_NOCOLOR && gx_props_u8(&b->p, BX_ALPHA, 0) < 2) SetSolidPenPat(DarkIndex(QDColor(b->fill, 15)) ? 15 : 0);
     DrawCaret(b, st);
   }
   SetSolidPenPat(0);
@@ -1784,7 +1807,7 @@ static int PickColor(void) {
 
 static void ShapeColor(int line) {
   gx_box *b = SelBox(); int rgb, idx;
-  if (!b || GX_BOX_HAS_STORY(b->kind)) { SysBeep(); return; }           /* select a shape first */
+  if (!b || (line ? GX_BOX_HAS_STORY(b->kind) : b->kind == GB_TABLE)) { SysBeep(); return; }   /* a shape, or a text box's fill; tables fill by cell */
   rgb = PickColor();
   if (rgb == -2) return;
   idx = rgb < 0 ? GX_NOCOLOR : gx_common_add_color(&deck->c, (gx_u16)rgb);
@@ -3088,14 +3111,16 @@ static void DateTime(void) {
 
 /* ---- line style, transparency, size and position, duplicate ----------------------------------------- */
 
-/* the picked shapes (not text or tables) get one property or the line width */
-static void ShapeProps(int linew, const gx_u8 *ids, const gx_u8 *vals, int n) {
+/* the picked objects get one property or the line width (points * 100, < 0: leave it). Widths and line styles are for
+ * shapes; transparency also goes to the fills of text boxes and tables. */
+static void ShapeProps(long linew, const gx_u8 *ids, const gx_u8 *vals, int n) {
   gx_u32 m[2], k; int i; gx_slide *s;
   Mark(); Picked(m); s = &deck->slides[cur];
+  if (!m[0] && !m[1] && editBox >= 0) m[editBox >> 5] = (gx_u32)1 << (editBox & 31);      /* the table being typed in */
   for (k = 0; k < s->nboxes; k++) {
     gx_box *b = &s->boxes[k];
-    if (!(m[k >> 5] & ((gx_u32)1 << (k & 31))) || GX_BOX_HAS_STORY(b->kind)) continue;
-    if (linew >= 0) b->linew = (gx_u8)linew;
+    if (!(m[k >> 5] & ((gx_u32)1 << (k & 31))) || (GX_BOX_HAS_STORY(b->kind) && !(n == 1 && ids[0] == BX_ALPHA))) continue;
+    if (linew >= 0) gx_box_set_linew(b, (gx_u16)linew, deck->sh);
     for (i = 0; i < n; i++) if (vals[i]) gx_props_set(&b->p, ids[i], &vals[i], 1); else gx_props_del(&b->p, ids[i]);
   }
   Redo_All();
@@ -3107,31 +3132,33 @@ static int ShapePicked(void) {
   return 0;
 }
 static void LineStyle(void) {
-  static const char *const widths[] = { "1", "2", "3", "4", "6", "8" };
-  static const gx_u8 wv[] = { 1, 2, 3, 4, 6, 8 };
   static const char *const dashes[] = { "Solid", "Dashes", "Dots", "Dash dot", "Long dashes" };
   static const char *const caps[] = { "Flat", "Square", "Round" };
   static const char *const joins[] = { "Miter", "Bevel", "Round" };
   static const gx_u8 ids[] = { BX_DASH, BX_CAP, BX_JOIN };
-  gx_u8 v[3]; int i; gx_box *b;
+  static char was[12]; gx_u8 v[3]; int i; gx_box *b; long w = -1;
   if (!deck || !ShapePicked()) return;
   b = SelBox();
-  for (i = 5; i > 0 && wv[i] > b->linew; i--) ;
   nfld = 0;
-  FormField("Width", widths, 6, i, NULL);
+  FormField("Width (points)", NULL, 0, 0, NULL); ShowHundredths((long)gx_box_linew(b, deck->sh), fld[0].s); strcpy(was, fld[0].s);
   FormField("Dash", dashes, GLD_N, gx_props_u8(&b->p, BX_DASH, 0), NULL);
   FormField("Cap", caps, 3, gx_props_u8(&b->p, BX_CAP, 0), NULL);
   FormField("Join (corners)", joins, 3, gx_props_u8(&b->p, BX_JOIN, 0), NULL);
   if (!RunForm()) return;
   for (i = 0; i < 3; i++) v[i] = (gx_u8)fld[i + 1].v;
-  ShapeProps(wv[fld[0].v], ids, v, 3);
+  if (strcmp(was, fld[0].s)) {                  /* untouched, each picked shape keeps its own width */
+    w = Hundredths(fld[0].s);
+    if (w < 25 || w > 14400L) { Ask("A width is 0.25 to 144 points.", "OK", NULL); return; }
+  }
+  ShapeProps(w, ids, v, 3);
 }
 static void Transparency(void) {
   static const char *const what[] = { "None (solid)", "25%", "50%", "75%" };
   static const gx_u8 id[] = { BX_ALPHA };
-  gx_u8 v; int i;
-  if (!deck || !ShapePicked()) return;
-  if ((i = Pick("Fill transparency:", what, 4, gx_props_u8(&SelBox()->p, BX_ALPHA, 0))) < 0) return;
+  gx_u8 v; int i; gx_box *b = CurBox();
+  if (!deck) return;
+  if (!b || b->kind == GB_IMAGE) { Ask("Select a shape, text box or table first.", "OK", NULL); return; }
+  if ((i = Pick("Fill transparency:", what, 4, gx_props_u8(&b->p, BX_ALPHA, 0))) < 0) return;
   v = (gx_u8)i;
   ShapeProps(-1, id, &v, 1);
 }
@@ -3177,6 +3204,8 @@ static void ReplaceFonts(void) {
     if (i < n) continue;
     strncpy(names[n], deck->c.fonts[k].name, 19); names[n][19] = 0; used[n] = names[n]; n++;
   }
+  for (i = 0; i < n && strcmp(names[i], "Shaston"); i++) ;          /* table text with no font of its own shows in it */
+  if (i == n && n < 24 && gx_deck_plain_table_text(deck)) { strcpy(names[n], "Shaston"); used[n] = names[n]; n++; }
   if (!n) return;
   nfld = 0;
   FormField("Replace", used, n, 0, NULL);
@@ -3190,14 +3219,14 @@ static void ReplaceFonts(void) {
 /* ---- format painter ---------------------------------------------------------------------------------- */
 
 static struct { gx_u8 font, face, color, back, caps, spacing, align; gx_u16 size8, line, before, after; } fmtPt;
-static struct { gx_u8 fill, line, linew, dash, cap, join, see; } fmtSh;
+static struct { gx_u8 fill, line, dash, cap, join, see; gx_u16 linew; } fmtSh;
 
 static void CopyFormat(void) {
   gx_story *st = EditStory(); gx_box *b = SelBox(); const gx_eff *e; gx_u32 at = 0;
   if (!deck) return;
   if (st) at = SelLo();
   else if (b && !GX_BOX_HAS_STORY(b->kind)) {
-    fmtSh.fill = b->fill; fmtSh.line = b->line; fmtSh.linew = b->linew;
+    fmtSh.fill = b->fill; fmtSh.line = b->line; fmtSh.linew = gx_box_linew(b, deck->sh);
     fmtSh.dash = gx_props_u8(&b->p, BX_DASH, 0); fmtSh.cap = gx_props_u8(&b->p, BX_CAP, 0); fmtSh.join = gx_props_u8(&b->p, BX_JOIN, 0); fmtSh.see = gx_props_u8(&b->p, BX_ALPHA, 0);
     fmtShape = 1; fmtText = 0;
     return;
