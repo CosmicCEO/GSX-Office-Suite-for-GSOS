@@ -6,11 +6,11 @@ none of those is stored or shipped). The linked programs are then copied out of 
 source volume and written, with the sample documents, into a fresh ProDOS volume named GSX.OFFICE.
 
   python3 tools/build_release.py --cgh DIR --rom ROM03 --boot-disk HD.2mg --orca-disk Byteworks.po \
-      --work WORKDIR [--apps gsxoffice,gsxwrite,gsxgrids,gsxslides] [--size 2M] [--version 0.7]
+      --work WORKDIR [--apps gsxoffice,gsxwrite,gsxgrids,gsxslides] [--size 2M] [--version 0.7] [--suites]
 
 Output in WORKDIR: GSX-OFFICE-<version>.po and .2mg, plus the plain exes. Evidence level of the result: [emu].
 """
-import argparse, os, subprocess, sys, shutil
+import argparse, os, re, subprocess, sys, shutil, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
@@ -18,6 +18,7 @@ import mkprodos
 import check_omf
 
 SRC_VOL = "GSX.REL"
+SUITES = [(None, "gsxsmoke.exe")] + [("b" + t, t + ".exe") for t in ("tword", "tgrid", "tdeck", "tlayout", "tsect")]
 
 
 def main():
@@ -26,6 +27,7 @@ def main():
     ap.add_argument("--boot-disk", required=True); ap.add_argument("--orca-disk", required=True)
     ap.add_argument("--work", required=True); ap.add_argument("--apps", default="gsxoffice,gsxwrite,gsxgrids,gsxslides")
     ap.add_argument("--size", default="2M"); ap.add_argument("--version", default="0.7")
+    ap.add_argument("--suites", action="store_true", help="also build and run the on-device test suites; each must report 0 failed")
     ap.add_argument("--reuse-build", action="store_true", help="skip the emulator; use exes already in WORK/exe")
     a = ap.parse_args()
     work = os.path.abspath(a.work); os.makedirs(work, exist_ok=True)
@@ -46,7 +48,9 @@ def main():
         # (L-030), so each app is built in a fresh session on the disk the previous one left behind.
         steps = ["compall"] + [{"gsxoffice": "buildoffice", "gsxwrite": "buildview", "gsxgrids": "buildgrid", "gsxslides": "buildslides"}[x] for x in apps]
         built = img
+        t0 = time.time()
         for k, step in enumerate(steps):
+            start = time.time()
             run = os.path.join(work, "run%d" % k); shutil.rmtree(run, ignore_errors=True); os.makedirs(run)
             disks = {"s7d1": a.boot_disk, "s7d2": a.orca_disk, "s7d3": built}
             with Cgh(rom=a.rom, disks=disks, speed=3, cwd=run) as m:
@@ -56,6 +60,24 @@ def main():
                 print(step, "tail:", out[-160:].replace("\n", " | "), flush=True)
                 m.run(seconds=5)
                 built = m.disk_copies["s7d3"]
+            print("%s: %.0f s" % (step, time.time() - start), flush=True)
+            if k == 0: core = built                  # every core module compiled: what the suites link against
+        if a.suites:
+            failed = []
+            for script, prog in SUITES:             # one session each (L-046)
+                start = time.time()
+                run = os.path.join(work, "test-" + prog); shutil.rmtree(run, ignore_errors=True); os.makedirs(run)
+                with Cgh(rom=a.rom, disks={"s7d1": a.boot_disk, "s7d2": a.orca_disk, "s7d3": core}, speed=3, cwd=run) as m:
+                    o = Orca(m).start(); m.speed(3, zip_mhz=128)
+                    o.run("prefix :%s:SRC" % SRC_VOL)
+                    if script: o.run("execute " + script, timeout_s=600)
+                    out = o.run(prog, timeout_s=600)
+                got = re.findall(r"(\d+) checks, (\d+) failed", out)
+                ok = bool(got) and got[-1][1] == "0" and got[-1][0] != "0"
+                print("%-13s %s %.0f s" % (prog, "%s checks, %s failed" % got[-1] if got else "no result: " + out[-200:], time.time() - start), flush=True)
+                if not ok: failed.append(prog)
+            if failed: sys.exit("suites failed: " + ", ".join(failed))
+        print("emulator total: %.0f s" % (time.time() - t0), flush=True)
         vol, n, files = mkprodos.verify(built, strict=False)
         have = {p.upper(): (t, x, d) for p, t, x, d in files}
         for app in apps:
