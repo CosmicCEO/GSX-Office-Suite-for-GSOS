@@ -3605,6 +3605,8 @@ static void InitMenus(void) {
 static void HandleMenu(int item) {
   int menu = (int)(lastEvent.wmTaskData >> 16);      /* Ask runs its own event loop: copy first */
   if (showWindow) { HiliteMenu(0, menu); return; }
+  /* with no document open the other commands would use a document that is not there, which hangs the machine */
+  if (!docWindow && item != file_New && item != file_Open && item != file_OpenDlg && item != file_Quit && item != apple_About) { SysBeep(); HiliteMenu(0, menu); return; }
   /* what works on the slides themselves leaves the master view first */
   if (mview.open && (item == file_Save || item == file_SaveAs || item == show_Start || item == show_Here || item == slide_Table || item == edit_Special)) { LeaveMaster(); RedrawWindow(); }
   if (sorter && ((item >= ins_Rect && item <= ins_Text) || item == slide_Table || item == ins_Draw || item == ins_Symbol)) { sorter = 0; RedrawWindow(); }

@@ -3282,6 +3282,8 @@ static int Submenu(int item) {
 
 static void HandleMenu(int item) {
   int menu = (int)(lastEvent.wmTaskData >> 16);   /* read now: the save dialog reuses lastEvent */
+  /* with no document open the other commands would use a document that is not there, which hangs the machine */
+  if (!docWindow && item != 263 && item != file_Open && item != file_OpenDlg && item != file_Quit && item != apple_About) { SysBeep(); HiliteMenu(0, menu); return; }
   item = Submenu(item);
   if (item == 670 || item == 671) { TableSize(item == 671); HiliteMenu(0, menu); return; }
   if (item >= tab_Insert && item <= tab_AutoFit) { TableCommand(item); HiliteMenu(0, menu); return; }

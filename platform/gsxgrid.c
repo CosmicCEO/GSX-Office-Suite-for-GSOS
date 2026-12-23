@@ -2709,6 +2709,8 @@ static void NumberFormat(void) {
 
 static void HandleMenu(int item) {
   int menu = (int)(lastEvent.wmTaskData >> 16);      /* AskSave runs its own event loop: copy first */
+  /* with no document open the other commands would use a document that is not there, which hangs the machine */
+  if (!docWindow && item != file_New && item != file_Open && item != file_OpenDlg && item != file_Quit && item != apple_About) { SysBeep(); HiliteMenu(0, menu); return; }
   if (item == 600) {                                 /* Number Format */
     if (grid && !message) NumberFormat();
     HiliteMenu(0, menu); return;
