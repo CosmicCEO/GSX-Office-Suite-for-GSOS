@@ -545,7 +545,7 @@ static const gx_eff *EffAt(const gx_story *st, gx_u32 off);
 static int LineCol(const gx_line *ln) { int c = (int)ln->page; return c < colN ? c : colN - 1; }
 static int LineX(const gx_story *st, const gx_line *ln) {
   int x = ln->x / 8;
-  if (wrapOff) { gx_u8 a = EffAt(st, ln->start)->align; x = a == GA_CENTER ? (boxW - (int)(ln->width / 8)) / 2 : a == GA_RIGHT ? boxW - (int)(ln->width / 8) : EffAt(st, ln->start)->indent_l / 8; }
+  if (wrapOff) { gx_u8 a = EffAt(st, ln->start)->align; x = a == GA_CENTER ? (boxW - (int)(ln->width / 8)) / 2 : a == GA_RIGHT ? boxW - (int)(ln->width / 8) : (int)(gx_line_tab_origin(&deck->c, st, ln) / 8); }
   return boxX + LineCol(ln) * (colW + COL_GAP) + x;
 }
 static int LineY(const gx_line *ln) { return boxY + (int)(ln->y / 8); }
@@ -594,10 +594,9 @@ static const gx_u8 *LinkAt(const gx_story *st, gx_u32 off, gx_u32 *n) {
   return gx_props_get(&st->runs[ri].props, GP_LINK, n);
 }
 
-#define TAB_PX 36
-/* the width of the tab at off, x pixels into its line */
-static int TabW(const gx_story *st, gx_u32 off, int x) {
-  if (!EffAt(st, off)->tabn) return TAB_PX - x % TAB_PX;
+/* the width of the tab at off, x pixels into its line's text; the stops count from the box margin */
+static int TabW(const gx_story *st, const gx_line *ln, gx_u32 off, int x) {
+  x += (int)(gx_line_tab_origin(&deck->c, st, ln) / 8);
   return (int)(gx_tab_advance(&deck->c, st, off, (gx_u32)(x < 0 ? 0 : x) * 8, Measure, NULL) / 8);
 }
 
@@ -626,7 +625,7 @@ static void DrawLineText(const gx_story *st, const gx_line *ln) {
     gx_u8 c = st->text[i]; const gx_eff *e; Word f; int ef, eb, ept, esp; gx_u16 size; gx_u8 look; Point p1;
     if (c == 9) {
       if (n) { UseFont(fam, pt); SRun(buf, n, face, fg, bg); n = 0; }
-      GetPen(&p1); Move(TabW(st, i, p1.h - x0), 0);
+      GetPen(&p1); Move(TabW(st, ln, i, p1.h - x0), 0);
       continue;
     }
     { char one[2]; const char *t = one;
@@ -664,7 +663,7 @@ static void DrawBoxText(const gx_box *b, const gx_story *st, const Rect *r) {
         m[0] = (char)0xA5;
         if (e->list == GL_NUMBER) n = sprintf(m, "%lu.", (unsigned long)gx_story_list_number(&deck->c, st, ln->start));
         else if (e->level & 1) m[0] = '-';
-        MoveTo(LineX(st, ln) - GX_LIST_INDENT / 8 + 8, LineY(ln) + Ascent(ln));
+        MoveTo(LineX(st, ln) - (int)((long)GX_LIST_INDENT * viewPct / 800) + 8, LineY(ln) + Ascent(ln));
         SText(m, n);
       }
     }
@@ -1081,7 +1080,7 @@ static int LineOf(gx_u32 off) {
 }
 static int XAt(const gx_story *st, const gx_line *ln, gx_u32 off) {
   int x = 0; gx_u32 i;
-  for (i = ln->start; i < off && i < ln->start + ln->len; i++) x += st->text[i] == 9 ? TabW(st, i, x) : CharW(st, i);
+  for (i = ln->start; i < off && i < ln->start + ln->len; i++) x += st->text[i] == 9 ? TabW(st, ln, i, x) : CharW(st, i);
   return LineX(st, ln) + x;
 }
 static gx_u32 OffsetAt(const gx_story *st, int h, int v) {
@@ -1097,7 +1096,7 @@ static gx_u32 OffsetAt(const gx_story *st, int h, int v) {
   for (i = ln->start; i < ln->start + ln->len; i++) {
     int w;
     if (st->text[i] == GM_CR || st->text[i] == 0x0B) break;
-    w = st->text[i] == 9 ? TabW(st, i, x) : CharW(st, i);
+    w = st->text[i] == 9 ? TabW(st, ln, i, x) : CharW(st, i);
     if (h < x + w / 2) return i;
     x += w;
   }

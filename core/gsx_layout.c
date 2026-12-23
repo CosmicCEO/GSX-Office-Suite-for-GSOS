@@ -94,22 +94,41 @@ static gx_u16 plain_advance(const gx_common *c, const gx_story *s, gx_u32 k, gx_
   w = m(ctx, e.font, size, e.face, ch);
   return (gx_u16)((int)w + e.spacing > 0 ? (int)w + e.spacing : 0);
 }
+/* v eighth-points at the current zoom */
+static gx_s32 zoomed(gx_s32 v) { return v * (gx_s32)gx_layout_zoom / 100; }
+/* stops fall on whole pixels, so the layout and the drawing agree at every zoom */
+static gx_u32 stop_at(gx_u32 pos) { return (gx_u32)zoomed((gx_s32)pos) & ~7UL; }
+static gx_u16 default_tab(gx_u32 xnow) {
+  gx_u32 n = xnow / (gx_u32)zoomed(TAB_STOP) + 1, t = stop_at(n * TAB_STOP);
+  if (t <= xnow) t = stop_at((n + 1) * TAB_STOP);
+  return (gx_u16)(t - xnow);
+}
+/* where a line's text starts, from the margin: the tab stops count from the margin, not from here */
+static gx_u32 line_indent(const gx_eff *e, int first) {
+  gx_s32 v = (gx_s32)e->indent_l + (first ? (gx_s32)e->indent_first : 0);
+  return v > 0 ? (gx_u32)zoomed(v) : 0;
+}
+gx_u32 gx_line_tab_origin(const gx_common *c, const gx_story *s, const gx_line *ln) {
+  gx_eff e; gx_eff_par(c, s, ln->start, &e);
+  return line_indent(&e, !ln->start || s->text[ln->start - 1] == GM_CR) & ~7UL;
+}
 gx_u16 gx_tab_advance(const gx_common *c, const gx_story *s, gx_u32 k, gx_u32 xnow, gx_measure_fn m, void *ctx) {
   gx_eff e; gx_u16 i;
   gx_eff_par(c, s, k, &e);
   for (i = 0; i < e.tabn; i++) {
     gx_u32 pos = (gx_u32)e.tabs[i * 3] | ((gx_u32)e.tabs[i * 3 + 1] << 8), seg = 0, j; gx_u8 kind = e.tabs[i * 3 + 2];
+    pos = stop_at(pos);
     if (pos <= xnow) continue;
     if (kind != GTAB_LEFT) {                    /* the text up to the next tab sits against the stop */
       for (j = k + 1; j < s->tlen && s->text[j] != 0x09 && s->text[j] != GM_CR && s->text[j] != 0x0B; j++) {
         if (kind == GTAB_DECIMAL && s->text[j] == '.') break;
         seg += plain_advance(c, s, j, m, ctx);
       }
-      if (kind == GTAB_CENTER) seg /= 2;
+      if (kind == GTAB_CENTER) seg = seg / 2 & ~7UL;
     }
     return (gx_u16)(pos > xnow + seg ? pos - xnow - seg : 0);
   }
-  return (gx_u16)(((xnow / TAB_STOP) + 1) * TAB_STOP - xnow);
+  return default_tab(xnow);
 }
 /* ---- date fields ---- */
 static char dateText[GX_NDATEFMT][32];
@@ -143,7 +162,7 @@ static gx_u16 adv(LCtx *L, const gx_eff *pe, const gx_ovr *o, gx_u8 ch, gx_u32 x
   if (o->has_font) { font = o->font; }
   if (o->has_size) { size = o->size; }
   if (o->has_face) { face = o->face; }
-  if (ch == 0x09) { gx_u32 nx = ((xnow / TAB_STOP) + 1) * TAB_STOP; return (gx_u16)(nx - xnow); }
+  if (ch == 0x09) return default_tab(xnow);
   if (ch == GM_SOFTHYPHEN || ch == GM_OBJECT || ch == 0x0B || ch == 0x0C || ch == GM_COLBREAK || ch == GM_CR) return 0;
   if (ch == GM_FOREIGN) ch = '?';
   if (ch == GM_FIELD) ch = '#';
@@ -233,15 +252,15 @@ static int layout_range(const gx_common *c, const gx_wdoc *d, const gx_story *s,
     if (!first_on_page || y > 0) y += pe->space_before;
     while (i < pend) {
       gx_u32 lstart = i, w = 0, lastbrk = 0, wbrk = 0, k, lend, maxsize = 0, lw = 0, forced = 0, pagebreak = 0;
-      gx_s32 avail; gx_u32 xoff; gx_line ln; gx_u32 rr = run, rrs = rs;
-      xoff = pe->indent_l + (firstline ? (gx_s32)pe->indent_first : 0) > 0 ? (gx_u32)(pe->indent_l + (firstline ? pe->indent_first : 0)) : 0;
-      avail = (gx_s32)width - (gx_s32)xoff - (gx_s32)(pe->indent_r > 0 ? pe->indent_r : 0);
+      gx_s32 avail; gx_u32 xoff, org; gx_line ln; gx_u32 rr = run, rrs = rs;
+      xoff = line_indent(pe, firstline); org = xoff & ~7UL;
+      avail = (gx_s32)width - (gx_s32)xoff - (pe->indent_r > 0 ? zoomed(pe->indent_r) : 0);
       if (avail < 16) avail = 16;
       lend = pend;
       for (k = lstart; k < pend; k++) {
         gx_u8 ch = s->text[k]; gx_u16 cw;
         while (rr + 1 < s->nruns && k >= rrs + s->runs[rr].len) { rrs += s->runs[rr].len; rr++; }
-        cw = ch == 0x09 && pe->tabn ? gx_tab_advance(c, s, k, w, m, ctx) : adv_at(&L, pe, &L.ovr[rr], k, w);
+        cw = ch == 0x09 && pe->tabn ? gx_tab_advance(c, s, k, org + w, m, ctx) : adv_at(&L, pe, &L.ovr[rr], k, org + w);
         if (ch == GM_CR) { lend = k + 1; forced = 1; break; }
         if (ch == 0x0B || ch == GM_COLBREAK) { lend = k + 1; forced = 1; break; }
         if (ch == 0x0C) { lend = k + 1; forced = 1; pagebreak = 1; break; }
@@ -259,7 +278,7 @@ static int layout_range(const gx_common *c, const gx_wdoc *d, const gx_story *s,
         for (q = lstart; q < lend; q++) {
           gx_u8 ch = s->text[q]; gx_u16 cw; gx_u16 sz;
           while (rq + 1 < s->nruns && q >= rqs + s->runs[rq].len) { rqs += s->runs[rq].len; rq++; }
-          cw = ch == 0x09 && pe->tabn ? gx_tab_advance(c, s, q, widthsofar, m, ctx) : adv_at(&L, pe, &L.ovr[rq], q, widthsofar);
+          cw = ch == 0x09 && pe->tabn ? gx_tab_advance(c, s, q, org + widthsofar, m, ctx) : adv_at(&L, pe, &L.ovr[rq], q, org + widthsofar);
           sz = L.ovr[rq].has_size ? L.ovr[rq].size : pe->size8;
           if (sz > maxsize) maxsize = sz;
           widthsofar += cw;

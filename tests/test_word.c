@@ -362,4 +362,20 @@ static void test_write_072(void) {
   gx_set_now(2026, 12, 22, 9, 5); CHECK(!strcmp(gx_date_text(1), "Tuesday, December 22, 2026") && !strcmp(gx_date_text(0), "12/22/2026"));
   gx_wdoc_free(e); gx_wb_free(&w); gx_wdoc_free(d);
 }
-int main(void) { RUN(test_write_072); RUN(test_styles_templates); RUN(test_table_tools); RUN(test_cell_shading_and_notes); RUN(test_change_case); RUN(test_table_edit); RUN(test_lists_and_counts); RUN(test_container); RUN(test_worked_example); RUN(test_edit); RUN(test_undo_join); RUN(test_find); RUN(test_justify_slack); RUN(test_serialize_story); RUN(test_utf8); RUN(test_tables_and_text); RUN(test_layout); DONE(); }
+/* tab stops count from the margin, indents and stops scale with the zoom */
+static void test_tabs_margin_zoom(void) {
+  gx_wdoc *d = gx_wdoc_new(); gx_story *b = d->body; gx_layout l; gx_u8 v[6], two[2]; gx_u16 cw = fixed(NULL, 0, 96, 0, 'b');
+  CHECK_EQ(gx_story_insert(b, 0, "\tb", 2), 0);
+  CHECK_EQ(gx_tabs_parse("1", v, 2), 1); CHECK_EQ(gx_story_par_prop(b, 0, GP_TABS, v, 3), 0);
+  two[0] = 288 & 255; two[1] = 288 >> 8; CHECK_EQ(gx_story_par_prop(b, 0, GP_INDENT_FIRST, two, 2), 0);
+  CHECK_EQ(gx_layout_story(&d->c, d, b, 4000, 0, fixed, NULL, &l), 0);
+  CHECK_EQ(l.lines[0].x, 288); CHECK_EQ(l.lines[0].x + l.lines[0].width, 576 + cw); CHECK_EQ(gx_line_tab_origin(&d->c, b, &l.lines[0]), 288); gx_layout_free(&l);
+  gx_layout_zoom = 200;
+  CHECK_EQ(gx_layout_story(&d->c, d, b, 8000, 0, fixed, NULL, &l), 0);
+  CHECK_EQ(l.lines[0].x, 576); CHECK_EQ(l.lines[0].x + l.lines[0].width, 1152 + cw); gx_layout_free(&l);
+  gx_layout_zoom = 150;                                   /* default stops are half an inch of the zoomed page, on whole pixels */
+  CHECK_EQ(gx_tab_advance(&d->c, b, 0, 1728, fixed, NULL), 2160 - 1728);
+  gx_layout_zoom = 33; CHECK_EQ(gx_tab_advance(&d->c, b, 0, 184, fixed, NULL), 280 - 184);
+  gx_layout_zoom = 100; gx_wdoc_free(d);
+}
+int main(void) { RUN(test_tabs_margin_zoom); RUN(test_write_072); RUN(test_styles_templates); RUN(test_table_tools); RUN(test_cell_shading_and_notes); RUN(test_change_case); RUN(test_table_edit); RUN(test_lists_and_counts); RUN(test_container); RUN(test_worked_example); RUN(test_edit); RUN(test_undo_join); RUN(test_find); RUN(test_justify_slack); RUN(test_serialize_story); RUN(test_utf8); RUN(test_tables_and_text); RUN(test_layout); DONE(); }

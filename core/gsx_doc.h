@@ -255,7 +255,8 @@ void gx_layout_free(gx_layout *l);
  * page_h = 0 means a single unbounded page. Tables (d may be NULL if none) are laid out as one block line per table.
  * line.justify is set for justified lines that are not the last line of their paragraph. */
 enum { GTAB_LEFT = 0, GTAB_CENTER = 1, GTAB_RIGHT = 2, GTAB_DECIMAL = 3 };
-/* Width of the tab at byte k of s, xnow eighth-points into its line. */
+/* Width of the tab at byte k of s, xnow eighth-points from the margin, at gx_layout_zoom. */
+gx_u32 gx_line_tab_origin(const gx_common *c, const gx_story *s, const gx_line *ln);   /* margin to the start of ln's text */
 gx_u16 gx_tab_advance(const gx_common *c, const gx_story *s, gx_u32 k, gx_u32 xnow, gx_measure_fn m, void *ctx);
 /* What is measured and drawn for ch under small or all capitals. */
 void gx_glyph_caps(gx_u8 caps, gx_u8 *ch, gx_u16 *size8);
