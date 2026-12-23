@@ -444,6 +444,7 @@ int gx_numfmt(const char *code, double v, gx_wbuf *w) {
       if (ch == 'E' || ch == 'e') { general_text(neg ? -v : v, w); return w->err; }     /* scientific: not supported, falls back */
       if (ch == '_' || ch == '*') { if (p[1]) p++; if (ch == '_') { char *dst = seen_digit ? suffix : prefix; size_t *dl = seen_digit ? &sl : &pl; if (*dl < 120) dst[(*dl)++] = ' '; } continue; }
       if (ch == '@') continue;
+      if (ch == '[') { while (p[1] && *p != ']') p++; continue; }    /* [Red]: the colour is the screen's job */
       { char *dst = seen_digit ? suffix : prefix; size_t *dl = seen_digit ? &sl : &pl; if (*dl < 120) dst[(*dl)++] = ch; if (seen_digit) after_digits = 1; }
     }
     prefix[pl] = 0; suffix[sl] = 0;

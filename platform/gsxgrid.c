@@ -2249,15 +2249,36 @@ static int Changes(int item) {
       || (item >= 500 && item <= 516) || (item >= 530 && item <= 537);
 }
 
+/* Each line shows what the format looks like. The last one asks for a format code. */
+#define NFMT 18
+static void NumberFormat(void) {
+  static const char *const label[NFMT] = { "General", "Number  1234.50", "Comma  1,234.50", "Comma  (1,234.50)", "Comma  red (1,234.50)",
+    "Currency  $1,234.50", "Currency  ($1,234.50)", "Accounting  $  1,234.50", "Percent  12%", "Percent  12.34%",
+    "Date  1/31/2025", "Date  Jan 31, 2025", "Date  31-Jan-2025", "Date  2025-01-31", "Time  14:30", "Time  2:30 PM", "Date and time", "Custom..." };
+  static const char *const code[NFMT - 1] = { "General", "0.00", "#,##0.00", "#,##0.00_);(#,##0.00)", "#,##0.00_);[Red](#,##0.00)",
+    "$#,##0.00", "$#,##0.00_);($#,##0.00)", "_($* #,##0.00_);_($* (#,##0.00);_($* \"-\"??_);_(@_)", "0%", "0.00%",
+    "m/d/yyyy", "mmm d, yyyy", "d-mmm-yyyy", "yyyy-mm-dd", "h:mm", "h:mm AM/PM", "m/d/yyyy h:mm" };
+  static char custom[FIND_MAX];
+  int i, k;
+  if (editing) Commit();
+  for (i = 0; i < NFMT; i++) pickItem[i] = (char *)label[i];
+  k = Pick("Number Format", NFMT);
+  if (k < 0) return;
+  if (k == NFMT - 1) {
+    const gx_gcell *cell = gx_sheet_cell(sheet, selR, selC);
+    custom[0] = 0;
+    if (cell) strncat(custom, grid->fmts[grid->xfs[cell->xf].numfmt], FIND_MAX - 1);
+    if (!AskText("Format code (0 # , . $ % m d y h):", custom) || !custom[0]) return;
+  }
+  Mark();
+  SetFormat(k == NFMT - 1 ? custom : code[k]);
+}
+
 static void HandleMenu(int item) {
   int menu = (int)(lastEvent.wmTaskData >> 16);      /* AskSave runs its own event loop: copy first */
-  if (item == 600) {                                 /* Number Format: one line per format, then the old command */
-    static const char *const fmt[] = { "General", "Number", "Comma", "Currency", "Percent" };
-    int i, k;
-    if (!grid || message) { HiliteMenu(0, menu); return; }
-    for (i = 0; i < 5; i++) pickItem[i] = (char *)fmt[i];
-    k = Pick("Number Format", 5);
-    item = k < 0 ? 0 : 280 + k;
+  if (item == 600) {                                 /* Number Format */
+    if (grid && !message) NumberFormat();
+    HiliteMenu(0, menu); return;
   }
   if (Changes(item) && grid && !message) { if (editing) Commit(); Mark(); }
   switch (item) {
