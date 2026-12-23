@@ -17,7 +17,7 @@ enum {
 /* face bits = QuickDraw II text face bits */
 enum { GF_BOLD = 1, GF_ITALIC = 2, GF_UNDERLINE = 4, GF_OUTLINE = 8, GF_SHADOW = 16,
        GF_STRIKE = 32, GF_SUPER = 64, GF_SUB = 128 };          /* the last three are ours, not QuickDraw's */
-enum { GL_NONE = 0, GL_BULLET = 1, GL_NUMBER = 2 };              /* first byte of GP_LIST; the second is the level */
+enum { GL_NONE = 0, GL_BULLET = 1, GL_NUMBER = 2, GL_OUTLINE = 3 };   /* outline: 1. 1.1. 1.1.1. */              /* first byte of GP_LIST; the second is the level */
 #define GX_LIST_INDENT 288                                       /* eighth-points per list level */
 enum { GA_LEFT = 0, GA_CENTER = 1, GA_RIGHT = 2, GA_JUSTIFY = 3 };
 /* marker bytes in story text */
@@ -152,9 +152,11 @@ typedef struct {
   gx_u32 first_header, first_footer, even_header, even_footer;
   gx_u16 head_top, foot_bottom;                  /* distance of header and footer from the page edge; 0 = 36 pt */
   gx_u8 num_format; gx_u16 num_start;            /* page numbers; start 0 = continue */
+  gx_u8 border;                                  /* page border, GPB_* */
 } gx_sect;
 enum { GSF_FIRST_DIFFERENT = 1, GSF_ODD_EVEN = 2 };              /* gx_sect.flags */
 enum { GN_ARABIC = 0, GN_LOWER = 1, GN_UPPER = 2, GN_ROMAN_LOWER = 3, GN_ROMAN_UPPER = 4 };
+enum { GPB_NONE = 0, GPB_SINGLE = 1, GPB_DOUBLE = 2, GPB_THICK = 3, GPB_SHADOW = 4 };
 enum { GH_MAIN = 0, GH_FIRST = 1, GH_EVEN = 2 };
 enum { GFD_PAGE = 1, GFD_PAGES = 2 };                            /* GM_FIELD type byte */
 typedef struct {
@@ -202,6 +204,20 @@ int  gx_table_formula(gx_wdoc *d, const gx_table *t, gx_u32 idx, const char *exp
 int  gx_table_set_formula(gx_wdoc *d, gx_table *t, gx_u32 idx, const char *expr);   /* write the result and keep the formula */
 int  gx_table_recalc(gx_wdoc *d, gx_table *t);      /* cells changed; a cell typed over loses its formula */
 gx_u32 gx_story_list_number(const gx_common *c, const gx_story *s, gx_u32 off);   /* 1.. for a numbered paragraph */
+/* The number or bullet of the list paragraph at off; empty for other paragraphs. out: 40 bytes */
+void gx_list_marker(const gx_common *c, const gx_story *s, gx_u32 off, char *out);
+/* For the paragraphs [lo, hi) touches, as one undo step; both return how many changed.
+ * set_list: kind 0 removes, else levels are kept. list_level: move list paragraphs dir levels, within 0..8. */
+int  gx_story_set_list(const gx_common *c, gx_story *s, gx_u32 lo, gx_u32 hi, int kind);
+int  gx_story_list_level(const gx_common *c, gx_story *s, gx_u32 lo, gx_u32 hi, int dir);
+/* ---------- typed values (gsx_style.c) ---------- */
+/* Next signed decimal in *p (spaces and commas skipped), times unit. 0 if there is none. */
+int  gx_read_num(const char **p, long unit, long *out);
+/* "1 3c 4.5d" (inches; l c r d) to GP_TABS bytes in rising order: the number of stops, or -1 if not understood. */
+int  gx_tabs_parse(const char *s, gx_u8 *v, int max);
+void gx_tabs_format(const gx_u8 *v, int n, char *out, int cap);
+#define GX_DATE_FORMATS 6
+void gx_date_text(int year, int month, int day, int wday, int fmt, char *out);   /* month 1..12, wday 0 = Sunday; out: 40 bytes */
 void gx_wdoc_counts(const gx_wdoc *d, gx_u32 *words, gx_u32 *chars, gx_u32 *pars);
 
 /* ---------- named styles, templates (gsx_style.c) ---------- */

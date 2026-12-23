@@ -323,4 +323,45 @@ static void test_styles_templates(void) {
   for (k = 0; k < 3; k++) { e = gx_wdoc_template(k); CHECK(e && e->body->npars > 3 && !gx_story_check(e->body)); gx_wdoc_free(e); }
   gx_wb_free(&w); gx_wdoc_free(d2); gx_wdoc_free(d);
 }
-int main(void) { RUN(test_styles_templates); RUN(test_table_tools); RUN(test_cell_shading_and_notes); RUN(test_change_case); RUN(test_table_edit); RUN(test_lists_and_counts); RUN(test_container); RUN(test_worked_example); RUN(test_edit); RUN(test_undo_join); RUN(test_find); RUN(test_justify_slack); RUN(test_serialize_story); RUN(test_utf8); RUN(test_tables_and_text); RUN(test_layout); DONE(); }
+static void test_write_072(void) {
+  gx_wdoc *d = gx_wdoc_new(), *e = NULL; gx_story *b = d->body; gx_u8 v[24]; char out[48]; const char *p; long n; gx_wbuf w; gx_sect x; gx_eff ef; gx_u8 two[2];
+  p = " -0.5, 1.25 x"; CHECK(gx_read_num(&p, 576, &n) && n == -288); CHECK(gx_read_num(&p, 576, &n) && n == 720); CHECK(!gx_read_num(&p, 576, &n));
+  CHECK_EQ(gx_tabs_parse("3c 1 4.5d 2r", v, 8), 4);
+  gx_tabs_format(v, 4, out, sizeof out); CHECK(!strcmp(out, "1 2r 3c 4.5d"));
+  CHECK_EQ(gx_tabs_parse("", v + 12, 4), 0); CHECK_EQ(gx_tabs_parse("1x", v + 12, 4), -1); CHECK_EQ(gx_tabs_parse("-1", v + 12, 4), -1); CHECK_EQ(gx_tabs_parse("1 2 3", v + 12, 2), -1);
+  gx_tabs_parse("2", v, 8);
+  CHECK_EQ(gx_story_insert(b, 0, "a\tb\rone\rtwo\rthree\rfour", 22), 0);
+  CHECK_EQ(gx_story_par_prop(b, 0, GP_TABS, v, 3), 0);
+  CHECK_EQ(gx_tab_advance(&d->c, b, 1, 48, fixed, NULL), 1152 - 48);
+  CHECK_EQ(gx_story_set_list(&d->c, b, 4, b->tlen, GL_OUTLINE), 4);
+  CHECK_EQ(gx_story_list_level(&d->c, b, 8, 17, 1), 2);             /* "two" and "three" */
+  CHECK_EQ(gx_story_list_level(&d->c, b, 12, 13, 1), 1);            /* "three" again */
+  gx_list_marker(&d->c, b, 4, out); CHECK(!strcmp(out, "1."));
+  gx_list_marker(&d->c, b, 8, out); CHECK(!strcmp(out, "1.1."));
+  gx_list_marker(&d->c, b, 12, out); CHECK(!strcmp(out, "1.1.1."));
+  gx_list_marker(&d->c, b, 18, out); CHECK(!strcmp(out, "2."));
+  CHECK_EQ(gx_story_set_list(&d->c, b, 4, b->tlen, GL_NUMBER), 4);  /* levels stay */
+  gx_list_marker(&d->c, b, 8, out); CHECK(!strcmp(out, "a."));
+  gx_list_marker(&d->c, b, 12, out); CHECK(!strcmp(out, "i."));
+  CHECK_EQ(gx_story_list_level(&d->c, b, 4, 5, -1), 0);             /* already at the top */
+  gx_story_set_list(&d->c, b, 4, b->tlen, GL_BULLET);
+  gx_list_marker(&d->c, b, 8, out); CHECK(!strcmp(out, "o"));
+  CHECK_EQ(gx_story_undo(b), 0); gx_list_marker(&d->c, b, 8, out); CHECK(!strcmp(out, "a."));   /* one step */
+  two[0] = 96; two[1] = 0; CHECK_EQ(gx_story_par_prop(b, 0, GP_SPACE_BEFORE, two, 2), 0);
+  x = d->sect; x.border = GPB_DOUBLE; CHECK_EQ(gx_sect_put(d, 0, &x), 0);
+  CHECK_EQ(gx_sect_break(d, 4), 0);
+  gx_wb_init(&w); CHECK_EQ(gx_wdoc_save(d, &w), 0); CHECK_EQ(gx_wdoc_load(w.p, w.len, &e), 0);
+  if (e) {
+    CHECK_EQ(e->sect.border, GPB_DOUBLE); CHECK(gx_sect_get(e, 1, &x) == 0 && x.border == GPB_DOUBLE);
+    gx_eff_par(&e->c, e->body, 0, &ef); CHECK(ef.tabn == 1 && ef.tabs[1] == (1152 >> 8) && ef.space_before == 96);
+    gx_list_marker(&e->c, e->body, 14, out); CHECK(!strcmp(out, "i."));
+  }
+  CHECK_EQ(gx_story_clear_format(b, 0, b->tlen), 0); gx_eff_par(&d->c, b, 0, &ef); CHECK_EQ(ef.tabn, 0);
+  { gx_u8 sb[64]; gx_wbuf sw; gx_wb_init(&sw); x = d->sect; gx_sect_encode(&x, &sw); CHECK_EQ(sw.len, 48); memcpy(sb, sw.p, 47);
+    CHECK(gx_sect_decode(sb, 47, &x) == 0 && x.border == 0); gx_wb_free(&sw); }       /* a 0.7.1 section still loads */
+  gx_date_text(2026, 12, 22, 2, 3, out); CHECK(!strcmp(out, "Tuesday, December 22, 2026"));
+  gx_date_text(2026, 1, 5, 1, 0, out); CHECK(!strcmp(out, "1/5/2026"));
+  gx_date_text(2026, 1, 5, 1, 5, out); CHECK(!strcmp(out, "2026-01-05"));
+  gx_wdoc_free(e); gx_wb_free(&w); gx_wdoc_free(d);
+}
+int main(void) { RUN(test_write_072); RUN(test_styles_templates); RUN(test_table_tools); RUN(test_cell_shading_and_notes); RUN(test_change_case); RUN(test_table_edit); RUN(test_lists_and_counts); RUN(test_container); RUN(test_worked_example); RUN(test_edit); RUN(test_undo_join); RUN(test_find); RUN(test_justify_slack); RUN(test_serialize_story); RUN(test_utf8); RUN(test_tables_and_text); RUN(test_layout); DONE(); }

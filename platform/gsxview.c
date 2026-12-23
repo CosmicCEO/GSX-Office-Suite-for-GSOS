@@ -82,6 +82,7 @@ static gx_u32 bodyCaret = 0;
 static int pendFace = -1;               /* style chosen with nothing selected: applies to the next typed character; -1 = none */
 static int pendFont = -1, pendSize = -1; /* same for font (table index) and size (points) */
 static int caretShown = 0;             /* the caret is currently inverted on screen */
+static int showMarks = 0;              /* View > Formatting Marks: screen only, nothing is stored */
 static int extMode = 0, colMode = 0;   /* F8 extend selection; rectangular (column) selection */
 static int colX0 = 0, colX1 = 0;       /* its two edges, document x */
 static int colDrag = 0;                /* the mouse sets colX1 itself */
@@ -167,6 +168,7 @@ static const gx_eff *EffAt(const gx_story *st, gx_u32 off) {
 }
 
 static int Notes(int draw, int y);
+static void DrawPageBorder(gx_u32 k);
 static void DrawRuler(void);
 static int CellBox(const gx_table *t, gx_u32 idx, Rect *box);
 
@@ -321,7 +323,26 @@ static int GapExtra(const gx_line *ln, gx_u32 off) {
 
 /* tab stops every half inch from the start of the line's text, as in the core layout (36 pixels) */
 #define TAB_PX 36
-static int TabW(int fromLineStart) { return TAB_PX - fromLineStart % TAB_PX; }
+static int TabW(const gx_story *s, gx_u32 off, int fromLineStart) {
+  if (fromLineStart < 0) fromLineStart = 0;
+  if (!EffAt(s, off)->tabn) return TAB_PX - fromLineStart % TAB_PX;
+  return (int)(gx_tab_advance(&doc->c, s, off, (gx_u32)fromLineStart * 8, Measure, NULL) / 8);
+}
+
+/* A formatting mark drawn over the text; the pen does not move. */
+static void FmtMark(unsigned char c, int width) {
+  Point p; int m;
+  GetPen(&p);
+  if (c == ' ') { m = p.h - width / 2 - 1; MoveTo(m, p.v - 3); LineTo(m, p.v - 3); }
+  else if (c == 9 && width > 3) {
+    MoveTo(p.h + 1, p.v - 3); LineTo(p.h + width - 2, p.v - 3);
+    MoveTo(p.h + width - 5, p.v - 5); LineTo(p.h + width - 2, p.v - 3); LineTo(p.h + width - 5, p.v - 1);
+  } else if (c == GM_CR) { UseFont(0, 0); SetTextFace(0); DrawChar(0xA6); }          /* Mac Roman pilcrow */
+  else if (c == 0x0B) { MoveTo(p.h + 7, p.v - 7); LineTo(p.h + 7, p.v - 3); LineTo(p.h + 2, p.v - 3); LineTo(p.h + 4, p.v - 5); MoveTo(p.h + 2, p.v - 3); LineTo(p.h + 4, p.v - 1); }
+  else if (c == GM_COLBREAK) { MoveTo(p.h + 2, p.v - 6); LineTo(p.h + 12, p.v - 6); MoveTo(p.h + 2, p.v - 3); LineTo(p.h + 12, p.v - 3); }
+  else if (c == GM_SOFTHYPHEN) { MoveTo(p.h - 1, p.v - 6); LineTo(p.h + 2, p.v - 6); LineTo(p.h + 2, p.v - 4); }
+  MoveTo(p.h, p.v);
+}
 
 static void FieldText(const gx_story *s, gx_u32 off, char *buf);
 static void DrawStoryBytes(const gx_story *s, gx_u32 start, gx_u32 len, const gx_line *just) {
@@ -332,7 +353,8 @@ static void DrawStoryBytes(const gx_story *s, gx_u32 start, gx_u32 len, const gx
     unsigned char c = s->text[i]; const gx_eff *e; Word f; int ef, eb, ept;
     if (c == 9) {
       if (n > 0) { UseFont(fam, pt); DrawRun(buf, n, face, fg, bg); n = 0; }
-      GetPen(&p1); Move(TabW(p1.h - p0.h), 0);
+      GetPen(&p1);
+      { int w = TabW(s, i, p1.h - p0.h); if (showMarks) FmtMark(9, w); Move(w, 0); }
       continue;
     }
     if (c == GM_FOOTREF) {                               /* the note's number, raised */
@@ -354,12 +376,18 @@ static void DrawStoryBytes(const gx_story *s, gx_u32 start, gx_u32 len, const gx
       DrawRun(num, (int)strlen(num), e->face, QDColor(e->color, 0), QDColor(e->back, 15));
       continue;
     }
+    if (showMarks && (c == GM_CR || c == 0x0B || c == GM_COLBREAK || c == GM_SOFTHYPHEN)) {
+      if (n > 0) { UseFont(fam, pt); DrawRun(buf, n, face, fg, bg); n = 0; }
+      FmtMark(c, 0);
+      continue;
+    }
     if (c < 32 || c == 127) continue;
     e = EffAt(s, i); f = FamOf(e->font); ef = QDColor(e->color, 0); eb = QDColor(e->back, 15); ept = FacePt(e->size8, e->face);
     if (n > 0 && (e->face != face || f != fam || ept != pt || ef != fg || eb != bg || n >= 95)) { UseFont(fam, pt); DrawRun(buf, n, face, fg, bg); n = 0; }
     face = e->face; fam = f; pt = ept; fg = ef; bg = eb;
     buf[n++] = (char)c;
-    if (just) { int g = GapExtra(just, i); if (g > 0) { UseFont(fam, pt); DrawRun(buf, n, face, fg, bg); n = 0; Move(g, 0); } }
+    if (showMarks && c == ' ') { UseFont(fam, pt); DrawRun(buf, n, face, fg, bg); n = 0; FmtMark(' ', PxWidth(e->font, e->size8, e->face, ' ')); }
+    if (just) { int g = GapExtra(just, i); if (g > 0) { if (n > 0) { UseFont(fam, pt); DrawRun(buf, n, face, fg, bg); n = 0; } Move(g, 0); } }
   }
   if (n > 0) { UseFont(fam, pt); DrawRun(buf, n, face, fg, bg); }
   SetTextFace(0);
@@ -607,7 +635,7 @@ static int FindLine(gx_u32 off) { int ox, oy; const gx_layout *l = Active(&ox, &
 static int XAt(const gx_line *ln, gx_u32 off, int ox) {
   int x = ln->x / 8 + ox; gx_u32 i;
   for (i = ln->start; i < off && i < ln->start + ln->len; i++)
-    x += ES()->text[i] == 9 ? TabW(x - ox - ln->x / 8) : CharW(i) + (cellStory ? 0 : GapExtra(ln, i));
+    x += ES()->text[i] == 9 ? TabW(ES(), i, x - ox - ln->x / 8) : CharW(i) + (cellStory ? 0 : GapExtra(ln, i));
   return x;
 }
 
@@ -628,7 +656,7 @@ static gx_u32 ColAt(const gx_line *ln, int x, int ox) {     /* offset in line ln
   gx_u32 i; int acc = ln->x / 8 + ox, w;
   for (i = ln->start; i < ln->start + ln->len; i++) {
     if (ES()->text[i] == GM_CR || ES()->text[i] == 0x0B || ES()->text[i] == 0x0C) break;
-    w = ES()->text[i] == 9 ? TabW(acc - ox - ln->x / 8) : CharW(i) + (cellStory ? 0 : GapExtra(ln, i));
+    w = ES()->text[i] == 9 ? TabW(ES(), i, acc - ox - ln->x / 8) : CharW(i) + (cellStory ? 0 : GapExtra(ln, i));
     if (x < acc + w / 2) break;
     acc += w;
   }
@@ -706,7 +734,7 @@ static gx_u32 PointOffset(int x, int y) {   /* document coordinates -> offset in
   for (i = ln->start; i < ln->start + ln->len; i++) {
     int w;
     if (ES()->text[i] == GM_CR || ES()->text[i] == 0x0B) break;
-    w = ES()->text[i] == 9 ? TabW(acc - ox - ln->x / 8) : CharW(i) + (cellStory ? 0 : GapExtra(ln, i));
+    w = ES()->text[i] == 9 ? TabW(ES(), i, acc - ox - ln->x / 8) : CharW(i) + (cellStory ? 0 : GapExtra(ln, i));
     if (x < acc + w / 2) return i;
     acc += w;
   }
@@ -807,6 +835,7 @@ static void RedrawAfterEdit(gx_u32 eoff, int delta) {
           EraseRect(&band);
           SetField(n->page);
           DrawLine(n);
+          DrawPageBorder(n->page);                  /* the erased band crossed it */
         }
       }
       caretShown = 0;
@@ -1033,6 +1062,7 @@ static void PageMove(int dir, int extend);
 static void ClearAllFormatting(void);
 static void MovePar(int dir);
 static void Promote(int dir);
+static void ListLevel(int dir);
 static void TypeKey(int c, unsigned mods) {
   gx_u8 b; Rect r; int li, ext = (mods & 0x0200) != 0 || extMode, arrow = c == 0x08 || c == 0x15 || c == 0x0A || c == 0x0B;
   if (!Editable()) return;
@@ -1119,10 +1149,15 @@ static void TypeKey(int c, unsigned mods) {
   else if (c == 9) b = 9;
   else if ((c >= 32 && c < 127) || c >= 128) b = (gx_u8)c;
   else return;
+  if (b == 9 && !cellStory && anchor == caret) {        /* at the start of a list item: change its level */
+    gx_u32 st = 0; gx_story_par_index(doc->body, caret, &st);
+    if (caret == st && EffAt(doc->body, st)->list) { ListLevel((mods & 0x0200) ? -1 : 1); return; }
+  }
   if (anchor != caret) { InsertBytes(&b, 1); return; }
   if (b == GM_CR && !cellStory) {
     gx_u32 st = 0, pi = gx_story_par_index(doc->body, caret, &st);
     if (doc->body->pars[pi].len == 1 && EffAt(doc->body, st)->list) {
+      if (EffAt(doc->body, st)->level) { ListLevel(-1); return; }
       CaretOff();
       if (gx_story_par_prop(doc->body, st, GP_LIST, NULL, 0) == GX_OK) RefreshAll();
       return;
@@ -1242,11 +1277,13 @@ static void DrawLine(const gx_line *ln) {
   if (ln->start == 0 || b->text[ln->start - 1] == GM_CR) {
     e = EffAt(b, ln->start);
     if (e->list) {                      /* bullet or number in the room the list indent leaves */
-      char m[12]; int n = 1, h = (int)(ln->height / 8);
-      m[0] = (char)0xA5;                /* Mac Roman bullet */
-      if (e->list == GL_NUMBER) n = sprintf(m, "%lu.", (unsigned long)gx_story_list_number(&doc->c, b, ln->start));
-      MoveTo(ln->x / 8 + 4 - GX_LIST_INDENT / 8 + 8, (int)(ln->y / 8) + topPad + h + 1 - (h / 5 > 3 ? h / 5 : 3));
-      UseFont(0, 0); DrawText((Pointer)m, n);
+      static char m[40]; int n, w = 0, k, x = ln->x / 8 + 4 - GX_LIST_INDENT / 8 + 8, h = (int)(ln->height / 8);
+      int outline = e->list == GL_OUTLINE;
+      gx_list_marker(&doc->c, b, ln->start, m); n = (int)strlen(m);
+      UseFont(0, 0);
+      if (outline) { for (k = 0; k < n; k++) w += CharWidth(m[k]); x = ln->x / 8 + 4 - w - 4; }   /* 1.1.1. grows leftwards */
+      MoveTo(x, (int)(ln->y / 8) + topPad + h + 1 - (h / 5 > 3 ? h / 5 : 3));
+      DrawText((Pointer)m, n);
     }
   }
   if (ln->len && b->text[ln->start + ln->len - 1] == 0x0C) {       /* page break: a dashed rule */
@@ -1305,12 +1342,29 @@ static void DrawRuler(void) {
   }
 }
 
+/* 24 points in from the paper edge, as the section asks. */
+static void DrawPageBorder(gx_u32 k) {
+  gx_sect s; Rect r; int in;
+  if (k >= pages.n) return;
+  PageSect(k, &s);
+  if (!s.border) return;
+  in = Px(192);
+  r.v1 = (int)(pages.p[k].y / 8) + topPad + in; r.v2 = (int)(pages.p[k].y / 8) + topPad + (int)(pages.p[k].h / 8) - in;
+  r.h1 = 4 + in; r.h2 = 4 + (int)(pages.p[k].w / 8) - in;
+  if (s.border == GPB_THICK) SetPenSize(4, 2);
+  FrameRect(&r);
+  SetPenSize(1, 1);
+  if (s.border == GPB_DOUBLE) { InsetRect(&r, 4, 2); FrameRect(&r); }
+  if (s.border == GPB_SHADOW) { SetPenSize(4, 2); MoveTo(r.h1 + 4, r.v2); LineTo(r.h2, r.v2); LineTo(r.h2, r.v1 + 2); SetPenSize(1, 1); }
+}
+
 static void DrawPage(gx_u32 k, const Rect *vis) {
   Rect pr, box; int f;
   pr.v1 = (int)(pages.p[k].y / 8) + topPad; pr.v2 = pr.v1 + (int)(pages.p[k].h / 8);
   pr.h1 = 3; pr.h2 = 5 + (int)(pages.p[k].w / 8);
   if (pr.v2 < vis->v1 || pr.v1 > vis->v2) return;
   FrameRect(&pr);
+  DrawPageBorder(k);
   for (f = 0; f < 2; f++) {
     gx_story *st = gx_common_find_story(&doc->c, HFStory(k, f));
     int editing = cellStory && !cellTab && (gx_u32)hfPage == k && hfFoot == f;
@@ -1385,12 +1439,13 @@ static void InitMenus(void) {
                      "--Portrait\\N421\r"
                      "--Landscape\\N422V\r"
                      "--Paper Size...\\N680\r"
-                     "--Columns...\\N681V\r"
+                     "--Columns...\\N681\r"
+                     "--Page Border...\\N692V\r"
                      "--Edit Header\\N400\r"
                      "--Edit Footer\\N401\r"
                      "--Close Header/Footer\\N402V\r"
                      "--Number Format...\\N412\r"
-                     "--Number Position...\\N411\r"
+                     "--Header/Footer Distance...\\N411\r"
                      "--Header Options...\\N682V\r"
                      "--Previous Section\\N409\r"
                      "--Next Section\\N410\r"
@@ -1437,7 +1492,8 @@ static void InitMenus(void) {
                      "--Single Spacing\\N302\r"
                      "--One and a Half\\N303\r"
                      "--Double Spacing\\N304\r"
-                     "--Space After\\N305V\r"
+                     "--Space After\\N305\r"
+                     "--Indent and Spacing...\\N701V\r"
                      "--Bullets\\N306\r"
                      "--Numbering\\N307V\r"
                      "--Change Case...\\N688\r"
@@ -1473,7 +1529,8 @@ static void InitMenus(void) {
                      "--Border\\N393\r"
                      "--Shading...\\N691V\r"
                      "--Copy Format\\N318\r"
-                     "--Paste Format\\N319\r"
+                     "--Paste Format\\N319V\r"
+                     "--Tabs...\\N702\r"
                      ".\r"), 0);
   InsertMenu(NewMenu(">> Insert\\N10\r"
                      "--Page Break\\N313\r"
@@ -1484,11 +1541,13 @@ static void InitMenus(void) {
                      "--Edit Footnote...\\N391\r"
                      "--Next Footnote\\N627V\r"
                      "--Symbol...\\N392\r"
+                     "--Date...\\N704V\r"
+                     "--Multilevel List...\\N703\r"
                      ".\r"), 0);
   InsertMenu(NewMenu(">> View\\N11\r"
                      "--Ruler\\N380*Rr\r" "--Full Screen\\N381V\r"
                      "--100%\\N382\r" "--150%\\N383\r" "--200%\\N384\r" "--Page Width\\N385V\r"
-                     "--Page Up\\N628\r" "--Page Down\\N629V\r" "--Extend Selection\\N631*Kk\r" "--Column Selection\\N632\r"
+                     "--Page Up\\N628\r" "--Page Down\\N629V\r" "--Extend Selection\\N631*Kk\r" "--Column Selection\\N632V\r" "--Formatting Marks\\N700\r"
                      ".\r"), 0);
   InsertMenu(NewMenu(">> Edit\\N3\r"
                      "--Undo\\N265*Zz\r"
@@ -1613,10 +1672,15 @@ static void ParWord(gx_u8 id, int value) {
   gx_u8 v[2]; v[0] = (gx_u8)value; v[1] = (gx_u8)(value >> 8);
   ForPars(id, v, 2, -1);
 }
+static void ListLevel(int dir) {
+  if (gx_story_list_level(&doc->c, ES(), SelLo(), SelHi(), dir)) RefreshAll(); else SysBeep();
+  CaretOn();
+}
 static void DoIndent(int dir) {           /* half an inch, in eighth-points */
   gx_eff e; int v;
   if (!Editable() || cellStory) return;
   gx_eff_par(&doc->c, ES(), SelLo(), &e);
+  if (e.list) { ListLevel(dir); return; }
   v = e.indent_l + dir * 288;
   if (v < 0) v = 0;
   if (v > 2304) v = 2304;
@@ -1650,11 +1714,10 @@ static void DoColor(gx_u8 id, int rgb) {
 }
 
 static void DoList(int kind) {            /* toggle bullets or numbering on the selected paragraphs */
-  gx_eff e; gx_u8 v[2];
+  gx_eff e;
   if (!Editable() || cellStory) return;
   gx_eff_par(&doc->c, ES(), SelLo(), &e);
-  v[0] = (gx_u8)kind; v[1] = 0;
-  if (e.list == kind) ForPars(GP_LIST, NULL, 0, -1); else ForPars(GP_LIST, v, 2, -1);
+  if (gx_story_set_list(&doc->c, ES(), SelLo(), SelHi(), e.list == kind ? GL_NONE : kind)) RefreshAll();
 }
 
 static int askMax = FIND_MAX;
@@ -2786,8 +2849,8 @@ static void StyleInspector(void) {
     k = Pick();
     if (k == 5 || k == 6) {
       CaretOff();
-      if (k == 5) { static const gx_u8 ids[7] = { GP_ALIGN, GP_INDENT_L, GP_INDENT_R, GP_INDENT_FIRST, GP_SPACE_BEFORE, GP_SPACE_AFTER, GP_LINE_SPACING };
-        int i, done1 = 0; for (i = 0; i < 7; i++) if (gx_story_par_prop(ES(), off, ids[i], NULL, 0) == GX_OK) { if (done1) gx_story_undo_join(ES()); done1 = 1; } RefreshAll(); }
+      if (k == 5) { static const gx_u8 ids[8] = { GP_ALIGN, GP_INDENT_L, GP_INDENT_R, GP_INDENT_FIRST, GP_SPACE_BEFORE, GP_SPACE_AFTER, GP_LINE_SPACING, GP_TABS };
+        int i, done1 = 0; for (i = 0; i < 8; i++) if (gx_story_par_prop(ES(), off, ids[i], NULL, 0) == GX_OK) { if (done1) gx_story_undo_join(ES()); done1 = 1; } RefreshAll(); }
       else {
         gx_u32 lo = SelLo(), hi = SelHi(); int i;
         if (lo == hi) { gx_u32 s0; gx_u32 p = gx_story_par_index(ES(), lo, &s0); lo = s0; hi = s0 + ES()->pars[p].len; }
@@ -3045,8 +3108,90 @@ static void SaveAsTemplate(void) {
   if (!WriteTo(path)) Ask("Could not write beside the program.", "OK", NULL);
 }
 
+/* Signed inches, two places. */
+static void WriteSigned(char *out, long v) {
+  if (v < 0) { *out++ = '-'; v = -v; }
+  WriteInches(out, (gx_u16)v);
+}
+/* Put a paragraph value on every paragraph of the selection; join makes it one undo step with the one before. */
+static int ParValue(gx_u8 id, long value, int join) {
+  gx_u8 v[2]; gx_u32 lo = SelLo(), hi = SelHi(), off = lo, st, pi; int n = 0;
+  v[0] = (gx_u8)value; v[1] = (gx_u8)(value >> 8);
+  do {
+    pi = gx_story_par_index(ES(), off, &st);
+    if (gx_story_par_prop(ES(), off, id, v, 2) != GX_OK) break;
+    if (join || n) gx_story_undo_join(ES());
+    n++;
+    off = st + ES()->pars[pi].len;
+  } while (off < hi && off < ES()->tlen);
+  return join || n;
+}
+static void DoIndentSpacing(void) {
+  static const gx_u8 ids[6] = { GP_INDENT_L, GP_INDENT_R, GP_INDENT_FIRST, GP_SPACE_BEFORE, GP_SPACE_AFTER, GP_LINE_SPACING };
+  static char t[FIND_MAX + 1]; gx_eff e; long was[6], v[6]; char a[14], b[14], c[14]; const char *p; int i, changed = 0;
+  if (!Editable() || cellStory) { SysBeep(); return; }
+  gx_eff_par(&doc->c, ES(), SelLo(), &e);
+  was[0] = e.indent_l - (e.list ? GX_LIST_INDENT * (e.level + 1) : 0);
+  was[1] = e.indent_r; was[2] = e.indent_first; was[3] = e.space_before; was[4] = e.space_after; was[5] = e.line_pct;
+  WriteSigned(a, was[0]); WriteSigned(b, was[1]); WriteSigned(c, was[2]);
+  sprintf(t, "%s %s %s", a, b, c);
+  if (!AskText("Indent (in): left right first", t)) return;
+  for (p = t, i = 0; i < 3; i++) if (!gx_read_num(&p, 576L, &v[i]) || v[i] > 6L * 576L || v[i] < (i == 2 ? -6L * 576L : 0)) { SysBeep(); return; }
+  sprintf(t, "%ld %ld %ld", (was[3] + 4) / 8, (was[4] + 4) / 8, was[5]);
+  if (!AskText("Before, after (pt), line spacing %", t)) return;
+  for (p = t, i = 3; i < 6; i++) if (!gx_read_num(&p, i == 5 ? 1L : 8L, &v[i]) || v[i] < (i == 5 ? 50 : 0) || v[i] > (i == 5 ? 500 : 1584)) { SysBeep(); return; }
+  /* only what was typed differently: paragraphs of a selection keep their own other values */
+  { char x[14], y[14]; for (i = 0; i < 6; i++) {
+      if (i < 3) { WriteSigned(x, was[i]); WriteSigned(y, v[i]); if (!strcmp(x, y)) continue; }
+      else if (i < 5 ? v[i] == (was[i] + 4) / 8 * 8 : v[i] == was[i]) continue;
+      changed = ParValue(ids[i], v[i], changed);
+    } }
+  if (changed) RefreshAll();
+}
+#define MAX_TABS 8
+static void DoTabs(void) {
+  static char t[FIND_MAX + 1]; static gx_u8 v[MAX_TABS * 3]; gx_eff e; int n;
+  if (!Editable() || cellStory) { SysBeep(); return; }
+  gx_eff_par(&doc->c, ES(), SelLo(), &e);
+  gx_tabs_format(e.tabs, (int)e.tabn > MAX_TABS ? MAX_TABS : (int)e.tabn, t, sizeof t);
+  if (!AskText("Tab stops (in): 1 3c 4r 5.5d", t)) return;
+  n = gx_tabs_parse(t, v, MAX_TABS);
+  if (n < 0) { Ask("Inches up to 22, then c, r or d.", "OK", NULL); return; }
+  ForPars(GP_TABS, n ? v : NULL, (gx_u32)n * 3, -1);
+}
+static void DoDate(void) {
+  static char text[GX_DATE_FORMATS][40]; time_t now; struct tm *tm; int i, k;
+  if (!Editable()) return;
+  now = time(NULL); tm = localtime(&now);
+  if (!tm) { SysBeep(); return; }
+  PickClear("Insert Date");
+  for (i = 0; i < GX_DATE_FORMATS; i++) { gx_date_text(tm->tm_year + 1900, tm->tm_mon + 1, tm->tm_mday, tm->tm_wday, i, text[i]); PickAdd(text[i], -1); }
+  k = Pick();
+  if (k >= 0 && k < GX_DATE_FORMATS) InsertBytes((const gx_u8 *)text[k], (gx_u32)strlen(text[k]));
+  CaretOn();
+}
+static void DoListStyle(void) {
+  int k;
+  if (!Editable() || cellStory) { SysBeep(); return; }
+  PickClear("Multilevel List (Tab, Shift-Tab: level)");
+  PickAdd("1.  a.  i.", -1); PickAdd("1.  1.1.  1.1.1.", -1); PickAdd("Bullets by level", -1); PickAdd("No list", -1);
+  k = Pick();
+  if (k >= 0 && gx_story_set_list(&doc->c, ES(), SelLo(), SelHi(), k == 0 ? GL_NUMBER : k == 1 ? GL_OUTLINE : k == 2 ? GL_BULLET : GL_NONE)) RefreshAll();
+  CaretOn();
+}
+static void DoPageBorder(int kind) {
+  gx_sect s; gx_u32 sect = CurSect();
+  if (!Editable()) return;
+  gx_sect_get(doc, sect, &s);
+  if (s.border == kind) return;
+  s.border = (gx_u8)kind;
+  if (gx_page_change(doc, &pageUndo, sect, &s)) SysBeep(); else dirty = 1;
+  RefreshAll();
+}
+
 /* A menu item too long for its menu opens a list; each line is one of the old commands. */
 static int Submenu(int item) {
+  static const char *const border[] = { "None", "Single Line", "Double Line", "Thick Line", "Shadow" };
   static const char *const paper[] = { "Letter", "Legal", "A4" };
   static const char *const cols[] = { "One Column", "Two Columns", "Three Columns" };
   static const char *const head[] = { "Different First Page", "Different Odd & Even", "Link to Previous", "Remove Header", "Remove Footer" };
@@ -3071,7 +3216,8 @@ static int Submenu(int item) {
     { 688, "Change Case", cas, 3, { 315, 316, 317 } },
     { 689, "Text Color", text, 4, { 350, 351, 352, 353 } },
     { 690, "Highlight", mark, 5, { 354, 355, 356, 357, 358 } },
-    { 691, "Shading", shade, 3, { 394, 395, 396 } } };
+    { 691, "Shading", shade, 3, { 394, 395, 396 } },
+    { 692, "Page Border (this section)", border, 5, { 435, 436, 437, 438, 439 } } };
   int i, k;
   for (i = 0; i < (int)(sizeof sub / sizeof sub[0]); i++) if (sub[i].item == item) {
     PickClear(sub[i].title);
@@ -3111,6 +3257,12 @@ static void HandleMenu(int item) {
     case 423: case 424: case 425: DoPaper(item - 423); break;
     case 426: case 427: case 428: DoColumns(item - 425); break;
     case 429:        DoSectionBreak(); break;
+    case 435: case 436: case 437: case 438: case 439: DoPageBorder(item - 435); break;
+    case 700:        showMarks = !showMarks; CheckMItem(showMarks, 700); if (docWindow) { CaretOff(); StartDrawing(docWindow); DrawContents(); } break;
+    case 701:        DoIndentSpacing(); break;
+    case 702:        DoTabs(); break;
+    case 703:        DoListStyle(); break;
+    case 704:        DoDate(); break;
     case 430:        DoColumnBreak(); break;
     case 314:        DoWordCount(); break;
     case 315: case 316: case 317: DoCase(item - 315); break;

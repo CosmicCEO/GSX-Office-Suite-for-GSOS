@@ -3,6 +3,7 @@
 #include "gsx_doc.h"
 #include <stdlib.h>
 #include <string.h>
+#include <stdio.h>
 
 static gx_u32 span(const gx_cell *c) { return c->colspan ? c->colspan : 1u; }
 static gx_u32 rspan(const gx_cell *c) { return c->rowspan ? c->rowspan : 1u; }
@@ -132,21 +133,63 @@ gx_table *gx_wdoc_table_at(const gx_wdoc *d, gx_u32 off) {
 
 /* Counts the numbered paragraphs of the same level directly above; deeper levels are skipped, anything else ends it. */
 gx_u32 gx_story_list_number(const gx_common *c, const gx_story *s, gx_u32 off) {
-  gx_eff e; gx_u32 start = 0, n = 1; gx_u8 level;
+  gx_eff e; gx_u32 start = 0, n = 1; gx_u8 level, kind;
   gx_story_par_index(s, off, &start);
   gx_eff_par(c, s, start, &e);
-  if (e.list != GL_NUMBER) return 0;
-  level = e.level;
+  if (e.list != GL_NUMBER && e.list != GL_OUTLINE) return 0;
+  kind = e.list; level = e.level;
   while (start > 0) {
     gx_u32 prev = 0; gx_story_par_index(s, start - 1, &prev); gx_eff_par(c, s, prev, &e);
     start = prev;
     if (!e.list || e.level < level) break;
     if (e.level > level) continue;
-    if (e.list != GL_NUMBER) break;
+    if (e.list != kind) break;
     n++;
   }
   return n;
 }
+
+void gx_list_marker(const gx_common *c, const gx_story *s, gx_u32 off, char *out) {
+  static const char bullet[3] = { (char)0xA5, 'o', (char)0xD0 };   /* Mac Roman bullet, o, dash */
+  gx_eff e; gx_u32 start = 0, at[9]; int level, want, k;
+  out[0] = 0;
+  gx_story_par_index(s, off, &start);
+  gx_eff_par(c, s, start, &e);
+  level = e.level;
+  if (e.list == GL_BULLET) { out[0] = bullet[level % 3]; out[1] = 0; }
+  else if (e.list == GL_NUMBER) {                        /* 1. a. i. and round again */
+    gx_page_label(gx_story_list_number(c, s, start), level % 3 == 0 ? GN_ARABIC : level % 3 == 1 ? GN_LOWER : GN_ROMAN_LOWER, out);
+    strcat(out, ".");
+  } else if (e.list == GL_OUTLINE) {                     /* each level's number, from the nearest paragraph at that level */
+    for (k = 0; k < 9; k++) at[k] = 0xFFFFFFFFUL;
+    at[level] = start; want = level - 1;
+    while (want >= 0 && start > 0) {
+      gx_story_par_index(s, start - 1, &start);
+      gx_eff_par(c, s, start, &e);
+      if (e.list != GL_OUTLINE) break;
+      if (e.level <= want) { at[e.level] = start; want = e.level - 1; }
+    }
+    for (k = 0; k <= level; k++) sprintf(out + strlen(out), "%lu.", at[k] == 0xFFFFFFFFUL ? 1UL : (unsigned long)gx_story_list_number(c, s, at[k]));
+  }
+}
+
+static int list_apply(const gx_common *c, gx_story *s, gx_u32 lo, gx_u32 hi, int kind, int dir) {
+  gx_u32 off = lo, st = 0, p; gx_eff e; gx_u8 v[2]; int n = 0, lv;
+  do {
+    p = gx_story_par_index(s, off, &st);
+    gx_eff_par(c, s, st, &e);
+    lv = e.list ? e.level + dir : 0;
+    if (!dir ? kind || e.list : e.list && lv >= 0 && lv <= 8) {
+      v[0] = (gx_u8)(dir ? e.list : kind); v[1] = (gx_u8)lv;
+      if (gx_story_par_prop(s, st, GP_LIST, v[0] ? v : NULL, v[0] ? 2 : 0) != GX_OK) break;
+      if (n++) gx_story_undo_join(s);
+    }
+    off = st + s->pars[p].len;
+  } while (off < hi && off < s->tlen);
+  return n;
+}
+int gx_story_set_list(const gx_common *c, gx_story *s, gx_u32 lo, gx_u32 hi, int kind) { return list_apply(c, s, lo, hi, kind, 0); }
+int gx_story_list_level(const gx_common *c, gx_story *s, gx_u32 lo, gx_u32 hi, int dir) { return list_apply(c, s, lo, hi, 0, dir); }
 
 void gx_wdoc_counts(const gx_wdoc *d, gx_u32 *words, gx_u32 *chars, gx_u32 *pars) {
   gx_u32 i, k, w = 0, ch = 0, p = 0;

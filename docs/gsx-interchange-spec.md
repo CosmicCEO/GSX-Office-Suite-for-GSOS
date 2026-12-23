@@ -168,6 +168,8 @@ Cell properties are TLV: borders, shading (`col`), vertical alignment, margins.
 ### 5.3 Section: `SECT`
 `len pageWidth, pageHeight, marginTop, marginBottom, marginLeft, marginRight`, `u8 columns`, `len columnGap`, `oid headerStory`, `oid footerStory`, `u8 flags` (bit0 different first page). One `SECT` per document in v0.1; multi-section documents are flattened by the bridge, with the original structure preserved as an anchored foreign blob.
 
+Since 0.7.2 the Write `SECT` encoding ends with `u8 pageBorder` (0 none, 1 single, 2 double, 3 thick, 4 shadow); a shorter section has no border. As implemented (this differs from the table in 4.1), paragraph property `list` (20) is `u8 kind, u8 level`, kind 1 bullet, 2 number (1. a. i. by level), 3 outline (1. 1.1. 1.1.1.). Property `tabs` (17) is three bytes a stop: `u16 position` in eighth-points from the start of the line's text, `u8 kind` (0 left, 1 center, 2 right, 3 decimal).
+
 ## 6. Grid family (`family = 2`)
 
 ```

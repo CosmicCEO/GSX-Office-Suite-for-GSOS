@@ -139,6 +139,7 @@ int gx_story_clear_format(gx_story *s, gx_u32 off, gx_u32 n) {
     p = gx_story_par_index(s, pos, &start);
     gx_story_par_style(s, start, 0); gx_story_undo_join(s);
     for (i = 0; i < 8; i++) if (gx_story_par_prop(s, start, parIds[i], NULL, 0) == GX_OK) gx_story_undo_join(s);
+    if (gx_story_par_prop(s, start, GP_TABS, NULL, 0) == GX_OK) gx_story_undo_join(s);
     pos = start + s->pars[p].len;
   } while (pos < end);
   return GX_OK;
@@ -207,4 +208,64 @@ gx_wdoc *gx_wdoc_template(int which) {
     if (heads[which][p]) { int id = gx_style_find(d, builtinName[heads[which][p]]); if (id >= 0) d->body->pars[p].style = (gx_u8)id; }
   }
   return d;
+}
+
+int gx_read_num(const char **p, long unit, long *out) {
+  const char *s = *p; long whole = 0, frac = 0, scale = 1; int any = 0, neg = 0;
+  while (*s == ' ' || *s == ',') s++;
+  if (*s == '-') { neg = 1; s++; }
+  while (*s >= '0' && *s <= '9') { if (whole < 10000) whole = whole * 10 + (*s - '0'); s++; any = 1; }
+  if (*s == '.') for (s++; *s >= '0' && *s <= '9'; s++) { if (scale < 1000) { frac = frac * 10 + (*s - '0'); scale *= 10; } any = 1; }
+  if (!any) return 0;
+  whole = whole * unit + (frac * unit + scale / 2) / scale;
+  *out = neg ? -whole : whole; *p = s; return 1;
+}
+
+int gx_tabs_parse(const char *s, gx_u8 *v, int max) {
+  static const char kinds[] = "lcrd";
+  int n = 0, i; long pos;
+  while (gx_read_num(&s, 576L, &pos)) {
+    int kind = GTAB_LEFT; const char *k;
+    if (*s && *s != ' ' && *s != ',') {
+      if (!(k = strchr(kinds, *s | 32))) return -1;
+      kind = (int)(k - kinds); s++;
+    }
+    if (pos <= 0 || pos > 22L * 576L) return -1;
+    for (i = 0; i < n && (long)(v[i * 3] | ((long)v[i * 3 + 1] << 8)) < pos; i++) ;
+    if (i == n || (long)(v[i * 3] | ((long)v[i * 3 + 1] << 8)) != pos) {
+      if (n == max) return -1;
+      memmove(v + (i + 1) * 3, v + i * 3, (size_t)((n - i) * 3)); n++;
+    }
+    v[i * 3] = (gx_u8)(pos & 255); v[i * 3 + 1] = (gx_u8)(pos >> 8); v[i * 3 + 2] = (gx_u8)kind;
+  }
+  while (*s == ' ' || *s == ',') s++;
+  return *s ? -1 : n;
+}
+
+void gx_tabs_format(const gx_u8 *v, int n, char *out, int cap) {
+  static const char *const kind[] = { "", "c", "r", "d" };
+  int i, len = 0; char one[16];
+  out[0] = 0;
+  for (i = 0; i < n; i++) {
+    long h = ((long)(v[i * 3] | ((long)v[i * 3 + 1] << 8)) * 100L + 288L) / 576L;    /* hundredths of an inch */
+    sprintf(one, "%s%ld", i ? " " : "", h / 100);
+    if (h % 100) sprintf(one + strlen(one), h % 10 ? ".%02ld" : ".%ld", h % 10 ? h % 100 : h % 100 / 10);
+    strcat(one, kind[v[i * 3 + 2] & 3]);
+    if (len + (int)strlen(one) >= cap) break;
+    strcpy(out + len, one); len += (int)strlen(one);
+  }
+}
+
+void gx_date_text(int year, int month, int day, int wday, int fmt, char *out) {
+  static const char *const mon[] = { "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" };
+  static const char *const dow[] = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };
+  const char *m = mon[(month + 11) % 12];
+  switch (fmt) {
+    case 0: sprintf(out, "%d/%d/%d", month, day, year); break;
+    case 1: sprintf(out, "%s %d, %d", m, day, year); break;
+    case 2: sprintf(out, "%d %s %d", day, m, year); break;
+    case 3: sprintf(out, "%s, %s %d, %d", dow[wday % 7], m, day, year); break;
+    case 4: sprintf(out, "%.3s %d, %d", m, day, year); break;
+    default: sprintf(out, "%d-%02d-%02d", year, month, day); break;
+  }
 }

@@ -10,6 +10,7 @@ void gx_sect_encode(const gx_sect *s, gx_wbuf *w) {
   gx_wb_u8(w, s->columns); gx_wb_u16(w, s->gap); gx_wb_u32(w, s->header_oid); gx_wb_u32(w, s->footer_oid); gx_wb_u8(w, s->flags);
   gx_wb_u32(w, s->first_header); gx_wb_u32(w, s->first_footer); gx_wb_u32(w, s->even_header); gx_wb_u32(w, s->even_footer);
   gx_wb_u16(w, s->head_top); gx_wb_u16(w, s->foot_bottom); gx_wb_u8(w, s->num_format); gx_wb_u16(w, s->num_start);
+  gx_wb_u8(w, s->border);
 }
 
 int gx_sect_decode(const gx_u8 *p, gx_u32 n, gx_sect *s) {
@@ -20,6 +21,7 @@ int gx_sect_decode(const gx_u8 *p, gx_u32 n, gx_sect *s) {
   if (n >= SECT_PROP) {                                  /* absent in files from 0.6 and before */
     s->first_header = gx_rb_u32(&r); s->first_footer = gx_rb_u32(&r); s->even_header = gx_rb_u32(&r); s->even_footer = gx_rb_u32(&r);
     s->head_top = gx_rb_u16(&r); s->foot_bottom = gx_rb_u16(&r); s->num_format = gx_rb_u8(&r); s->num_start = gx_rb_u16(&r);
+    if (n > SECT_PROP) s->border = gx_rb_u8(&r);          /* absent in files from 0.7.1 and before */
   }
   s->present = 1; return r.err ? GX_E_FORMAT : GX_OK;
 }
