@@ -90,6 +90,10 @@ static gx_u32 backAt[3]; static int nback = 0, backPos = 0;     /* where the las
 static gx_u32 docGen = 1;              /* counts documents, so a formatted clip is not used in another one */
 
 #include "gsxtext.h"
+#include "gsxpanel.h"
+
+#define DOC_TOP 25             /* the document window's content, without the panel */
+static void PanelCommand(int item);
 
 static void InvalFace(void);
 
@@ -1206,6 +1210,50 @@ static int ClickCount(void) {            /* own multi-click detection: 1, 2, 3, 
   return cnt;
 }
 
+/* A Control-click: select what is under the pointer unless it is in the selection, then the menu for it. */
+static const pn_item textMenu[7] = {
+  { "Cut", 251, 0 }, { "Copy", 252, 0 }, { "Paste", 253, 0 },
+  { "Bold", 270, 1 }, { "Italic", 271, 0 }, { "Underline", 272, 0 },
+  { "Indent and Spacing...", 701, 1 } };
+static const pn_item cellMenu[7] = {
+  { "Cut", 251, 0 }, { "Copy", 252, 0 }, { "Paste", 253, 0 },
+  { "Insert Row", tab_RowAbove, 1 }, { "Insert Column", tab_ColLeft, 0 }, { "Delete Rows", tab_DelRow, 0 }, { "Delete Columns", tab_DelCol, 0 } };
+
+static void SelectWordAt(gx_u32 off) {
+  const gx_u8 *t = ES()->text; gx_u32 lo = off, hi = off;
+  if (off < CaretMax() && IsWordByte(t[off])) {
+    while (lo > 0 && IsWordByte(t[lo - 1])) lo--;
+    while (hi < CaretMax() && IsWordByte(t[hi])) hi++;
+  } else if (off < CaretMax() && t[off] != GM_CR) hi = off + 1;
+  CaretOff(); anchor = lo; caret = hi; CaretOn();
+}
+
+static void ContextClick(Point p) {
+  gx_table *ht; gx_u32 hidx, off, r, c; Rect hb; int inCell = 0, held = 0, id;
+  if (cellStory && !cellTab && EditBox(&hb) && PtInRect(&p, &hb)) ;                  /* in the header or footer */
+  else if (CellHit(p.h, p.v, &ht, &hidx)) {
+    inCell = 1;
+    r = hidx / ht->cols; c = hidx % ht->cols;
+    held = blk && cellTab == ht && r >= blkR0 && r <= blkR1 && c >= blkC0 && c <= blkC1;
+    if (!held) {
+      BlockOff();
+      if (cellStory && !cellTab) ExitCell();
+      if (!(cellStory && cellTab == ht && cellIdx == hidx)) EnterCell(ht, hidx, 0);
+    }
+  } else if (cellStory) { int was = !cellTab; ExitCell(); if (was) { StartDrawing(docWindow); DrawContents(); } }
+  if (!held) {
+    StartDrawing(docWindow);
+    off = PointOffset(p.h, p.v);
+    if (!(anchor != caret && off >= SelLo() && off < SelHi())) {
+      SetCaret(off, 0);                       /* drops the pending style and scrolls as a click would */
+      SelectWordAt(caret);
+    }
+  }
+  id = pn_popup(docWindow, inCell ? cellMenu : textMenu, 7, lastEvent.where);
+  if (id) PanelCommand(id);
+  else StartDrawing(docWindow);
+}
+
 static void EditHF(gx_u32 page, int footer);
 static void ClickInContent(void) {
   Point p; gx_u32 off, lo, hi; int clicks;
@@ -1215,6 +1263,7 @@ static void ClickInContent(void) {
   StartDrawing(docWindow);
   GlobalToLocal(&p);
   if (topPad && p.v < orgY + RULER_H) { RulerClick(p.h, lastEvent.modifiers); return; }
+  if (lastEvent.modifiers & controlKey) { ContextClick(p); return; }
   clicks = ClickCount();
   {
     gx_table *ht; gx_u32 hidx; Rect hb;
@@ -1250,15 +1299,7 @@ static void ClickInContent(void) {
     CaretOff(); anchor = lo; caret = hi; CaretOn();
     return;
   }
-  if (clicks == 2) {                     /* word */
-    lo = off; hi = off;
-    if (off < CaretMax() && IsWordByte(t[off])) {
-      while (lo > 0 && IsWordByte(t[lo - 1])) lo--;
-      while (hi < CaretMax() && IsWordByte(t[hi])) hi++;
-    } else if (off < CaretMax() && t[off] != GM_CR) hi = off + 1;
-    CaretOff(); anchor = lo; caret = hi; CaretOn();
-    return;
-  }
+  if (clicks == 2) { SelectWordAt(off); return; }      /* word */
   SetCaret(off, 0);                      /* single click: place the caret, then drag to select */
   while (StillDown(0)) {
     Point q;
@@ -1409,8 +1450,9 @@ static void DrawContents(void) {
 /* The window's update proc. An update may cover only a strip (after a scroll), so it must leave the caret as
  * it found it: drawing it when it was off would set the flag while the caret shows only inside the strip. */
 static void UpdateContents(void) {
-  int was = caretShown;
+  int was = caretShown, x = orgX, y = orgY;
   DrawContents();
+  orgX = x; orgY = y;      /* a scroll's update draws one strip only: the main loop still has the ruler to redraw */
   if (!was) InvertCaret();
 }
 
@@ -1424,10 +1466,11 @@ static void OpenDocWindow(void) {
   wp.wDataH = 160; wp.wDataW = DOCW;
   wp.wMaxH = 200;  wp.wMaxW = 640;
   wp.wScrollVer = 10; wp.wPageVer = 100;
-  wp.wPosition.v1 = 25; wp.wPosition.h1 = 10; wp.wPosition.v2 = 188; wp.wPosition.h2 = 630;
+  wp.wPosition.v1 = pn_top(DOC_TOP); wp.wPosition.h1 = 10; wp.wPosition.v2 = 188; wp.wPosition.h2 = 630;
   wp.wPlane = (GrafPortPtr)topMost;
   docWindow = NewWindow(&wp);
   if (docWindow) {
+    { Rect z = *GetZoomRect(docWindow); z.v1 = pn_top(DOC_TOP); SetZoomRect(&z, docWindow); }
     SetContentDraw((VoidProcPtr)UpdateContents, docWindow);
     StartDrawing(docWindow);
     LayoutDocument();
@@ -1554,7 +1597,7 @@ static void InitMenus(void) {
   InsertMenu(NewMenu(">> View\\N11\r"
                      "--Ruler\\N380\r" "--Full Screen\\N381V\r"
                      "--100%\\N382\r" "--150%\\N383\r" "--200%\\N384\r" "--Page Width\\N385V\r"
-                     "--Page Up\\N628\r" "--Page Down\\N629V\r" "--Extend Selection\\N631*Kk\r" "--Column Selection\\N632V\r" "--Formatting Marks\\N700\r"
+                     "--Button Panel\\N710\r" "--Page Up\\N628\r" "--Page Down\\N629V\r" "--Extend Selection\\N631*Kk\r" "--Column Selection\\N632V\r" "--Formatting Marks\\N700\r"
                      ".\r"), 0);
   InsertMenu(NewMenu(">> Edit\\N3\r"
                      "--Undo\\N265*Zz\r"
@@ -3266,6 +3309,7 @@ static void HandleMenu(int item) {
     case 426: case 427: case 428: DoColumns(item - 425); break;
     case 429:        DoSectionBreak(); break;
     case 435: case 436: case 437: case 438: case 439: DoPageBorder(item - 435); break;
+    case 710:        pn_toggle(docWindow, DOC_TOP); if (docWindow) { CaretOff(); StartDrawing(docWindow); DrawContents(); } break;
     case 700:        showMarks = !showMarks; CheckMItem(showMarks, 700); if (docWindow) { CaretOff(); StartDrawing(docWindow); DrawContents(); } break;
     case 701:        DoIndentSpacing(); break;
     case 702:        DoTabs(); break;
@@ -3370,7 +3414,7 @@ static void HandleMenu(int item) {
     case file_Quit:  if (ConfirmClose()) done = 1; break;
     case 264:        DoRedo(); break;
     case apple_About:
-      SetDocText("GSX-Write 0.7.3 - part of the GSX Office Suite (MIT).", 1);
+      SetDocText("GSX-Write 0.7.4 - part of the GSX Office Suite (MIT).", 1);
       OpenDocWindow();
       if (docWindow) { StartDrawing(docWindow); DrawContents(); }
       break;
@@ -3379,7 +3423,20 @@ static void HandleMenu(int item) {
   HiliteMenu(0, menu);
 }
 
+/* a panel button or a Control-click menu line: run it as if chosen from the menu bar */
+static void PanelCommand(int item) {
+  Park();
+  lastEvent.wmTaskData = 0x00020000L | (LongWord)item;     /* HandleMenu un-highlights menu 2: harmless */
+  HandleMenu(item);
+}
+
 /* ---- main ---------------------------------------------------------------------------------- */
+
+static const pn_item writeButtons[14] = {
+  { "New", 263, 0 }, { "Open", file_OpenDlg, 0 }, { "Save", 261, 0 },
+  { "Cut", 251, 1 }, { "Copy", 252, 0 }, { "Paste", 253, 0 }, { "Undo", 265, 1 },
+  { "B", 270, 1 }, { "I", 271, 0 }, { "U", 272, 0 },
+  { "Left", 274, 1 }, { "Center", 275, 0 }, { "Right", 276, 0 }, { "Bullets", 306, 1 } };
 
 int main(void) {
   int event; LongWord lastBlink = 0;
@@ -3392,8 +3449,9 @@ int main(void) {
   }
   SetSysBar(NewMenuBar(NULL)); SetMenuBar(NULL);   /* fresh bar: a QuitGS launch can leave the last app's menus */
   InitMenus();
-  lastEvent.wmTaskMask = 0x1FFFL;
+  lastEvent.wmTaskMask = 0x1F7FL;   /* not 0x80: a click in the button panel must not take the front from the document */
   ShowCursor();
+  pn_init(writeButtons, sizeof writeButtons / sizeof writeButtons[0]);
   LoadDocument(SAMPLE_PATH);
   OpenDocWindow();
   done = 0;
@@ -3408,7 +3466,10 @@ int main(void) {
       case wInSpecial:
       case wInMenuBar:  HandleMenu((int)lastEvent.wmTaskData); break;
       case wInGoAway:   if (ConfirmClose()) CloseDocWindow(); break;
-      case wInContent:  ClickInContent(); break;
+      case wInContent:
+        if ((GrafPortPtr)lastEvent.wmTaskData == pn_win) { int id = pn_click(lastEvent.where); if (id) PanelCommand(id); }
+        else ClickInContent();
+        break;
       case keyDownEvt:
       case autoKeyEvt:  TypeKey((int)(lastEvent.message & 0xFF), lastEvent.modifiers); break;
       default:
