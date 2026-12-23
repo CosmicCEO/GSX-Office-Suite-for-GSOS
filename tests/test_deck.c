@@ -24,6 +24,15 @@ static void test_build(void) {
   { gx_u32 ns = d->c.nstories; CHECK_EQ(gx_deck_delete_slide(d, 2), 0); CHECK_EQ(d->nslides, 2); CHECK(d->c.nstories < ns); }
   gx_deck_free(d);
 }
+static void test_title_style(void) {            /* replaced title text goes back to the Title style */
+  gx_deck *d = gx_deck_new(); gx_story *st; gx_u8 want;
+  CHECK_EQ(gx_deck_add_slide(d, d->layouts[0].oid, 0, NULL), 0);
+  st = gx_deck_box_story(d, &d->slides[0].boxes[0]); want = st->pars[0].style; CHECK(want != 0);
+  CHECK_EQ(gx_story_set_utf8(st, "a\nb", 3), 0); gx_deck_defaults(d);
+  CHECK_EQ(st->pars[0].style, want); CHECK_EQ(st->pars[1].style, want);
+  gx_deck_free(d);
+}
+
 static void test_roundtrip(void) {
   gx_deck *d = gx_deck_new(), *h = NULL; gx_wbuf w, w2; gx_u32 a; gx_slide *s; gx_trans t; gx_node *x;
   gx_deck_add_slide(d, d->layouts[1].oid, 0, &a); gx_deck_add_slide(d, d->layouts[0].oid, 1, NULL);
@@ -337,4 +346,4 @@ static void test_073(void) {
   gx_deck_free(d);
 }
 
-int main(void) { RUN(test_073); RUN(test_line_geometry); RUN(test_072); RUN(test_dtable); RUN(test_layouts_reset_align_size); RUN(test_master_view); RUN(test_themes); RUN(test_text_extras); RUN(test_tabs); RUN(test_objects); RUN(test_history); RUN(test_tables_master_layouts); RUN(test_duplicate); RUN(test_build); RUN(test_roundtrip); RUN(test_outline); RUN(test_hostile); DONE(); }
+int main(void) { RUN(test_073); RUN(test_line_geometry); RUN(test_072); RUN(test_dtable); RUN(test_layouts_reset_align_size); RUN(test_master_view); RUN(test_themes); RUN(test_text_extras); RUN(test_tabs); RUN(test_objects); RUN(test_history); RUN(test_tables_master_layouts); RUN(test_duplicate); RUN(test_build); RUN(test_title_style); RUN(test_roundtrip); RUN(test_outline); RUN(test_hostile); DONE(); }

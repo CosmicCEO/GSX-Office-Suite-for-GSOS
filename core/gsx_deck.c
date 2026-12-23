@@ -197,10 +197,16 @@ int gx_deck_set_transition(gx_deck *d, gx_slide *s, const gx_trans *t) {
 /* ---------- defaults, order, clipboard ---------- */
 void gx_deck_defaults(gx_deck *d) {
   gx_u32 i, j, k, off, n;
+  gx_u8 title = 0;
+  for (k = 0; k < d->c.nstyles; k++) if (!strcmp(d->c.styles[k].name, "Title")) title = d->c.styles[k].id;
   for (i = 0; i < d->nslides; i++) for (j = 0; j < d->slides[i].nboxes; j++) {
     const gx_box *b = &d->slides[i].boxes[j]; gx_story *st;
     gx_u8 id = b->role == GR_BODY ? GP_LIST : GP_ALIGN, val[2];
-    if ((b->role != GR_BODY && b->role != GR_SUBTITLE) || !(st = gx_deck_box_story(d, b))) continue;
+    if ((b->role != GR_BODY && b->role != GR_SUBTITLE && b->role != GR_TITLE) || !(st = gx_deck_box_story(d, b))) continue;
+    if (b->role == GR_TITLE) {          /* replacing a story's text puts it back to Normal: a title keeps the title style */
+      for (k = 0; k < st->npars; k++) if (st->pars[k].style == 0) st->pars[k].style = title;
+      continue;
+    }
     val[0] = (gx_u8)(b->role == GR_BODY ? GL_BULLET : GA_CENTER); val[1] = 0;
     for (k = 0, off = 0; k < st->npars; off += st->pars[k].len, k++)
       if (!gx_props_get(&st->pars[k].props, id, &n)) gx_props_set(&st->pars[k].props, id, val, b->role == GR_BODY ? 2 : 1);
