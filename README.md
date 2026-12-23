@@ -4,6 +4,10 @@ A native office suite for the Apple IIgs (65816, GS/OS 6): a word processor, a s
 
 > **Status: 0.7.4 (pre-release). All three apps run in an emulator (CiderGS/KEGS, ROM 03, System 6.0.1). Nothing has been tested on real IIgs hardware.** Real hardware and printing gate 1.0.
 
+
+https://github.com/user-attachments/assets/1d2a41fa-44d3-4793-8a59-d136fa6ffd25
+
+
 ## Download
 
 Get `GSX-OFFICE-0.7.4.2mg` (or `.po`, or the `.zip`) from [Releases](https://github.com/CosmicCEO/GSX-Office-Suite-for-GSOS/releases). Mount it next to your GS/OS 6.0.x system, or copy the files to a hard disk, and run `GSXOFFICE`. Keep the volume name `GSX.OFFICE` so the samples open at start-up. The volume holds the apps only, not System software.
