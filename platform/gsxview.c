@@ -170,7 +170,7 @@ static int Notes(int draw, int y);
 static void DrawPageBorder(gx_u32 k);
 static void DrawRuler(void);
 static int CellBox(const gx_table *t, gx_u32 idx, Rect *box);
-static int RulerX(int eighths) { return (int)((long)eighths * zoom / 800); }   /* signed Px */
+#define RulerX(eighths) ((int)((long)(eighths) * zoom / 800))   /* signed Px */
 
 /* StartDrawing leaves the document's port origin at the scroll position. The Window Manager must find it at
  * (0,0): otherwise it computes visRgn and scrolls in the wrong place and the document stops drawing. */
@@ -326,7 +326,7 @@ static int TabW(const gx_story *s, gx_u32 off, int fromMargin) {
   if (fromMargin < 0) fromMargin = 0;
   return (int)(gx_tab_advance(&doc->c, s, off, (gx_u32)fromMargin * 8, Measure, NULL) / 8);
 }
-static int TabOrg(const gx_story *s, const gx_line *ln) { return (int)(gx_line_tab_origin(&doc->c, s, ln) / 8); }
+#define TabOrg(s, ln) ((int)(gx_line_tab_origin(&doc->c, (s), (ln)) / 8))
 
 /* A formatting mark drawn over the text; the pen does not move. */
 static void FmtMark(unsigned char c, int width) {
@@ -1320,13 +1320,6 @@ static void CaretColumn(int *l, int *r) {
   else { gx_sect s; PageSect(CurPage(), &s); *l = 4 + Px(s.ml); *r = *l + Px(gx_sect_colwidth(&s)); }
 }
 
-/* a tab stop: the foot points the way the text runs from it; a dot marks decimal */
-static void TabMark(int x, int v, int kind) {
-  MoveTo(x, v); LineTo(x, v + 5);
-  MoveTo(kind == GTAB_LEFT ? x : x - 4, v + 5); LineTo(kind == GTAB_RIGHT ? x : x + 4, v + 5);
-  if (kind == GTAB_DECIMAL) { MoveTo(x + 3, v + 2); LineTo(x + 4, v + 2); }
-}
-
 static void DrawRuler(void) {
   Rect r; int k, tl, tr; char t[8]; const gx_eff *e;
   if (!topPad || !Editable()) return;
@@ -1344,7 +1337,11 @@ static void DrawRuler(void) {
   if (!cellStory) {
     for (k = 0; k < (int)e->tabn; k++) {
       int x = tl + RulerX((int)(e->tabs[k * 3] | (e->tabs[k * 3 + 1] << 8)));
-      if (x <= tr) TabMark(x, orgY + RULER_H - 7, e->tabs[k * 3 + 2]);
+      int v = orgY + RULER_H - 7, kind = e->tabs[k * 3 + 2];       /* the foot points the way the text runs; a dot marks decimal */
+      if (x > tr) continue;
+      MoveTo(x, v); LineTo(x, v + 5);
+      MoveTo(kind == GTAB_LEFT ? x : x - 4, v + 5); LineTo(kind == GTAB_RIGHT ? x : x + 4, v + 5);
+      if (kind == GTAB_DECIMAL) { MoveTo(x + 3, v + 2); LineTo(x + 4, v + 2); }
     }
     Tri(tl + RulerX(e->indent_l + e->indent_first), orgY + 1);
     Tri(tl + RulerX(e->indent_l), orgY + RULER_H - 5);

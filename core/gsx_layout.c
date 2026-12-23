@@ -95,19 +95,17 @@ static gx_u16 plain_advance(const gx_common *c, const gx_story *s, gx_u32 k, gx_
   return (gx_u16)((int)w + e.spacing > 0 ? (int)w + e.spacing : 0);
 }
 /* v eighth-points at the current zoom */
-static gx_s32 zoomed(gx_s32 v) { return v * (gx_s32)gx_layout_zoom / 100; }
+#define zoomed(v) ((gx_s32)(v) * (gx_s32)gx_layout_zoom / 100)
 /* stops fall on whole pixels, so the layout and the drawing agree at every zoom */
-static gx_u32 stop_at(gx_u32 pos) { return (gx_u32)zoomed((gx_s32)pos) & ~7UL; }
+#define stop_at(pos) ((gx_u32)zoomed(pos) & ~7UL)
 static gx_u16 default_tab(gx_u32 xnow) {
   gx_u32 n = xnow / (gx_u32)zoomed(TAB_STOP) + 1, t = stop_at(n * TAB_STOP);
   if (t <= xnow) t = stop_at((n + 1) * TAB_STOP);
   return (gx_u16)(t - xnow);
 }
 /* where a line's text starts, from the margin: the tab stops count from the margin, not from here */
-static gx_u32 line_indent(const gx_eff *e, int first) {
-  gx_s32 v = (gx_s32)e->indent_l + (first ? (gx_s32)e->indent_first : 0);
-  return v > 0 ? (gx_u32)zoomed(v) : 0;
-}
+#define INDENT_OF(e, first) ((gx_s32)(e)->indent_l + ((first) ? (gx_s32)(e)->indent_first : 0))
+#define line_indent(e, first) (INDENT_OF(e, first) > 0 ? (gx_u32)zoomed(INDENT_OF(e, first)) : 0UL)
 gx_u32 gx_line_tab_origin(const gx_common *c, const gx_story *s, const gx_line *ln) {
   gx_eff e; gx_eff_par(c, s, ln->start, &e);
   return line_indent(&e, !ln->start || s->text[ln->start - 1] == GM_CR) & ~7UL;
