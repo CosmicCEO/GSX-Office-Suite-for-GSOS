@@ -65,6 +65,8 @@ int  gx_grid_set_string(gx_grid *g, gx_sheet *sh, gx_u32 row, gx_u16 col, const 
 int  gx_grid_set_bool(gx_grid *g, gx_sheet *sh, gx_u32 row, gx_u16 col, int v);
 int  gx_grid_set_formula(gx_grid *g, gx_sheet *sh, gx_u32 row, gx_u16 col, const char *text, int *errpos);  /* text without leading '=' */
 int  gx_grid_set_input(gx_grid *g, gx_sheet *sh, gx_u32 row, gx_u16 col, const char *text);   /* typed input: number, =formula, TRUE/FALSE, else text */
+int  gx_grid_reads_as_number(const char *text);                                      /* would typing it store a number? */
+void gx_grid_edit_number(const gx_grid *g, const gx_gcell *c, char *out, size_t cap);   /* entry-line text of a number cell */
 int  gx_grid_recalc(gx_grid *g);
 int  gx_grid_formula_text(const gx_grid *g, const gx_gcell *c, gx_wbuf *w);          /* unparse (no '=') */
 int  gx_grid_display(const gx_grid *g, const gx_sheet *sh, const gx_gcell *c, gx_wbuf *w);  /* formatted text of the value */

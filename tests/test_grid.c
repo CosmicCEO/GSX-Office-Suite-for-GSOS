@@ -510,4 +510,28 @@ static void test_cells_merge_series(void) {
   gx_wb_init(&w); CHECK(gx_grid_save(g, &w) == 0); gx_wb_free(&w);
   gx_grid_free(g);
 }
-int main(void) { RUN(test_func_set_c); RUN(test_071); RUN(test_library); RUN(test_names_tables); RUN(test_cells_merge_series); RUN(test_history); RUN(test_sheet_ops); RUN(test_replace); RUN(test_arith); RUN(test_func_set_a); RUN(test_func_set_b); RUN(test_edit_ops); RUN(test_decimals); RUN(test_chain); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }
+static void test_typed(void) {
+  static const struct { const char *in; double v; const char *shown; } t[] = {
+    {"$1,200", 1200, "$1,200"}, {"-$5.50", -5.5, "-$5.50"}, {"($12)", -12, "-$12"}, {"1,234,567.5", 1234567.5, "1,234,567.50"},
+    {"12%", 0.12, "12%"}, {"1/31/2025", 45688, "1/31/2025"}, {"2025-01-31", 45688, "2025-01-31"}, {"1/31/25", 45688, "1/31/25"},
+    {"Jan 31, 2025", 45688, "Jan 31, 2025"}, {"31-Jan-2025", 45688, "31-Jan-2025"}, {"14:30", 14.5/24, "14:30"}, {"2:30 PM", 14.5/24, "2:30 PM"},
+    {"12:00 am", 0, "12:00 AM"}, {"1/31/2025 6:00", 45688.25, "1/31/2025 6:00"}, {"42", 42, "42"} };
+  static const char *text[] = { "1,20", "$", "1,2000", "13/1/2025", "25:00", "1-2", "(5", "$1,200 net", "Janx 5, 2025" };
+  int i; char ref[8];
+  G = gx_grid_new();
+  for (i = 0; i < (int)(sizeof t / sizeof t[0]); i++) {
+    sprintf(ref, "A%d", i + 1); IN(ref, t[i].in);
+    CHECK(fabs(numat(ref) - t[i].v) < 1e-9); CHECK(!strcmp(disp(ref), t[i].shown));
+  }
+  for (i = 0; i < (int)(sizeof text / sizeof text[0]); i++) { sprintf(ref, "B%d", i + 1); IN(ref, text[i]); CHECK(!strcmp(disp(ref), text[i])); }
+  { char e[32]; gx_grid_edit_number(G, gx_sheet_cell(S(), 5, 0), e, sizeof e); CHECK(!strcmp(e, "1/31/2025"));
+    gx_grid_edit_number(G, gx_sheet_cell(S(), 11, 0), e, sizeof e); CHECK(!strcmp(e, "14:30"));
+    gx_grid_edit_number(G, gx_sheet_cell(S(), 13, 0), e, sizeof e); CHECK(!strcmp(e, "1/31/2025 6:00"));
+    gx_grid_edit_number(G, gx_sheet_cell(S(), 0, 0), e, sizeof e); CHECK(!strcmp(e, "1200"));
+    CHECK(gx_grid_reads_as_number("$4")); CHECK(!gx_grid_reads_as_number("four")); }
+  IN("A6", "7/4/2025"); CHECK(!strcmp(disp("A6"), "7/4/2025"));       /* the cell keeps its date format */
+  IN("A6", "3"); CHECK_EQ((int)numat("A6"), 3);
+  gx_grid_free(G);
+}
+
+int main(void) { RUN(test_typed); RUN(test_func_set_c); RUN(test_071); RUN(test_library); RUN(test_names_tables); RUN(test_cells_merge_series); RUN(test_history); RUN(test_sheet_ops); RUN(test_replace); RUN(test_arith); RUN(test_func_set_a); RUN(test_func_set_b); RUN(test_edit_ops); RUN(test_decimals); RUN(test_chain); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }

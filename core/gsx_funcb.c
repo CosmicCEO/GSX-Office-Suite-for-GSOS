@@ -45,21 +45,46 @@ static int is_workday(long days) { int w = weekday0(days); return w != 0 && w !=
 
 static gx_val date_value(const char *s);
 int gx_date_serial(const char *s, double *out) { gx_val v = date_value(s); if (v.t != V_NUM) return 0; *out = v.n; return 1; }
-/* "2025-01-31" or "1/31/2025" (two-digit years: 00-29 are 20xx).
- * shortcut: no month names; add them when typed dates need them. */
+/* Three-letter or full English month name at *s; 0 if none. */
+static int month_name(const char **s) {
+  static const char *M[12] = {"january","february","march","april","may","june","july","august","september","october","november","december"};
+  int i; const char *p = *s; size_t n = 0, k;
+  while ((p[n] | 32) >= 'a' && (p[n] | 32) <= 'z') n++;
+  for (i = 0; n >= 3 && i < 12; i++) {
+    if (n != 3 && n != strlen(M[i])) continue;
+    for (k = 0; k < n && (p[k] | 32) == M[i][k]; k++) ;
+    if (k == n) { *s = p + n; return i + 1; }
+  }
+  return 0;
+}
+/* "2025-01-31", "1/31/2025", "31-Jan-2025" or "Jan 31, 2025" (two-digit years: 00-29 are 20xx). */
 static gx_val date_value(const char *s) {
   long p[3], y, m, d; int i, digits[3]; char sep = 0; gx_val v; long days, yy; int mm, dd;
   while (*s == ' ') s++;
-  for (i = 0; i < 3; i++) {
-    p[i] = 0; digits[i] = 0;
-    while (*s >= '0' && *s <= '9' && digits[i] < 5) { p[i] = p[i] * 10 + (*s++ - '0'); digits[i]++; }
-    if (!digits[i]) return v_err(GE_VALUE);
-    if (i < 2) { if ((*s != '-' && *s != '/') || (sep && *s != sep)) return v_err(GE_VALUE); sep = *s++; }
+  if ((mm = month_name(&s)) != 0) {                    /* Jan 31, 2025 */
+    while (*s == ' ') s++;
+    for (d = 0, i = 0; *s >= '0' && *s <= '9' && i < 2; i++) d = d * 10 + (*s++ - '0');
+    if (!i || (*s != ',' && *s != ' ')) return v_err(GE_VALUE);
+    s++; while (*s == ' ') s++;
+    for (y = 0, i = 0; *s >= '0' && *s <= '9' && i < 5; i++) y = y * 10 + (*s++ - '0');
+    if (i != 4) return v_err(GE_VALUE);
+    m = mm; while (*s == ' ') s++;
+    if (*s) return v_err(GE_VALUE);
+  } else {
+    for (i = 0; i < 3; i++) {
+      p[i] = 0; digits[i] = 0;
+      if (i == 1 && sep == '-' && (mm = month_name(&s)) != 0) { p[1] = mm; digits[1] = 3; }
+      else while (*s >= '0' && *s <= '9' && digits[i] < 5) { p[i] = p[i] * 10 + (*s++ - '0'); digits[i]++; }
+      if (!digits[i]) return v_err(GE_VALUE);
+      if (i < 2) { if ((*s != '-' && *s != '/') || (sep && *s != sep)) return v_err(GE_VALUE); sep = *s++; }
+    }
+    while (*s == ' ') s++;
+    if (*s) return v_err(GE_VALUE);
+    if (digits[1] == 3 && digits[0] <= 2) { d = p[0]; m = p[1]; y = p[2]; }
+    else if (digits[0] == 4) { y = p[0]; m = p[1]; d = p[2]; }
+    else { m = p[0]; d = p[1]; y = p[2]; }
+    if (digits[0] != 4 && digits[2] <= 2) y += y < 30 ? 2000 : 1900;
   }
-  while (*s == ' ') s++;
-  if (*s) return v_err(GE_VALUE);
-  if (digits[0] == 4) { y = p[0]; m = p[1]; d = p[2]; }
-  else { m = p[0]; d = p[1]; y = p[2]; if (digits[2] <= 2) y += y < 30 ? 2000 : 1900; }
   if (y < 1900 || y > 9999 || m < 1 || m > 12 || d < 1 || d > 31) return v_err(GE_VALUE);
   v = date_of(y, m, d);
   if (v.t != V_NUM) return v;

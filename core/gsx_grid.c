@@ -121,31 +121,114 @@ int gx_grid_set_formula(gx_grid *g, gx_sheet *sh, gx_u32 row, gx_u16 col, const 
   reset_value(c); c->type = GC_FORMULA; c->tok = t.p; c->ntok = t.len;   /* take ownership */
   return GX_OK;
 }
-static int looks_numeric(const char *s, double *out) {
-  char *end; const char *p = s; double d; int pct = 0; size_t n;
-  while (*p == ' ') p++;
-  if (!(*p == '-' || *p == '+' || *p == '.' || (*p >= '0' && *p <= '9'))) return 0;
-  d = strtod(p, &end); if (end == p) return 0;
-  if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) return 0;
-  if (*end == '%') { pct = 1; end++; }
-  while (*end == ' ') end++;
-  if (*end) return 0;
-  n = (size_t)(end - p); (void)n;
-  *out = pct ? d / 100.0 : d; return 1 + pct;
+/* A typed amount: 12  -1,200.5  $3  ($4)  12%  1e3. Sets *fmt to the number format it asks for, or NULL. */
+static int typed_number(const char *s, double *out, const char **fmt) {
+  char buf[48], *end; int n = 0, neg = 0, paren = 0, money = 0, pct = 0, group = -1, commas = 0, dot = 0; double d;
+  while (*s == ' ') s++;
+  if (*s == '(') { paren = neg = 1; s++; } else if (*s == '-' || *s == '+') neg = *s++ == '-';
+  if (*s == '$') { money = 1; s++; if (*s == '-' && !neg) { neg = 1; s++; } }
+  if (!((*s >= '0' && *s <= '9') || *s == '.') || (s[0] == '0' && (s[1] == 'x' || s[1] == 'X'))) return 0;
+  for (; n < (int)sizeof buf - 8; s++) {
+    if (*s >= '0' && *s <= '9') { buf[n++] = *s; if (group >= 0) group++; }
+    else if (*s == ',' && !dot) { if (!n || (commas ? group != 3 : n > 3)) return 0; commas = 1; group = 0; }
+    else if (*s == '.' && !dot) { if (commas && group != 3) return 0; dot = 1; group = -1; buf[n++] = '.'; }
+    else break;
+  }
+  if (commas && !dot && group != 3) return 0;
+  if ((*s == 'e' || *s == 'E') && !commas && !money) while (*s && n < (int)sizeof buf - 1 && strchr("eE+-0123456789", *s)) buf[n++] = *s++;
+  buf[n] = 0;
+  d = strtod(buf, &end); if (end == buf || *end) return 0;
+  if (*s == '%' && !money) { pct = 1; s++; }
+  if (paren) { if (*s != ')') return 0; s++; }
+  while (*s == ' ') s++;
+  if (*s) return 0;
+  if (neg) d = -d;
+  *out = pct ? d / 100.0 : d;
+  *fmt = pct ? "0%" : money ? (dot ? "$#,##0.00" : "$#,##0") : commas ? (dot ? "#,##0.00" : "#,##0") : NULL;
+  return 1;
+}
+/* "h:mm[:ss][ AM|PM]" as a part of a day. *secs and *ap say what was typed. */
+static int typed_time(const char *s, double *out, int *secs, int *ap) {
+  int h = 0, m = 0, sc = 0, i;
+  *secs = *ap = 0;
+  for (i = 0; *s >= '0' && *s <= '9' && i < 2; i++) h = h * 10 + (*s++ - '0');
+  if (!i || *s++ != ':') return 0;
+  for (i = 0; *s >= '0' && *s <= '9' && i < 2; i++) m = m * 10 + (*s++ - '0');
+  if (i != 2) return 0;
+  if (*s == ':') { s++; for (i = 0; *s >= '0' && *s <= '9' && i < 2; i++) sc = sc * 10 + (*s++ - '0'); if (i != 2) return 0; *secs = 1; }
+  while (*s == ' ') s++;
+  if (((s[0] | 32) == 'a' || (s[0] | 32) == 'p') && (s[1] | 32) == 'm') {
+    if (h < 1 || h > 12) return 0;
+    h = h % 12 + ((s[0] | 32) == 'p' ? 12 : 0); *ap = 1; s += 2;
+  }
+  while (*s == ' ') s++;
+  if (*s || h > 23 || m > 59 || sc > 59) return 0;
+  *out = (h * 3600.0 + m * 60.0 + sc) / 86400.0; return 1;
+}
+/* A typed date, time or both. fmt receives the matching format code. */
+static int typed_when(const char *s, double *out, char *fmt) {
+  char d[40]; const char *colon, *t = NULL, *p; double day = 0, part = 0; int secs = 0, ap = 0, alpha = 0; size_t n;
+  while (*s == ' ') s++;
+  colon = strchr(s, ':');
+  if (colon) { for (t = colon; t > s && t[-1] >= '0' && t[-1] <= '9'; t--) ; if (!typed_time(t, &part, &secs, &ap)) return 0; }
+  n = t ? (size_t)(t - s) : strlen(s);
+  while (n && s[n - 1] == ' ') n--;
+  if (n >= sizeof d || (!n && !t)) return 0;
+  memcpy(d, s, n); d[n] = 0;
+  fmt[0] = 0;
+  if (n) {
+    if (!gx_date_serial(d, &day)) return 0;
+    for (p = d; *p; p++) if ((*p | 32) >= 'a' && (*p | 32) <= 'z') alpha = 1;
+    for (p = d + n; p > d && p[-1] >= '0' && p[-1] <= '9'; p--) ;
+    strcpy(fmt, alpha ? ((d[0] >= '0' && d[0] <= '9') ? "d-mmm-yyyy" : "mmm d, yyyy")
+              : (n > 4 && d[4] == '-') ? "yyyy-mm-dd" : (d + n - p) <= 2 ? "m/d/yy" : "m/d/yyyy");
+  }
+  if (t) { if (n) strcat(fmt, " "); strcat(fmt, "h:mm"); if (secs) strcat(fmt, ":ss"); if (ap) strcat(fmt, " AM/PM"); }
+  *out = day + part; return 1;
+}
+/* A number the person typed with a format: give the cell that format unless it already has one. */
+static int typed_value(gx_grid *g, gx_sheet *sh, gx_u32 row, gx_u16 col, double d, const char *fmt) {
+  gx_gcell *c; gx_xf xf; int f, x, rc = gx_grid_set_number(g, sh, row, col, d);
+  if (rc || !fmt) return rc;
+  c = gx_sheet_cell(sh, row, col); xf = g->xfs[c->xf < g->nxfs ? c->xf : 0];
+  if (xf.numfmt) return GX_OK;
+  if ((f = gx_grid_fmt_add(g, fmt)) < 0) return GX_OK;
+  xf.numfmt = (gx_u32)f;
+  if ((x = gx_grid_xf_add(g, &xf)) >= 0) c->xf = (gx_u32)x;
+  return GX_OK;
 }
 int gx_grid_set_input(gx_grid *g, gx_sheet *sh, gx_u32 row, gx_u16 col, const char *text) {
-  double d; int k;
+  double d; const char *fmt; char when[32];
   if (!text[0]) return gx_sheet_clear(sh, row, col);
   if (text[0] == '=' && text[1]) { int ep; return gx_grid_set_formula(g, sh, row, col, text + 1, &ep); }
   if (text[0] == '\'') return gx_grid_set_string(g, sh, row, col, text + 1);
   if (!strcmp(text, "TRUE") || !strcmp(text, "true")) return gx_grid_set_bool(g, sh, row, col, 1);
   if (!strcmp(text, "FALSE") || !strcmp(text, "false")) return gx_grid_set_bool(g, sh, row, col, 0);
-  if ((k = looks_numeric(text, &d))) {
-    int rc = gx_grid_set_number(g, sh, row, col, d);
-    if (!rc && k == 2) { gx_gcell *c = gx_sheet_cell(sh, row, col); gx_xf xf = g->xfs[c->xf]; int f = gx_grid_fmt_add(g, "0%"); if (f >= 0) { xf.numfmt = (gx_u32)f; { int x = gx_grid_xf_add(g, &xf); if (x >= 0) c->xf = (gx_u32)x; } } }
-    return rc;
-  }
+  if (typed_number(text, &d, &fmt)) return typed_value(g, sh, row, col, d, fmt);
+  if (typed_when(text, &d, when)) return typed_value(g, sh, row, col, d, when);
   return gx_grid_set_string(g, sh, row, col, text);
+}
+/* What to show in the entry line for a number: a date or time cell reads as one, so that typing it back gives the same value. */
+void gx_grid_edit_number(const gx_grid *g, const gx_gcell *c, char *out, size_t cap) {
+  const char *p = c->xf < g->nxfs && g->xfs[c->xf].numfmt < g->nfmts ? g->fmts[g->xfs[c->xf].numfmt] : "";
+  int when = 0; long day, secs; long y; int m, d;
+  for (; *p && *p != ';'; p++) {
+    if (*p == '"') { while (p[1] && p[1] != '"') p++; if (p[1]) p++; }
+    else if (*p == '[') { while (p[1] && *p != ']') p++; }
+    else if (*p == '\\' && p[1]) p++;
+    else if (*p == '#' || *p == '?') { when = 0; break; }
+    else if ((*p | 32) == 'y' || (*p | 32) == 'd' || (*p | 32) == 'h') when = 1;
+  }
+  if (!when || !(c->num >= 0) || c->num >= 2958466.0) { snprintf(out, cap, "%.15g", c->num); return; }
+  day = (long)c->num; secs = (long)((c->num - (double)day) * 86400.0 + 0.5);
+  if (secs >= 86400L) { day++; secs -= 86400L; }
+  out[0] = 0;
+  if (day) { gx_serial_ymd(day, &y, &m, &d); snprintf(out, cap, "%d/%d/%ld", m, d, y); }
+  if (secs || !day) { size_t n = strlen(out); snprintf(out + n, cap - n, secs % 60 ? "%s%ld:%02ld:%02ld" : "%s%ld:%02ld", n ? " " : "", secs / 3600, secs / 60 % 60, secs % 60); }
+}
+int gx_grid_reads_as_number(const char *text) {
+  double d; const char *fmt; char when[32];
+  return typed_number(text, &d, &fmt) || typed_when(text, &d, when);
 }
 int gx_grid_recalc(gx_grid *g) { return gx_formula_eval_all(g); }
 int gx_grid_formula_text(const gx_grid *g, const gx_gcell *c, gx_wbuf *w) {
@@ -481,9 +564,9 @@ int gx_grid_import_csv(gx_grid *g, gx_sheet *sh, const char *t, gx_u32 n, char d
       if (f.err) { gx_wb_free(&f); return f.err; }
       if (f.len > 1) {
         if (col >= GX_MAX_COLS || row >= GX_MAX_ROWS) { gx_wb_free(&f); return GX_E_LIMIT; }
-        { double d; const char *s = (const char *)f.p;
+        { double d; const char *fmt, *s = (const char *)f.p;
           /* imported text is never evaluated as a formula */
-          if (!quoted && looks_numeric(s, &d) == 1) rc = gx_grid_set_number(g, sh, row, (gx_u16)col, d);
+          if (!quoted && typed_number(s, &d, &fmt) && !fmt) rc = gx_grid_set_number(g, sh, row, (gx_u16)col, d);
           else rc = gx_grid_set_string(g, sh, row, (gx_u16)col, s); }
         if (rc) { gx_wb_free(&f); return rc; }
       }

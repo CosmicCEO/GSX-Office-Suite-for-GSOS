@@ -238,11 +238,10 @@ static int EditText(gx_u32 r, gx_u16 c, char *out, int max) {
     gx_wb_free(&w);
     return n;
   }
-  if (cell->type == GC_NUM) return sprintf(out, "%.15g", cell->num);    /* never the formatted text: "1,200" is not a number */
+  if (cell->type == GC_NUM) { gx_grid_edit_number(grid, cell, out, (size_t)max); return (int)strlen(out); }   /* a date reads as a date, the rest as a plain number */
   n = CellText(r, c, out + 1, max - 1);
   if (cell->type == GC_STR) {                       /* a string that would be read back as something else */
-    char *end; (void)strtod(out + 1, &end);
-    if (out[1] == '=' || out[1] == '\'' || (n > 0 && (*end == 0 || *end == '%'))) { out[0] = '\''; return n + 1; }
+    if (out[1] == '=' || out[1] == '\'' || (n > 0 && gx_grid_reads_as_number(out + 1))) { out[0] = '\''; return n + 1; }
   }
   memmove(out, out + 1, (size_t)n + 1);
   return n;
