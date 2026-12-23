@@ -18,6 +18,7 @@ Get `GSX-OFFICE-0.7.4.2mg` (or `.po`, or the `.zip`) from [Releases](https://git
 | **GSX Office** | Start screen that launches each app; Apple-Q in an app returns to it |
 
 Write, Grids and Slides have a button panel under the menu bar (View > Button Panel hides it) and a context menu on Control-click.
+<img width="1408" height="1048" alt="Sample Documents from 0 7 4" src="https://github.com/user-attachments/assets/72886485-1571-4a4a-9e07-306ee599919f" />
 
 ## Known limits
 
