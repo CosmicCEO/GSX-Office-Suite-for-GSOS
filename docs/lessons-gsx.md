@@ -137,3 +137,7 @@ Edit frames and the caret were invisible on a dark slide. Draw them with a white
 **L-060 · `[emu]` · The ORCA linker can write references to load segments that do not exist.**
 `execute buildview` reported success, but GSX-Write stopped at launch with system error `$1101`. From some segment on, references to the static data segment (6) named segment 46. Relinking gave the same bytes, and changing the link order did not cure it. Replacing six small functions with macros and inline code did, so the trigger appears to be the number or size of symbols (cause not confirmed). `tools/check_omf.py` detects it and `tools/build_release.py` now fails on it.
 It came back when the Grids functions were merged. The lasting fix was to stop linking `gsx_edit.c` into GSX-Write: the two functions `gsx_grid.c` needs moved to `gsx_ref.c`, which took about 45 KB off the program. When it recurs, link less into the program that fails.
+
+**L-061 · `[emu]` · A button panel as a second window.**
+A frameless window with `fVis|fQContent` below the menu bar takes clicks; the document window is moved down, so its scrolling and click mapping are untouched. Two traps: TaskMaster still brought the panel to the front until `tmContent` ($0080) was cleared from `wmTaskMask`; and opening a window over a scrolled document and closing it again repainted the wrong part until the document port was put back at origin (0,0) first. Under PRIZM's shell the program shares the window list, so a panel opened at the back is covered by the shell window: open it in front.
+

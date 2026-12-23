@@ -163,6 +163,9 @@
 static int done;
 static WmTaskRec lastEvent;
 static GrafPortPtr docWindow = NULL;    /* the editor window */
+#include "gsxpanel.h"
+#define DOC_TOP 26             /* the editor window's content, without the panel */
+static void PanelCommand(int item);
 static GrafPortPtr showWindow = NULL;   /* the show window, while a show runs */
 static GrafPortPtr askWin = NULL;
 static char winTitle[] = "\pGSX-Slides";
@@ -1310,7 +1313,7 @@ static void OpenEditWindow(void) {
   wp.wTitle      = (Pointer)winTitle;
   wp.wDataH = 170; wp.wDataW = 620;
   wp.wMaxH = 170;  wp.wMaxW = 620;
-  wp.wPosition.v1 = 26; wp.wPosition.h1 = 10; wp.wPosition.v2 = 196; wp.wPosition.h2 = 630;
+  wp.wPosition.v1 = pn_top(DOC_TOP); wp.wPosition.h1 = 10; wp.wPosition.v2 = 196; wp.wPosition.h2 = 630;
   wp.wPlane = (GrafPortPtr)topMost;
   docWindow = NewWindow(&wp);
   if (docWindow) { SetContentDraw((VoidProcPtr)DrawWindow, docWindow); StartDrawing(docWindow); }
@@ -1498,6 +1501,29 @@ static int ClickCount(void) {
   return cnt;
 }
 
+/* A Control-click on the slide: the object under the pointer is selected, then its menu; on no object, the slide's. */
+static const pn_item objectMenu[7] = {
+  { "Cut", 251, 0 }, { "Copy", 252, 0 }, { "Paste", 253, 0 }, { "Duplicate", arr_Dup, 0 },
+  { "Fill Color", arr_Fill, 1 }, { "Line Style...", arr_Style, 0 }, { "Size and Position...", arr_SizePos, 0 } };
+static const pn_item slideMenu[2] = { { "Paste", 253, 0 }, { "New Slide", slide_New, 1 } };
+
+static void ContextClick(Point p) {
+  int k, id; gx_u32 m[2];
+  for (k = (int)deck->slides[cur].nboxes - 1; k >= 0; k--) {
+    Rect r; BoxRect(&deck->slides[cur].boxes[k], &stage, &r); InsetRect(&r, -2, -1);
+    if (PtInRect(&p, &r)) break;
+  }
+  if (k >= 0) {
+    Picked(m);
+    if (editBox >= 0 || !(m[k >> 5] & ((gx_u32)1 << (k & 31)))) { StopEdit(); selBox = k; RedrawEdit(); }
+  } else if (PtInRect(&p, &stage)) {
+    if (editBox >= 0 || selBox >= 0) { StopEdit(); selBox = -1; RedrawEdit(); }
+  } else return;                                  /* beside the slide */
+  id = k >= 0 ? pn_popup(docWindow, objectMenu, 7, lastEvent.where) : pn_popup(docWindow, slideMenu, 2, lastEvent.where);
+  if (id) PanelCommand(id);
+  else StartDrawing(docWindow);
+}
+
 static void ClickInWindow(void) {
   Point p; int k, clicks = ClickCount(); int extend = (lastEvent.modifiers & 0x0200) != 0;
   if (!deck) return;
@@ -1518,6 +1544,7 @@ static void ClickInWindow(void) {
     StartEdit(BOX_NOTES, p, extend, clicks);
     return;
   }
+  if (lastEvent.modifiers & controlKey) { ContextClick(p); return; }
   if (SelBox()) {                                               /* the handle of the selected object */
     Rect r; BoxRect(SelBox(), &stage, &r);
     if (p.h >= r.h2 - HANDLE_W && p.h <= r.h2 + 3 && p.v >= r.v2 - HANDLE_H && p.v <= r.v2 + 2) { DragBox(p, 1); return; }
@@ -3532,6 +3559,7 @@ static void InitMenus(void) {
                      "--Layouts...\\N408\r"
                      ".\r"), 0);
   InsertMenu(NewMenu(">> View\\N8\r"
+                     "--Button Panel\\N710\r"
                      "--Normal\\N402\r"
                      "--Slide Sorter\\N403\r"
                      "--Slide Master\\N404\r"
@@ -3609,6 +3637,7 @@ static void HandleMenu(int item) {
     case edit_Find:    DoFind(); break;
     case edit_Next:    FindNext(); break;
     case edit_Replace: DoReplace(); break;
+    case 710:          pn_toggle(docWindow, DOC_TOP); RedrawWindow(); break;
     case view_Normal:  SetView(0); break;
     case view_Sorter:  SetView(1); break;
     case view_Master:  SetView(2); break;
@@ -3664,10 +3693,22 @@ static void HandleMenu(int item) {
     case edit_PasteFmt: PasteFormat(); break;
     case file_Close:   EndShow(); if (MayDiscard()) { CloseEditWindow(); FreeDeck(); } break;
     case file_Quit:    if (MayDiscard()) done = 1; break;
-    case apple_About:  message = "GSX-Slides 0.7.3 - part of the GSX Office Suite (MIT)."; ShowDeck(); message = NULL; break;
+    case apple_About:  message = "GSX-Slides 0.7.4 - part of the GSX Office Suite (MIT)."; ShowDeck(); message = NULL; break;
     default: break;
   }
   HiliteMenu(0, menu);
+}
+
+static const pn_item slideButtons[11] = {
+  { "New", file_New, 0 }, { "Open", file_OpenDlg, 0 }, { "Save", file_Save, 0 },
+  { "Cut", 251, 1 }, { "Copy", 252, 0 }, { "Paste", 253, 0 }, { "Undo", edit_Undo, 1 },
+  { "New Slide", slide_New, 1 }, { "Text Box", ins_Text, 0 }, { "Rectangle", ins_Rect, 0 }, { "Start Show", show_Start, 1 } };
+
+/* a panel button or a Control-click menu line: run it as if chosen from the menu bar */
+static void PanelCommand(int item) {
+  if (docWindow) StartDrawing(docWindow);
+  lastEvent.wmTaskData = 0x00020000L | (LongWord)item;     /* HandleMenu un-highlights menu 2: harmless */
+  HandleMenu(item);
 }
 
 int main(void) {
@@ -3676,8 +3717,9 @@ int main(void) {
   SetSysBar(NewMenuBar(NULL)); SetMenuBar(NULL);   /* fresh bar: a QuitGS launch can leave the last app's menus */
   InitMenus();
   RefreshDesktop(NULL);                            /* clear what the launcher left around the window */
-  lastEvent.wmTaskMask = 0x1FFFL;
+  lastEvent.wmTaskMask = 0x1F7FL;   /* not 0x80: a click in the button panel must not take the front from the document */
   ShowCursor();
+  pn_init(slideButtons, 11);
   LoadDeck(SAMPLE_PATH);
   ShowDeck();
   done = 0;
@@ -3687,7 +3729,11 @@ int main(void) {
       case wInSpecial:
       case wInMenuBar:  HandleMenu((int)lastEvent.wmTaskData); break;
       case wInGoAway:   if (MayDiscard()) { CloseEditWindow(); FreeDeck(); } break;
-      case wInContent:  if (showWindow) ShowClick(); else ClickInWindow(); break;
+      case wInContent:
+        if (showWindow) ShowClick();
+        else if ((GrafPortPtr)lastEvent.wmTaskData == pn_win) { int id = pn_click(lastEvent.where); if (id) PanelCommand(id); }
+        else ClickInWindow();
+        break;
       case keyDownEvt:
       case autoKeyEvt:  { int c = (int)(lastEvent.message & 0xFF);
                           if (showWindow) ShowKey(c); else if (editBox >= 0) EditKey(c, lastEvent.modifiers); else if (docWindow) ListKey(c, lastEvent.modifiers); } break;

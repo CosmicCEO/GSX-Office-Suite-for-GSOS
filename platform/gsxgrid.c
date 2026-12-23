@@ -71,6 +71,9 @@ static int gzoom = 100;                     /* view zoom, percent */
 static int done;
 static WmTaskRec lastEvent;
 static GrafPortPtr docWindow = NULL;
+#include "gsxpanel.h"
+#define DOC_TOP 25             /* the document window's content, without the panel */
+static void PanelCommand(int item);
 static char winTitle[] = "\pGSX-Grids";
 
 static gx_grid *grid = NULL;
@@ -2057,10 +2060,23 @@ static void SelectBlock(gx_u32 r, gx_u16 c, gx_u32 r2, gx_u16 c2) {
   RedrawAll();
 }
 
+/* A Control-click: select the cell, row or column under the pointer unless it is selected, then the menu. */
+static const pn_item cellMenu[10] = {
+  { "Cut", 251, 0 }, { "Copy", 252, 0 }, { "Paste", 253, 0 }, { "Clear", 254, 0 },
+  { "Insert Rows", 300, 1 }, { "Insert Columns", 301, 0 }, { "Delete Rows", 302, 0 }, { "Delete Columns", 303, 0 },
+  { "Number Format...", 600, 1 }, { "Filter Column...", 414, 0 } };
+
+static void CellMenu(void) {
+  int id = pn_popup(docWindow, cellMenu, 10, lastEvent.where);
+  if (id) PanelCommand(id);
+  else StartDrawing(docWindow);
+}
+
 static void ClickInContent(void) {
-  Point p; int r, c, twice, onCols, onRows, shift;
+  Point p; int r, c, twice, onCols, onRows, shift, menu;
   if (!grid || message) return;
-  twice = DoubleClick();
+  menu = (lastEvent.modifiers & controlKey) != 0;
+  twice = menu ? 0 : DoubleClick();
   p = lastEvent.where;
   StartDrawing(docWindow);
   GlobalToLocal(&p);
@@ -2073,13 +2089,26 @@ static void ClickInContent(void) {
   for (r = 0; r < NROWS && p.v >= rowY[r + 1]; r++) ;
   shift = (lastEvent.modifiers & 0x0200) != 0;
   if (onCols || onRows) {
+    if (menu) {                                  /* the whole row or column must already be selected to be kept */
+      if (c >= NCOLS && !onRows) return;
+      if (r >= NROWS && !onCols) return;
+      if (!(onCols && onRows) && (onCols ? (R1() == 0 && R2() == NROWS - 1 && c >= (int)C1() && c <= (int)C2())
+                                         : (C1() == 0 && C2() == NCOLS - 1 && (gx_u32)r >= R1() && (gx_u32)r <= R2()))) { CellMenu(); return; }
+    }
     if (onCols && onRows) SelectBlock(0, 0, NROWS - 1, NCOLS - 1);
     else if (onCols) { if (c >= NCOLS) return; SelectBlock(0, (gx_u16)c, NROWS - 1, shift ? ancC : (gx_u16)c); }
     else { if (r >= NROWS) return; SelectBlock((gx_u32)r, 0, shift ? ancR : (gx_u32)r, NCOLS - 1); }
     if (painting) Paint();
+    if (menu) CellMenu();
     return;
   }
   if (c >= NCOLS || r >= NROWS) return;
+  if (menu) {
+    if (editing) Commit();
+    if (!((gx_u32)r >= R1() && (gx_u32)r <= R2() && c >= (int)C1() && c <= (int)C2())) Select((gx_u32)r, (gx_u16)c, 0);
+    CellMenu();
+    return;
+  }
   if (twice && (gx_u32)r == selR && (gx_u16)c == selC) { if (!DropList()) BeginEdit(1); return; }
   if (editing) Commit();
   Select((gx_u32)r, (gx_u16)c, shift);
@@ -2217,10 +2246,11 @@ static void OpenDocWindow(void) {
   wp.wMaxH = 200;  wp.wMaxW = 640;
   wp.wScrollVer = ROW_H; wp.wPageVer = ROW_H * 8;
   wp.wScrollHor = COL_W / 2; wp.wPageHor = COL_W * 4;
-  wp.wPosition.v1 = 25; wp.wPosition.h1 = 10; wp.wPosition.v2 = 188; wp.wPosition.h2 = 630;
+  wp.wPosition.v1 = pn_top(DOC_TOP); wp.wPosition.h1 = 10; wp.wPosition.v2 = 188; wp.wPosition.h2 = 630;
   wp.wPlane = (GrafPortPtr)topMost;
   docWindow = NewWindow(&wp);
   if (docWindow) {
+    { Rect z = *GetZoomRect(docWindow); z.v1 = pn_top(DOC_TOP); SetZoomRect(&z, docWindow); }
     SetContentDraw((VoidProcPtr)DrawContents, docWindow);
     StartDrawing(docWindow);
   }
@@ -2369,6 +2399,7 @@ static void InitMenus(void) {
                      "--Indent Less\\N501\r"
                      ".\r"), 0);
   InsertMenu(NewMenu(">> View\\N10\r"
+                     "--Button Panel\\N710\r"
                      "--Formula Bar\\N522\r"
                      "--Ruler\\N521V\r"
                      "--Zoom...\\N523\r"
@@ -2697,6 +2728,7 @@ static void HandleMenu(int item) {
   if (Changes(item) && grid && !message) { if (editing) Commit(); Mark(); }
   switch (item) {
     case 610: Restyle(GX_XF_FACE, GF_STRIKE); break;
+    case 710: pn_toggle(docWindow, DOC_TOP); if (docWindow) RedrawAll(); break;
     case 250: Undo(0); break;
     case 500: Restyle(GX_XF_INDENT, 1); break;
     case 501: Restyle(GX_XF_INDENT, 0); break;
@@ -2803,7 +2835,7 @@ static void HandleMenu(int item) {
     case apple_About:
       if (!MayDiscard()) break;
       FreeGrid();
-      message = "GSX-Grids 0.7.3 - part of the GSX Office Suite (MIT).";
+      message = "GSX-Grids 0.7.4 - part of the GSX Office Suite (MIT).";
       CloseDocWindow();
       OpenDocWindow();
       if (docWindow) RedrawAll();
@@ -2811,6 +2843,18 @@ static void HandleMenu(int item) {
     default: break;
   }
   HiliteMenu(0, menu);
+}
+
+static const pn_item gridButtons[13] = {
+  { "New", file_New, 0 }, { "Open", file_OpenDlg, 0 }, { "Save", file_Save, 0 },
+  { "Cut", 251, 1 }, { "Copy", 252, 0 }, { "Paste", 253, 0 }, { "Undo", 250, 1 },
+  { "B", 270, 1 }, { "I", 271, 0 }, { "Currency", 283, 1 }, { "Percent", 284, 0 }, { "Sum", 308, 1 }, { "Sort", 400, 1 } };
+
+/* a panel button or a Control-click menu line: run it as if chosen from the menu bar */
+static void PanelCommand(int item) {
+  Park();
+  lastEvent.wmTaskData = 0x00020000L | (LongWord)item;     /* HandleMenu un-highlights menu 2: harmless */
+  HandleMenu(item);
 }
 
 int main(void) {
@@ -2824,8 +2868,9 @@ int main(void) {
   }
   SetSysBar(NewMenuBar(NULL)); SetMenuBar(NULL);   /* fresh bar: a QuitGS launch can leave the last app's menus */
   InitMenus();
-  lastEvent.wmTaskMask = 0x1FFFL;
+  lastEvent.wmTaskMask = 0x1F7FL;   /* not 0x80: a click in the button panel must not take the front from the document */
   ShowCursor();
+  pn_init(gridButtons, 13);
   LoadGrid(SAMPLE_PATH);
   OpenDocWindow();
   if (docWindow) RedrawAll();
@@ -2837,7 +2882,10 @@ int main(void) {
       case wInSpecial:
       case wInMenuBar:  HandleMenu((int)lastEvent.wmTaskData); break;
       case wInGoAway:   CloseDoc(); break;
-      case wInContent:  ClickInContent(); break;
+      case wInContent:
+        if ((GrafPortPtr)lastEvent.wmTaskData == pn_win) { int id = pn_click(lastEvent.where); if (id) PanelCommand(id); }
+        else ClickInContent();
+        break;
       case keyDownEvt:
       case autoKeyEvt:  TypeKey((int)(lastEvent.message & 0xFF), lastEvent.modifiers); break;
       default: break;
