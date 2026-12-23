@@ -205,6 +205,26 @@ def defer(row):
     return row
 
 
+# ---- built after the tiers above were set (docs/0.7-scope.md, docs/0.7.2-scope.md): (app, feature regex, tier, note) ----
+BUILT = [
+ ("GSX-Write", "Multilevel List|Multilevel List Library|Change List Level|Show/Hide Marks|Tabs|Page Borders|Indent|Spacing", "0.7.2", ""),
+ ("GSX-Write", "Date & Time", "0.7.2", "inserted as plain text"),
+ ("GSX-Grids", "Format Painter|Strikethrough|Borders|Fill Color|Font Color|(Top|Middle|Bottom) Align|Conditional Formatting|Filter|Clear Filter|Number Format|Accounting Number Format|Row Height|Column Width|Replace", "0.7.2", ""),
+ ("GSX-Grids", "Move or Copy Sheet", "0.7.2", "Copy Sheet"),
+ ("GSX-Slides", "Date/time and slide number fields|Size and position|Nudge, duplicate with repeat offset|Find and replace, replace fonts|Solid fill and transparency", "0.7.2", ""),
+ ("GSX-Slides", "Line colour, width, dash, compound, cap, join", "0.7.2", "no compound lines"),
+ ("GSX-Slides", "Format Painter", "0.7.2", "Edit > Copy Format and Paste Format"),
+]
+
+
+def built(row):
+    app, tab, group, feat, cid, tier, why = row
+    for a, f, new, note in BUILT:
+        if a == app and tab not in ("Picture Format", "Read Mode", "PivotTable Analyze") and re.fullmatch(f, feat): return app, tab, group, feat, cid, new, note
+    if app == "GSX-Slides" and tier == "0.7" and "not built" in why: return app, tab, group, feat, cid, tier, ""
+    return row
+
+
 def word_rows(root):
     s = open(os.path.join(root, "wordcraft/crates/engine/src/catalog.rs")).read()
     body = s.split('pub const CATALOG: &str = "\\\n', 1)[1].split('";', 1)[0]
@@ -241,14 +261,14 @@ def main():
         for ra, rf, t, w in DECK:
             if re.fullmatch(ra, area) and re.fullmatch(rf, name, re.I): tier, why = t, w; break
         out.append(("GSX-Slides", area, grp, name, "", tier, why))
-    out = [defer(r) for r in out]
+    out = [built(defer(r)) for r in out]
     if a.csv:
         with open(a.csv, "w", newline="") as f:
             w = csv.writer(f); w.writerow(["app", "tab", "group", "feature", "craft_id", "gsx_tier", "note"]); w.writerows(out)
     if a.summary or not a.csv:
         cnt = collections.defaultdict(collections.Counter)
         for r in out: cnt[r[0]][r[5]] += 1
-        order = ["shipped", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "1.0", "1.5", "stretch", "host", "preserved", "out"]
+        order = ["shipped", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.7.2", "1.0", "1.5", "stretch", "host", "preserved", "out"]
         print("| App | Features | " + " | ".join(order) + " |"); print("|---|---|" + "---|" * len(order))
         for app, c in cnt.items(): print("| %s | %d | " % (app, sum(c.values())) + " | ".join(str(c.get(t, 0)) for t in order) + " |")
 

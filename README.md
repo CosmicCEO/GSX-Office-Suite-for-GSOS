@@ -2,19 +2,19 @@
 
 A native office suite for the Apple IIgs (65816, GS/OS 6): a word processor, a spreadsheet and a presentation app on the stock Toolbox. They share one document core and one compact file format, and a host-side bridge converts to and from `.docx`, `.xlsx` and `.pptx`.
 
-> **Status: 0.7.1 (pre-release). All three apps run in an emulator (CiderGS/KEGS, ROM 03, System 6.0.1). Nothing has been tested on real IIgs hardware.** Real hardware and printing gate 1.0.
+> **Status: 0.7.2 (pre-release). All three apps run in an emulator (CiderGS/KEGS, ROM 03, System 6.0.1). Nothing has been tested on real IIgs hardware.** Real hardware and printing gate 1.0.
 
 ## Download
 
-Get `GSX-OFFICE-0.7.1.2mg` (or `.po`, or the `.zip`) from [Releases](https://github.com/CosmicCEO/GSX-Office-Suite-for-GSOS/releases). Mount it next to your GS/OS 6.0.x system, or copy the files to a hard disk, and run `GSXOFFICE`. Keep the volume name `GSX.OFFICE` so the samples open at start-up. The volume holds the apps only, not System software.
+Get `GSX-OFFICE-0.7.2.2mg` (or `.po`, or the `.zip`) from [Releases](https://github.com/CosmicCEO/GSX-Office-Suite-for-GSOS/releases). Mount it next to your GS/OS 6.0.x system, or copy the files to a hard disk, and run `GSXOFFICE`. Keep the volume name `GSX.OFFICE` so the samples open at start-up. The volume holds the apps only, not System software.
 
 ## What the apps do
 
-| App | In 0.7.1 |
+| App | In 0.7.2 |
 |---|---|
-| **GSX-Write** | Styled text, named and custom styles, colour and highlight, paragraph layout, bullets and numbering, tables with styles, sort and formulas, headers, footers, page numbers, page setup, sections and columns, footnotes, ruler, zoom, symbols, borders and shading, find and replace, templates, document properties, undo and redo |
-| **GSX-Grids** | Formulas with more than 100 functions, defined names, number formats, fonts, merge and cell styles, tables, data validation, filter, remove duplicates, text to columns, fill series, custom sort, multiple sheets, freeze panes, zoom, header and footer, properties, undo and redo |
-| **GSX-Slides** | Layouts and masters, themes, slide sorter, text boxes with the Write text engine, shapes with align and distribute, tables, speaker notes and handouts, footer and slide numbers, outline import, links, properties, full-screen show with transitions, undo and redo |
+| **GSX-Write** | Styled text, named and custom styles, colour and highlight, paragraph layout, bullets and numbering, tables with styles, sort and formulas, headers, footers, page numbers, page setup, sections and columns, footnotes, ruler, zoom, symbols, borders and shading, tab stops, multilevel lists, formatting marks, page borders, insert date, find and replace, templates, document properties, undo and redo |
+| **GSX-Grids** | Formulas with more than 100 functions, defined names, number formats, fonts, merge and cell styles, tables, data validation, filter, remove duplicates, text to columns, fill series, custom sort, multiple sheets, freeze panes, zoom, header and footer, properties, typed money and dates, date, custom and accounting formats, colours and borders, conditional formatting, column filter, format painter, copy sheet, undo and redo |
+| **GSX-Slides** | Layouts and masters, themes, slide sorter, text boxes with the Write text engine, shapes with align and distribute, tables, speaker notes and handouts, footer and slide numbers, date and time field, line styles, transparency, size and position by number, replace fonts, format painter, outline import, links, properties, full-screen show with transitions, undo and redo |
 | **GSX Office** | Start screen that launches each app; Apple-Q in an app returns to it |
 
 ## Known limits
