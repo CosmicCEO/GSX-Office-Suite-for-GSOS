@@ -446,12 +446,13 @@ static int Filtered(int c) {
   return 0;
 }
 
-static void DrawHeaders(void) {
+static void DrawHeaders(const Rect *vis) {          /* only those in sight: each one is slow */
   Rect b; int r, c, pass; char t[8];
   for (pass = 0; pass < 2; pass++)                             /* scrolling ones first, frozen ones over them */
     for (c = 0; c < NCOLS; c++) {
       if ((c < FrozenC()) != pass || !ColW(c)) continue;
       b.v1 = TOP_Y + orgY; b.v2 = b.v1 + HDR_H + 1; b.h1 = colX[c] + (pass ? orgX : 0); b.h2 = b.h1 + ColW(c) + 1;
+      if (b.h1 >= vis->h2 || b.h2 <= vis->h1) continue;
       EraseRect(&b); FrameRect(&b);
       t[0] = (char)('A' + c); t[1] = Filtered(c) ? '*' : 0;
       MoveTo((b.h1 + b.h2) / 2 - 3, b.v2 - 3); DrawText((Pointer)t, t[1] ? 2 : 1);
@@ -461,6 +462,7 @@ static void DrawHeaders(void) {
       int n;
       if ((r < FrozenR()) != pass || !RowH(r)) continue;
       b.v1 = rowY[r] + (pass ? orgY : 0); b.v2 = b.v1 + RowH(r) + 1; b.h1 = orgX; b.h2 = orgX + HDR_W + 1;
+      if (b.v1 >= vis->v2 || b.v2 <= vis->v1) continue;
       EraseRect(&b); FrameRect(&b);
       n = sprintf(t, "%d", r + 1);
       MoveTo(orgX + HDR_W - 4 - n * 6, b.v2 - 3); DrawText((Pointer)t, n);
@@ -574,15 +576,21 @@ static void DrawContents(void) {
   orgX = r.h1; orgY = r.v1;
   { int pass;                                                   /* scrolling cells, frozen rows, frozen columns, corner */
     for (pass = 0; pass < 4; pass++) for (i = 0; i < NROWS; i++) {
-      if ((i < FrozenR()) != (pass == 1 || pass == 3)) continue;
+      int top, left;
+      if ((i < FrozenR()) != (pass == 1 || pass == 3) || !RowH(i)) continue;
+      top = rowY[i] + (i < FrozenR() ? orgY : 0);       /* a merged block is drawn from its first cell: it may start above */
+      if (top > r.v2 || (!sheet->nmerges && rowY[i + 1] + 1 + top - rowY[i] < r.v1)) continue;
       for (j = 0; j < NCOLS; j++) {
         Rect b;
-        if ((j < FrozenC()) != (pass >= 2)) continue;
+        if ((j < FrozenC()) != (pass >= 2) || !ColW(j)) continue;
+        left = colX[j] + (j < FrozenC() ? orgX : 0);
+        if (left > r.h2 || (!sheet->nmerges && colX[j + 1] + 1 + left - colX[j] < r.h1)) continue;
         CellRect((gx_u32)i, (gx_u16)j, &b);
-        if (b.v2 >= r.v1 && b.v1 <= r.v2 && b.h2 >= r.h1 && b.h1 <= r.h2) DrawCell((gx_u32)i, (gx_u16)j);
+        /* the update after a scroll is clipped to the new strip: the rest is not worth the work */
+        if (b.v2 >= r.v1 && b.v1 <= r.v2 && b.h2 >= r.h1 && b.h1 <= r.h2 && RectInRgn(&b, GetVisHandle())) DrawCell((gx_u32)i, (gx_u16)j);
       }
     } }
-  DrawHeaders();
+  DrawHeaders(&r);
   DrawBar(&r);
   if (editing) DrawEditCell(); else InvertSelection();
 }
@@ -595,6 +603,7 @@ static void RedrawAll(void) {
   StartDrawing(docWindow);
   DrawContents();
   drawnX = orgX; drawnY = orgY;
+  { Rect vis; GetPortRect(&vis); ValidRect(&vis); }    /* or a pending update event draws it all again */
 }
 
 static void SelHide(void) { if (docWindow && selShown) { StartDrawing(docWindow); InvertSelection(); } }
@@ -627,7 +636,11 @@ static void TableChecks(void) {
   for (i = 0; i < 6; i++) CheckMItem(t && (t->flags & bit[i]), 555 + i);
 }
 
+/* The sheet on screen is current and nothing is inverted: the bar and the selection are all that is left to draw. */
+static void ShowSelection(void) { RefreshBar(); InvertSelection(); }
+
 static void Select(gx_u32 r, gx_u16 c, int extend) {
+  int cancelled = editing, x = orgX, y = orgY; Rect vis;
   if (!grid) return;
   if (r >= NROWS) r = NROWS - 1;
   if (c >= NCOLS) c = NCOLS - 1;
@@ -639,7 +652,8 @@ static void Select(gx_u32 r, gx_u16 c, int extend) {
   StartDrawing(docWindow);
   EnsureSelVisible();
   TableChecks();
-  RedrawAll();
+  GetPortRect(&vis);
+  if (cancelled || vis.h1 != x || vis.v1 != y) RedrawAll(); else ShowSelection();
 }
 
 static void SelectCell(gx_u32 r, gx_u16 c) { Select(r, c, 0); }
@@ -718,18 +732,62 @@ static void FitTyped(void) {
     sheet->colw[selC] = (gx_u16)(w * 8);
   UseFont(0, 0);
 }
+/* Wholly in the scrolling or frozen area, so drawing it cannot paint over a header or a frozen pane. */
+static int Unpinned(gx_u32 r, gx_u16 c) {
+  Rect b;
+  CellRect(r, c, &b);
+  return ((int)r < FrozenR() || b.v1 >= orgY + rowY[FrozenR()]) && ((int)c < FrozenC() || b.h1 >= orgX + colX[FrozenC()]);
+}
+
+/* The cells on screen that an entry elsewhere can change: formulas, and with highlight rules any cell. The first pass
+ * (draw = 0) notes how each one looks, the second redraws those that look different. 0: repaint everything instead. */
+#define NLOOKS 256
+static gx_u16 *looks;
+static int Relook(int draw) {
+  Rect vis, b; int r, c, n = 0, i;
+  if (!looks && !(looks = (gx_u16 *)malloc(NLOOKS * sizeof *looks))) return 0;
+  GetPortRect(&vis);
+  for (r = 0; r < NROWS; r++) {
+    if (!RowH(r) || rowY[r] + (r < FrozenR() ? orgY : 0) >= vis.v2) continue;
+    for (c = 0; c < NCOLS; c++) {
+      const gx_gcell *x; char buf[ENTRY_MAX + 2]; gx_u16 h; int fg = 0, bg = 0;
+      if (!ColW(c) || ((gx_u32)r == selR && (gx_u16)c == selC) || Covered((gx_u32)r, (gx_u16)c)) continue;
+      x = gx_sheet_cell(sheet, (gx_u32)r, (gx_u16)c);
+      if (!sheet->cond.n && (!x || x->type != GC_FORMULA)) continue;
+      CellRect((gx_u32)r, (gx_u16)c, &b);
+      if (!Shows(r, c, &b, &vis)) continue;
+      if (n == NLOOKS) return 0;
+      if (sheet->cond.n) gx_grid_cond_look(grid, sheet, (gx_u32)r, (gx_u16)c, &fg, &bg);
+      h = (gx_u16)(fg * 31 + bg * 7 + (x ? x->ctype : 0));
+      for (i = CellText((gx_u32)r, (gx_u16)c, buf, ENTRY_MAX) - 1; i >= 0; i--) h = (gx_u16)(h * 33 + (unsigned char)buf[i]);
+      if (!draw) looks[n] = h;
+      else if (looks[n] != h) { if (!Unpinned((gx_u32)r, (gx_u16)c)) return 0; DrawCell((gx_u32)r, (gx_u16)c); }
+      n++;
+    }
+  }
+  return 1;
+}
+
 static void Commit(void) {
-  const gx_dval *v; int good = 1;
+  const gx_dval *v; int good = 1, part, w = colX[NCOLS], h = rowY[NROWS];
   refused = 0;
+  StartDrawing(docWindow);
+  part = Unpinned(selR, selC) && Relook(0);
   Mark();
   entry[entryLen] = 0;
   if (gx_grid_set_input(grid, sheet, selR, selC, entry) == 0) { dirty = 1; NoteUsed(entry); Recalc(); FitTyped(); Layout(); }
   else SysBeep();
-  Recalc();
   v = sheet->ndvals ? gx_sheet_dval_at(sheet, selR, selC) : NULL;
   if (v) { if (manualCalc) gx_grid_recalc(grid); good = gx_grid_dval_ok(grid, sheet, selR, selC); }
   editing = 0; entryLen = 0; entry[0] = 0;
-  if (good) { RedrawAll(); return; }
+  if (good) {
+    StartDrawing(docWindow); curFont = -1; UseFont(0, 0);
+    if (part && w == colX[NCOLS] && h == rowY[NROWS]) {        /* no column or row changed size */
+      DrawCell(selR, selC);
+      if (Relook(1)) { ShowSelection(); return; }
+    }
+    RedrawAll(); return;
+  }
   { static char why[80]; const char *p = strstr(v->rule, " ! ");       /* refused: put the old value back */
     strcpy(why, p ? p + 3 : "That value is not allowed here.");
     refused = 1; SysBeep(); Notice(why); Undo(0); Mark(); }
@@ -742,7 +800,7 @@ static void BeginEdit(int fromCell) {
   if (fromCell) entryLen = EditText(selR, selC, entry, ENTRY_MAX);
   entryAt = entryLen;
   SelHide();
-  RedrawAll();
+  RefreshBar();                      /* the bar and the edit cell */
 }
 
 static void ClearSelection(void) {
@@ -2057,7 +2115,8 @@ static void SelectBlock(gx_u32 r, gx_u16 c, gx_u32 r2, gx_u16 c2) {
   if (m) { r = m->r1; c = m->c1; }
   selR = r; selC = c; ancR = r2; ancC = c2;
   TableChecks();
-  RedrawAll();
+  StartDrawing(docWindow);
+  ShowSelection();
 }
 
 /* A Control-click: select the cell, row or column under the pointer unless it is selected, then the menu. */
