@@ -11,16 +11,11 @@ For the agent working on the GSX office suite. Written 2026-12-19.
 3. Build and run:
 
 ```bash
-cd tools/cidergs-headless && make
-python3 tools/run_gsx.py (wrapper in this repo around the skill repo's tools/cidergs-headless/tools/run_suites.py; pass --cgh) --rom ROM03 --boot-disk HARDDISK.2mg --orca-disk Byteworks.po \
-    --src-disk GSX-SEGn.2mg --src-volume GSX.SEGn --office-disk GSX-OFFICE.2mg --verbose
+python3 tools/build_release.py --cgh PATH/TO/tools/cidergs-headless --rom ROM03 --boot-disk HARDDISK.2mg \
+    --orca-disk Byteworks.po --work WORKDIR --suites
 ```
 
-Exit status 0 means every count matched. For single commands use `Orca.run("...")` (see `headless.md`).
-
-## New workflow
-
-Stage the commit as before (`tools/mkorca_src.py --out ../srcN --image ../GSX-SEGn.2mg --volume GSX.SEGn`), run `run_gsx.py` against that image, and only then report to the user. Report counts and what you did not check. The user is still needed for anything that needs a human eye on GSX View or GSX Grid. You can click and take screenshots yourself (`m.click`, `m.hotkey`, `m.type`, `m.png`), but no GSX click script exists yet; writing one is a good next task.
+That stages this checkout, builds the four apps, runs every suite (each must report 0 failed) and writes the release volume. Then run `tools/screens.py` and, for speed work, `tools/measure.py` on that volume. Report what you ran and what you did not check. The user is still needed for anything that needs a human eye.
 
 ## Four things that will cost you hours if you skip them
 
