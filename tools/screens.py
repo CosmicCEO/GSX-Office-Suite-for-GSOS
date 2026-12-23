@@ -46,6 +46,7 @@ def apple(c): return lambda m: m.hotkey(c, apple=True)
 # name: (program, [(shot name, action)]). The first shot is the app just opened.
 SCENARIOS = {
     "write-type": ("GSXWRITE", [("typed", keys("Hello\r"))]),
+    "write-scroll": ("GSXWRITE", [("returns", keys("\r" * 12)), ("back", keys("\x7f" * 3 + "end"))]),
     "write-nodoc": ("GSXWRITE", [("closed", apple("w")), ("menu", menu(310, 0)), ("new", apple("n"))]),
     "grids-type": ("GSXGRIDS", [("value", lambda m: (m.click(*cell("B", 3)), m.type("500\r"))),
                                 ("formula", lambda m: (m.click(*cell("C", 2)), m.type("=B2*2\r")))]),

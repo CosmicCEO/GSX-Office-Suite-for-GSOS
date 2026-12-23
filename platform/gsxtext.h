@@ -12,7 +12,7 @@ static const Word famNum[6] = { 0, geneva, helvetica, times, courier, venice };
 static Word FamOf(gx_u8 font) {
   int i; const gx_common *cm = Common();
   if (!cm || font >= cm->nfonts) return 0;
-  for (i = 1; i < 6; i++) if (strcmp(cm->fonts[font].name, famName[i]) == 0) return famNum[i];
+  for (i = 1; i < 6; i++) if (cm->fonts[font].name[0] == famName[i][0] && strcmp(cm->fonts[font].name, famName[i]) == 0) return famNum[i];
   return 0;
 }
 
@@ -29,15 +29,14 @@ static void UseFont(Word fam, int pt) {
 /* Character widths in pixels, cached per font, size and face: a Toolbox call per character is far too slow on a IIgs. */
 #define WSLOTS 8
 static unsigned char wcache[WSLOTS][256];  /* 255 = not measured yet */
-static long wkey[WSLOTS];
+static Word wfam[WSLOTS]; static int wpt[WSLOTS], wkey[WSLOTS];  /* wkey is face + 1, 0 = empty slot (clearing it empties the cache); no long math per character */
 static int wlast = 0, wnext = 0;
 
 static int PxWidth(gx_u8 font, gx_u16 size8, gx_u8 face, unsigned char ch) {
-  Word fam = FamOf(font); int pt = FacePt(size8, face), i; long key; unsigned char *w;
-  key = 1L + (fam ? (((long)fam << 16) | ((long)pt << 8)) : 0L) + (face & 31);
-  if (wkey[wlast] != key) {
-    for (i = 0; i < WSLOTS && wkey[i] != key; i++) ;
-    if (i == WSLOTS) { i = wnext; wnext = (wnext + 1) % WSLOTS; wkey[i] = key; memset(wcache[i], 255, 256); }
+  Word fam = FamOf(font); int pt = FacePt(size8, face), f = (face & 31) + 1, key = fam ? pt : 0, i; unsigned char *w;
+  if (wkey[wlast] != f || wfam[wlast] != fam || wpt[wlast] != key) {
+    for (i = 0; i < WSLOTS && (wkey[i] != f || wfam[i] != fam || wpt[i] != key); i++) ;
+    if (i == WSLOTS) { i = wnext; wnext = (wnext + 1) % WSLOTS; wkey[i] = f; wfam[i] = fam; wpt[i] = key; memset(wcache[i], 255, 256); }
     wlast = i;
   }
   w = &wcache[wlast][ch];

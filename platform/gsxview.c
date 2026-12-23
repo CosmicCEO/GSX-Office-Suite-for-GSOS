@@ -155,12 +155,12 @@ static gx_u16 Measure(void *ctx, gx_u8 font, gx_u16 size8, gx_u8 face, gx_u8 ch)
 }
 
 /* Effective attributes at an offset, cached for the stretch of text that shares one paragraph and one run. */
-static gx_u32 fcStart = 0, fcEnd = 0; static gx_eff fcEff;
+static gx_u32 fcStart = 0, fcEnd = 0; static gx_eff fcEff; static const gx_story *fcSt = 0;
 static void InvalFace(void) { fcStart = fcEnd = 0; }
 static const gx_eff *EffAt(const gx_story *st, gx_u32 off) {
-  static gx_eff other; gx_u32 ps = 0, rs = 0, pe, re;
-  if (st != doc->body) { gx_eff_par(&doc->c, st, off, &other); gx_eff_char(&doc->c, st, off, &other); return &other; }
-  if (off >= fcStart && off < fcEnd) return &fcEff;
+  gx_u32 ps = 0, rs = 0, pe, re;
+  if (st == fcSt && off >= fcStart && off < fcEnd) return &fcEff;
+  fcSt = st;
   gx_eff_par(&doc->c, st, off, &fcEff); gx_eff_char(&doc->c, st, off, &fcEff);
   if (st->npars == 0 || st->nruns == 0) { fcStart = off; fcEnd = off + 1; return &fcEff; }
   { gx_u32 pi = gx_story_par_index(st, off, &ps), ri = gx_story_run_index(st, off, &rs);
@@ -350,10 +350,11 @@ static void FmtMark(unsigned char c, int width) {
 static void FieldText(const gx_story *s, gx_u32 off, char *buf);
 static void DrawStoryBytes(const gx_story *s, const gx_line *ln, const gx_line *just) {
   char buf[96]; int n = 0; gx_u32 i; gx_u8 face = 0; Word fam = 0; int pt = 0, fg = 0, bg = 15;
-  gx_u32 start = ln->start, len = ln->len; Point p0, p1;
+  gx_u32 start = ln->start, len = ln->len, until = 0; Point p0, p1;
+  const gx_eff *e = 0; Word f = 0; int ef = 0, eb = 15, ept = 0;
   GetPen(&p0);
   for (i = start; i < start + len && i < s->tlen; i++) {
-    unsigned char c = s->text[i]; const gx_eff *e; Word f; int ef, eb, ept;
+    unsigned char c = s->text[i];
     if (c == 9) {
       if (n > 0) { UseFont(fam, pt); DrawRun(buf, n, face, fg, bg); n = 0; }
       GetPen(&p1);
@@ -364,7 +365,7 @@ static void DrawStoryBytes(const gx_story *s, const gx_line *ln, const gx_line *
       char num[8]; int k, no = 1; gx_u32 j;
       if (n > 0) { UseFont(fam, pt); DrawRun(buf, n, face, fg, bg); n = 0; }
       for (j = 0; j < i; j++) if (s->text[j] == GM_FOOTREF) no++;
-      e = EffAt(s, i);
+      e = EffAt(s, i); until = 0;
       k = sprintf(num, "%d", no);
       UseFont(FamOf(e->font), FacePt(e->size8, e->face | GF_SUPER));
       DrawRun(num, k, (gx_u8)(e->face | GF_SUPER), 0, 15);
@@ -374,7 +375,7 @@ static void DrawStoryBytes(const gx_story *s, const gx_line *ln, const gx_line *
       char num[20];
       if (n > 0) { UseFont(fam, pt); DrawRun(buf, n, face, fg, bg); n = 0; }
       FieldText(s, i, num);
-      e = EffAt(s, i);
+      e = EffAt(s, i); until = 0;
       UseFont(FamOf(e->font), FacePt(e->size8, e->face));
       DrawRun(num, (int)strlen(num), e->face, QDColor(e->color, 0), QDColor(e->back, 15));
       continue;
@@ -385,12 +386,15 @@ static void DrawStoryBytes(const gx_story *s, const gx_line *ln, const gx_line *
       continue;
     }
     if (c < 32 || c == 127) continue;
-    e = EffAt(s, i); f = FamOf(e->font); ef = QDColor(e->color, 0); eb = QDColor(e->back, 15); ept = FacePt(e->size8, e->face);
-    if (n > 0 && (e->face != face || f != fam || ept != pt || ef != fg || eb != bg || n >= 95)) { UseFont(fam, pt); DrawRun(buf, n, face, fg, bg); n = 0; }
+    if (i >= until) {                                    /* a new look: the colour search alone is too slow per character */
+      e = EffAt(s, i); until = fcEnd; f = FamOf(e->font); ef = QDColor(e->color, 0); eb = QDColor(e->back, 15); ept = FacePt(e->size8, e->face);
+      if (n > 0 && (e->face != face || f != fam || ept != pt || ef != fg || eb != bg)) { UseFont(fam, pt); DrawRun(buf, n, face, fg, bg); n = 0; }
+    }
+    if (n >= 95) { UseFont(fam, pt); DrawRun(buf, n, face, fg, bg); n = 0; }
     face = e->face; fam = f; pt = ept; fg = ef; bg = eb;
     buf[n++] = (char)c;
     if (showMarks && c == ' ') { UseFont(fam, pt); DrawRun(buf, n, face, fg, bg); n = 0; FmtMark(' ', PxWidth(e->font, e->size8, e->face, ' ')); }
-    if (just) { int g = GapExtra(just, i); if (g > 0) { if (n > 0) { UseFont(fam, pt); DrawRun(buf, n, face, fg, bg); n = 0; } Move(g, 0); } }
+    if (c == ' ' && just && just->justify) { int g = GapExtra(just, i); if (g > 0) { if (n > 0) { UseFont(fam, pt); DrawRun(buf, n, face, fg, bg); n = 0; } Move(g, 0); } }
   }
   if (n > 0) { UseFont(fam, pt); DrawRun(buf, n, face, fg, bg); }
   SetTextFace(0);
@@ -564,7 +568,10 @@ static int AskText(const char *prompt, char *buf);
 static int ReadInches(const char *p, gx_u16 *out, int max);
 static void WriteInches(char *out, gx_u16 v);
 static void DrawContents(void);
+static void DrawFrom(int from);
+static void CaretOff(void);
 static int EnsureCaretVisible(void);
+static int Follow(void);
 static void RefreshAll(void);
 static void DrawLine(const gx_line *ln);
 
@@ -762,12 +769,12 @@ static int EnsureCaretVisible(void) {          /* returns 1 if the window scroll
 }
 
 /* Before an edit: remember the line layout so that afterwards only the lines that changed are repainted. */
-static gx_line *oldLines = NULL; static gx_u32 oldN = 0;
+static gx_line *oldLines = NULL; static gx_u32 oldN = 0, oldPages = 0;
 static int typing = 0;       /* the edit is typed text: repaint only the lines that changed */
 
 static void SnapLayout(void) {
   if (oldLines) { free(oldLines); oldLines = NULL; }
-  oldN = 0;
+  oldN = 0; oldPages = pages.n;
   if (!haveLay || lay.nlines == 0) return;
   oldLines = (gx_line *)malloc(lay.nlines * sizeof(gx_line));
   if (oldLines) { memcpy(oldLines, lay.lines, lay.nlines * sizeof(gx_line)); oldN = lay.nlines; }
@@ -786,9 +793,25 @@ static void NoteEdit(gx_u32 eoff, int delta) {
   backAt[2] = backAt[1]; backAt[1] = backAt[0]; backAt[0] = eoff;
   if (nback < 3) nback++;
 }
+/* After a typed edit that moved lines: the first row that can differ from the screen, or 0 to draw everything.
+ * Everything above the edited paragraph that kept its place is already right. */
+static int ChangedFrom(gx_u32 eoff) {
+  const gx_story *b = doc->body; gx_u32 i, ps = 0; int y, oy;
+  if (!oldLines || oldPages != pages.n || doc->sect.columns > 1 || gx_sect_count(doc) != 1 || !b->tlen || !b->npars) return 0;
+  gx_story_par_index(b, eoff < b->tlen ? eoff : b->tlen - 1, &ps);
+  for (i = 0; i < lay.nlines && i < oldN; i++) {
+    const gx_line *n = &lay.lines[i], *o = &oldLines[i];
+    if (n->start + n->len > ps || n->start != o->start || n->len != o->len || n->x != o->x || n->y != o->y ||
+        n->height != o->height || n->width != o->width || n->table_oid != o->table_oid) break;
+  }
+  if (i >= lay.nlines || i >= oldN) return 0;
+  y = (int)(lay.lines[i].y / 8); oy = (int)(oldLines[i].y / 8);
+  return (oy < y ? oy : y) + topPad;
+}
+
 static void RedrawAfterEdit(gx_u32 eoff, int delta) {
   dirty = 1;
-  Rect vis; gx_u32 i; int full = 1, scrolled, big = !typing && (delta > 1 || delta < -1);
+  Rect vis, was; gx_u32 i; int full = 1, scrolled, big = !typing && (delta > 1 || delta < -1);
   if (!cellStory) NoteEdit(eoff, delta);
   StartDrawing(docWindow);
   if (cellStory) {                       /* cell text changed: relayout, repaint just the cell if nothing else moved */
@@ -801,7 +824,7 @@ static void RedrawAfterEdit(gx_u32 eoff, int delta) {
       const gx_line *n = &lay.lines[i], *o = &oldLines[i];
       if (n->y != o->y || n->height != o->height || n->x != o->x || n->table_oid != o->table_oid) { same = 0; break; }
     }
-    scrolled = EnsureCaretVisible();
+    scrolled = Follow();
     StartDrawing(docWindow);
     if (same && !scrolled && cellTab && CellBox(cellTab, cellIdx, &b)) {
       Rect e; e.v1 = b.v1 + 1; e.h1 = b.h1 + 1; e.v2 = b.v2 - 1; e.h2 = b.h2 - 1;
@@ -815,7 +838,8 @@ static void RedrawAfterEdit(gx_u32 eoff, int delta) {
   if (delta != 0) LayoutAfterEdit(eoff, delta); else LayoutDocument();
   if (caret > CaretMax()) caret = CaretMax();
   if (anchor > CaretMax()) anchor = CaretMax();
-  scrolled = EnsureCaretVisible();
+  GetPortRect(&was);
+  scrolled = Follow();
   StartDrawing(docWindow);
   if (!scrolled && !big && oldLines && oldN == lay.nlines && doc->sect.columns <= 1 && gx_sect_count(doc) == 1) {
     full = 0;
@@ -846,7 +870,15 @@ static void RedrawAfterEdit(gx_u32 eoff, int delta) {
       InvertCaret();
     }
   }
-  if (full) DrawContents();
+  if (full) {
+    int from = !big && delta != 0 ? ChangedFrom(eoff) : 0;
+    if (scrolled) {                          /* the rows the scroll exposed have not been drawn either */
+      GetPortRect(&vis);
+      if (vis.h1 != was.h1 || vis.v1 < was.v1) from = 0;
+      else if (from > was.v2) from = was.v2;
+    }
+    if (from || scrolled) DrawFrom(from); else DrawContents();
+  }
   if (oldLines) { free(oldLines); oldLines = NULL; oldN = 0; }
 }
 
@@ -1424,12 +1456,15 @@ static void DrawPage(gx_u32 k, const Rect *vis) {
   }
 }
 
+static int noCaret = 0;
 static void DrawContents(void) {
-  Rect r; gx_u32 i;
+  Rect r; gx_u32 i; int top;
   GetPortRect(&r);
   EraseRect(&r);
   caretShown = 0; curFont = -1;
   orgX = r.h1; orgY = r.v1;
+  top = (**GetVisHandle()).rgnBBox.v1;     /* in an update only part is visible: skip the lines above it */
+  if (top > r.v1 && docWindow) r.v1 = top;
   if (!doc || !haveLay || docTextIsMessage) { DrawMessage(&r); return; }
   for (i = 0; i < pages.n; i++) DrawPage(i, &r);
   for (i = 0; i < lay.nlines; i++) {
@@ -1444,17 +1479,46 @@ static void DrawContents(void) {
     Notes(1, (int)((last->y + last->height) / 8) + topPad + 4);
   }
   DrawRuler();
-  InvertCaret();                       /* the caret is part of every full repaint */
+  if (!noCaret) InvertCaret();         /* the caret is part of every full repaint */
 }
 
 /* The window's update proc. An update may cover only a strip (after a scroll), so it must leave the caret as
  * it found it: drawing it when it was off would set the flag while the caret shows only inside the strip. */
+static int hold = 0;
 static void UpdateContents(void) {
   int was = caretShown, x = orgX, y = orgY;
+  if (hold) return;
   DrawContents();
   orgX = x; orgY = y;      /* a scroll's update draws one strip only: the main loop still has the ruler to redraw */
   if (!was) InvertCaret();
 }
+
+/* Draw the window once from document row `from` down, together with whatever a scroll has just exposed: both go
+ * into one update. The caret must be off, or at or below `from`. */
+static void DrawFrom(int from) {
+  Rect vis, r; int moved, high;
+  if (!docWindow) return;
+  StartDrawing(docWindow); GetPortRect(&vis);
+  high = vis.v2 - vis.v1; moved = orgY - vis.v1;
+  r.h1 = 0; r.h2 = vis.h2 - vis.h1; r.v1 = from - vis.v1; r.v2 = high;
+  if (r.v1 < 0) r.v1 = 0;
+  Park();
+  if (r.v1 < high) InvalRect(&r);
+  if (topPad) {                               /* a scroll took the ruler's pixels with it */
+    r.v1 = 0; r.v2 = topPad; InvalRect(&r);
+    if (moved > 0) { r.v1 = moved; r.v2 = moved + topPad; InvalRect(&r); }
+  }
+  BeginUpdate(docWindow);
+  StartDrawing(docWindow);
+  noCaret = 1; DrawContents(); noCaret = 0;
+  Park();
+  EndUpdate(docWindow);
+  StartDrawing(docWindow);
+  InvertCaret();
+}
+
+/* Scroll to the caret for a caller that redraws what the scroll exposes: SetContentOrigin would draw it too. */
+static int Follow(void) { int s; hold = 1; s = EnsureCaretVisible(); hold = 0; return s; }
 
 static void OpenDocWindow(void) {
   static ParamList wp;
@@ -1472,6 +1536,7 @@ static void OpenDocWindow(void) {
   if (docWindow) {
     { Rect z = *GetZoomRect(docWindow); z.v1 = pn_top(DOC_TOP); SetZoomRect(&z, docWindow); }
     SetContentDraw((VoidProcPtr)UpdateContents, docWindow);
+    orgX = orgY = 0;
     StartDrawing(docWindow);
     LayoutDocument();
   }
@@ -2425,13 +2490,12 @@ static int OpenWithDialog(void) {
 
 static void ShowDocument(void) {            /* a fresh window each time, so scroll position starts at the top */
   CloseDocWindow();
-  OpenDocWindow();
-  if (docWindow) { StartDrawing(docWindow); DrawContents(); }
+  OpenDocWindow();            /* a new window gets an update event, which draws it */
 }
 
 /* ---- page setup, sections, headers and footers ------------------------------------------- */
 
-static void Repaint(void) { StartDrawing(docWindow); DrawContents(); }
+static void Repaint(void) { DrawFrom(0); }
 
 /* Open the header (or footer) of a page for typing, making it if there is none yet. */
 static void EditHF(gx_u32 page, int footer) {
@@ -2460,7 +2524,7 @@ static void EditHF(gx_u32 page, int footer) {
 
 static void CloseHF(void) {
   if (!cellStory || cellTab) { SysBeep(); return; }
-  ExitCell(); EnsureCaretVisible(); Repaint();
+  ExitCell(); Follow(); Repaint();
 }
 
 /* The section the caret (or the header being edited) belongs to. */
@@ -2535,7 +2599,7 @@ static void GoSection(int dir) {
   if (hf) { EditHF(k, foot); return; }
   if (cellStory) ExitCell();
   { gx_u32 i; for (i = 0; i < lay.nlines; i++) if (lay.lines[i].page == k) { SetCaret(lay.lines[i].start, 0); break; } }
-  EnsureCaretVisible(); Repaint();
+  Follow(); Repaint();
 }
 
 /* Numbers typed as inches ("1", "0.75", ".5"), returned in eighth-points. Returns how many were read. */
@@ -2608,7 +2672,7 @@ static void DoSectionBreak(void) {
   if (!Editable() || cellStory) { SysBeep(); return; }
   DeleteSelection();
   CaretOff(); at = caret;
-  if (gx_sect_break(doc, at) == GX_OK) { caret = anchor = at + 1; RefreshAll(); EnsureCaretVisible(); Repaint(); }
+  if (gx_sect_break(doc, at) == GX_OK) { caret = anchor = at + 1; RefreshAll(); Follow(); Repaint(); }
   else SysBeep();
 }
 
@@ -2939,7 +3003,7 @@ static void PageMove(int dir, int extend) {   /* one window height; lands in a t
   StartDrawing(docWindow); GetPortRect(&vis);
   high = vis.v2 - vis.v1 - topPad - LINE_H;
   y = c.v1 + dir * high + 2;
-  if (!extend && y >= 0 && CellHit(c.h1, y, &t, &idx)) { EnterCell(t, idx, 0); EnsureCaretVisible(); StartDrawing(docWindow); DrawContents(); return; }
+  if (!extend && y >= 0 && CellHit(c.h1, y, &t, &idx)) { EnterCell(t, idx, 0); Follow(); Repaint(); return; }
   SetCaret(y < 0 ? 0 : OffsetAtPoint(c.h1, y), extend);
 }
 static void MovePar(int dir) {
@@ -3462,7 +3526,7 @@ int main(void) {
     event = TaskMaster(0x076E, &lastEvent);
     if (topPad && docWindow && Editable()) {        /* a scroll moves only the pixels: redraw the ruler */
       Rect vis; StartDrawing(docWindow); GetPortRect(&vis);
-      if (vis.h1 != orgX || vis.v1 != orgY) { CaretOff(); StartDrawing(docWindow); DrawContents(); }
+      if (vis.h1 != orgX || vis.v1 != orgY) { CaretOff(); StartDrawing(docWindow); DrawFrom(vis.h1 != orgX ? 0 : vis.v2); }
     }
     switch (event) {
       case wInSpecial:
