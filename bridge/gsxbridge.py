@@ -275,12 +275,84 @@ def xlsx_to_gsxt(path, loss):
             for m in mc: out.append("M\t" + m.get("ref"))
     return "GSXT\t1\nfamily\tgrid\n" + "\n".join(out) + "\n"
 
+# ---------- highlight rules and column filters (gsxt R, L, Q, K lines; see docs/gsxt.md) ----------
+OP_GT, OP_LT, OP_BETWEEN, OP_EQ, OP_CONTAINS, OP_NOT = range(6)
+def attr(s): return escape(clean(s), {'"': "&quot;"})
+def quoted(s): return '"%s"' % s.replace('"', '""')
+def literal(s): return re.sub(r"([~*?])", r"~\1", s)        # spreadsheet wildcards taken as themselves
+
+def conditional_xml(sh, dxfs):
+    out, total = [], len(sh["rules"])
+    for i, (rng, op, fg, bg, a, b, na, nb) in enumerate(sh["rules"]):
+        op = int(op); first = rng.split(":")[0]
+        rgb = lambda h: "FF" + "".join(ch * 2 for ch in h.upper().zfill(3))
+        d = "<dxf>"
+        if fg: d += '<font><color rgb="%s"/></font>' % rgb(fg)
+        if bg: d += '<fill><patternFill patternType="solid"><bgColor rgb="%s"/></patternFill></fill>' % rgb(bg)
+        dxfs.append(d + "</dxf>")
+        head = 'dxfId="%d" priority="%d"' % (len(dxfs) - 1, total - i)        # a later rule wins, as on the IIgs
+        val = lambda n, s: n if n else quoted(s)
+        if op == OP_EQ:
+            rule = '<cfRule type="cellIs" operator="equal" %s><formula>%s</formula></cfRule>' % (head, escape(val(na, a)))
+        elif op == OP_CONTAINS:
+            f = "NOT(ISERROR(SEARCH(%s,%s)))" % (quoted(literal(a)), first)
+            rule = '<cfRule type="containsText" operator="containsText" text="%s" %s><formula>%s</formula></cfRule>' % (attr(a), head, escape(f))
+        else:        # written out, so that numbers meet only numbers and text only text
+            kind = "ISNUMBER" if na else "ISTEXT"
+            if op == OP_BETWEEN:
+                lo, hi = sorted([na, nb], key=float) if na else sorted([a, b], key=str.upper)
+                lo, hi = (lo, hi) if na else (quoted(lo), quoted(hi))
+                test = "%s>=%s,%s<=%s" % (first, lo, first, hi)
+            else: test = "%s%s%s" % (first, ">" if op == OP_GT else "<", val(na, a))
+            rule = '<cfRule type="expression" %s><formula>%s</formula></cfRule>' % (head, escape("AND(%s(%s),%s)" % (kind, first, test)))
+        out.append('<conditionalFormatting sqref="%s">%s</conditionalFormatting>' % (rng, rule))
+    return "".join(out)
+
+def custom_filter(q):
+    """One <customFilter> for a condition, or None when it takes two (between)."""
+    op, _, a, _, na, _ = q; op = int(op)
+    if op == OP_CONTAINS: return '<customFilter operator="equal" val="%s"/>' % attr("*%s*" % literal(a))
+    name = {OP_GT: "greaterThan", OP_LT: "lessThan", OP_EQ: "equal"}.get(op)
+    return name and '<customFilter operator="%s" val="%s"/>' % (name, attr(na or literal(a)))
+
+def auto_filter(sh):
+    left = split_ref(sh["list"].split(":")[0])[0]; out = []
+    for col, qs in sorted(sh["q"].items()):
+        ops = [int(q[0]) for q in qs]; parts = []
+        if len(qs) == 1 and ops[0] == OP_BETWEEN:
+            _, _, a, b, na, nb = qs[0]
+            lo, hi = sorted([na, nb], key=float) if na else sorted([a, b], key=str.upper)
+            parts = ['<customFilter operator="greaterThanOrEqual" val="%s"/>' % attr(lo), '<customFilter operator="lessThanOrEqual" val="%s"/>' % attr(hi)]; both = True
+        elif len(qs) <= 2 and OP_NOT not in ops and ops != [OP_EQ]:
+            parts = [custom_filter(q) for q in qs]; both = len(qs) == 2 and qs[1][1] != "1"
+            if None in parts: parts = []
+        if parts: body = '<customFilters%s>%s</customFilters>' % (' and="1"' if both else "", "".join(parts))
+        else:        # ticked values, and whatever a custom filter cannot say: the values that pass
+            blank, values = sh["k"].get(col, (False, []))
+            body = '<filters%s>%s</filters>' % (' blank="1"' if blank else "", "".join('<filter val="%s"/>' % attr(v) for v in values))
+        out.append('<filterColumn colId="%d">%s</filterColumn>' % (col - left, body))
+    return '<autoFilter ref="%s">%s</autoFilter>' % (sh["list"], "".join(out))
+
+def filter_names(sheets):
+    out = []
+    for i, sh in enumerate(sheets):
+        if not sh["list"]: continue
+        a, b = ["$%s$%s" % re.match(r"([A-Z]+)(\d+)$", p).groups() for p in sh["list"].split(":")]
+        ref = "'%s'!%s:%s" % (sh["name"].replace("'", "''"), a, b)
+        out.append('<definedName name="_xlnm._FilterDatabase" localSheetId="%d" hidden="1">%s</definedName>' % (i, escape(ref)))
+    return "<definedNames>%s</definedNames>" % "".join(out) if out else ""
+
 def gsxt_to_xlsx(gsxt, path):
     sheets = []; fmts = {}; xfs = [0]; cur = None
     for line in gsxt.split("\n")[2:]:
         if not line: continue
         f = gsxt_fields(line)
-        if f[0] == "S": cur = {"name": f[1], "cells": {}, "fmt": {}, "merges": [], "w": {}}; sheets.append(cur)
+        if f[0] == "S": cur = {"name": f[1], "cells": {}, "fmt": {}, "merges": [], "w": {}, "rules": [], "list": None, "q": {}, "k": {}, "hidden": set()}; sheets.append(cur)
+        elif f[0] == "R": cur["rules"].append(f[1:])
+        elif f[0] == "L": cur["list"] = f[1]
+        elif f[0] == "Q": cur["q"].setdefault(int(f[1]), []).append(f[2:])
+        elif f[0] == "K": cur["k"][int(f[1])] = (f[2] == "1", f[3:])
+        elif f[0] == "H": cur["hidden"].add(int(f[1]) - 1)
         elif f[0] == "V": cur["cells"][split_ref(f[1])[::-1]] = f[2:]
         elif f[0] == "F": cur["fmt"][split_ref(f[1])[::-1]] = f[2]
         elif f[0] == "M": cur["merges"].append(f[1])
@@ -298,16 +370,17 @@ def gsxt_to_xlsx(gsxt, path):
     def si(s):
         if s not in ssti: ssti[s] = len(sstl); sstl.append(s)
         return ssti[s]
-    sheet_xml = []
+    sheet_xml = []; dxfs = []
     for sh in sheets:
         rows = {}
         for (r, c), v in sh["cells"].items(): rows.setdefault(r, {})[c] = v
         for (r, c) in sh["fmt"]: rows.setdefault(r, {}).setdefault(c, None)
+        for r in sh["hidden"]: rows.setdefault(r, {})
         x = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="%s">' % S]
         if sh["w"]: x.append("<cols>" + "".join('<col min="%d" max="%d" width="%.2f" customWidth="1"/>' % (c + 1, c + 1, max(w / 42.0, 1)) for c, w in sorted(sh["w"].items())) + "</cols>")
         x.append("<sheetData>")
         for r in sorted(rows):
-            x.append('<row r="%d">' % (r + 1))
+            x.append('<row r="%d"%s>' % (r + 1, ' hidden="1"' if r in sh["hidden"] else ""))
             for c in sorted(rows[r]):
                 v = rows[r][c]; ref = "%s%d" % (col_name(c), r + 1); sattr = ' s="%d"' % xf_for(sh["fmt"][(r, c)]) if (r, c) in sh["fmt"] else ""
                 if v is None: x.append('<c r="%s"%s/>' % (ref, sattr))
@@ -325,18 +398,21 @@ def gsxt_to_xlsx(gsxt, path):
                     else: x.append('<c r="%s"%s t="s"><v>%d</v></c>' % (ref, sattr, si(v[0][1:] if v[0].startswith("'") else v[0])))
             x.append("</row>")
         x.append("</sheetData>")
+        if sh["list"]: x.append(auto_filter(sh))
         if sh["merges"]: x.append('<mergeCells count="%d">%s</mergeCells>' % (len(sh["merges"]), "".join('<mergeCell ref="%s"/>' % m for m in sh["merges"])))
+        x.append(conditional_xml(sh, dxfs))
         x.append("</worksheet>"); sheet_xml.append("".join(x))
     styles = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="%s">' % S
     if fmt_ids: styles += '<numFmts count="%d">%s</numFmts>' % (len(fmt_ids), "".join('<numFmt numFmtId="%d" formatCode="%s"/>' % (i, escape(c, {'"': "&quot;"})) for c, i in fmt_ids.items()))
     styles += '<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
     styles += '<cellXfs count="%d">%s</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>' % (len(xf_list), "".join('<xf numFmtId="%d" fontId="0" fillId="0" borderId="0" xfId="0"%s/>' % (i, ' applyNumberFormat="1"' if i else "") for i in xf_list))
+    if dxfs: styles = styles.replace("</styleSheet>", '<dxfs count="%d">%s</dxfs></styleSheet>' % (len(dxfs), "".join(dxfs)))
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
         ct = '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>'
         ct += "".join('<Override PartName="/xl/worksheets/sheet%d.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' % (i + 1) for i in range(len(sheets))) + "</Types>"
         z.writestr("[Content_Types].xml", ct)
         z.writestr("_rels/.rels", '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="%s"><Relationship Id="rId1" Type="%s/officeDocument" Target="xl/workbook.xml"/></Relationships>' % (PR, R))
-        z.writestr("xl/workbook.xml", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="%s" xmlns:r="%s"><sheets>%s</sheets></workbook>' % (S, R, "".join('<sheet name="%s" sheetId="%d" r:id="rId%d"/>' % (escape(s["name"], {'"': "&quot;"}), i + 1, i + 1) for i, s in enumerate(sheets))))
+        z.writestr("xl/workbook.xml", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="%s" xmlns:r="%s"><sheets>%s</sheets>%s</workbook>' % (S, R, "".join('<sheet name="%s" sheetId="%d" r:id="rId%d"/>' % (escape(s["name"], {'"': "&quot;"}), i + 1, i + 1) for i, s in enumerate(sheets)), filter_names(sheets)))
         rel = "".join('<Relationship Id="rId%d" Type="%s/worksheet" Target="worksheets/sheet%d.xml"/>' % (i + 1, R, i + 1) for i in range(len(sheets)))
         rel += '<Relationship Id="rId%d" Type="%s/styles" Target="styles.xml"/><Relationship Id="rId%d" Type="%s/sharedStrings" Target="sharedStrings.xml"/>' % (len(sheets) + 1, R, len(sheets) + 2, R)
         z.writestr("xl/_rels/workbook.xml.rels", '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="%s">%s</Relationships>' % (PR, rel))
@@ -523,6 +599,7 @@ def from_gsx(src, dst):
             t = os.path.join(td, "x.gsxt")
             with open(t, "w", encoding="utf-8", newline="") as fh: fh.write(g)
             craft("gsxt2" + ext[1:], t, dst)
+        if ext == ".xlsx" and re.search(r"(?m)^[RL]\t", g): loss.add("conditional formatting and column filters", "not written by the Craft engine")
     elif ext == ".docx" and fam == "family\tword": gsxt_to_docx(g, dst)
     elif ext == ".xlsx" and fam == "family\tgrid": gsxt_to_xlsx(g, dst)
     elif ext == ".pptx" and fam == "family\tdeck": gsxt_to_pptx(g, dst)

@@ -177,9 +177,12 @@ static void grid_unkept(const gx_grid *g) {
     const gx_xf *x0 = &g->xfs[0];
     if (x->face != x0->face || x->halign != x0->halign || x->valign != x0->valign || x->fg != x0->fg || x->bg != x0->bg) { loss("cell style/alignment/colour/wrap", "dropped"); break; }
   }
-  for (i = 0; i < g->nsheets; i++) if (g->sheets[i]->cond.n || g->sheets[i]->filt.n) { loss("conditional formatting and column filters", "dropped"); break; }
   for (i = 0; i < g->nsheets; i++) if (g->sheets[i]->frozen_rows || g->sheets[i]->frozen_cols) { loss("frozen panes", "dropped"); break; }
-  for (i = 0; i < g->nsheets; i++) if (g->sheets[i]->nrowh) { loss("row heights and hidden rows", "dropped"); break; }
+  for (i = 0; i < g->nsheets; i++) {                       /* rows a filter hid are carried; heights and hand-hidden rows are not */
+    const gx_sheet *sh = g->sheets[i]; gx_u32 r;
+    for (r = 0; r < sh->nrowh && (!sh->rowh[r] || (sh->rowh[r] & GX_FILTERED)); r++) ;
+    if (r < sh->nrowh) { loss("row heights and hidden rows", "dropped"); break; }
+  }
 }
 static int export_word(const gx_wdoc *d, gx_wbuf *w) {
   const gx_story *b = d->body; gx_u32 pi, start = 0;
@@ -219,10 +222,42 @@ static int risky_text(const char *s) {
   if (!strcasecmp(s, "TRUE") || !strcasecmp(s, "FALSE")) return 1;
   (void)e; return 0;
 }
+/* highlight rules and column filters: colours travel as $0RGB hex, not palette places */
+static gx_u8 rule_color(gx_grid *g, const char *s) {
+  int i;
+  if (!s[0]) return 0;
+  gx_common_add_color(&g->c, 0x000);                          /* entry 0 means "none" */
+  i = gx_common_add_color(&g->c, (gx_u16)strtoul(s, NULL, 16));
+  return i < 0 ? 0 : (gx_u8)i;
+}
+static int rule_range(char *s, gx_crule *c) {
+  char *colon = strchr(s, ':');
+  if (!colon) return 0;
+  *colon = 0;
+  return !gx_grid_parse_ref(s, &c->r1, &c->c1) && !gx_grid_parse_ref(colon + 1, &c->r2, &c->c2) && c->r1 <= c->r2 && c->c1 <= c->c2;
+}
+static int rule_line(gx_grid *g, gx_sheet *sh, char **f, int nf, gx_crule *area) {
+  gx_crule c; memset(&c, 0, sizeof c);
+  if (!strcmp(f[0], "R") && nf >= 7) {
+    if (!rule_range(f[1], &c)) return 0;
+    c.op = (gx_u8)atoi(f[2]); c.fg = rule_color(g, f[3]); c.bg = rule_color(g, f[4]);
+    snprintf(c.a, sizeof c.a, "%s", f[5]); snprintf(c.b, sizeof c.b, "%s", f[6]);
+    return c.op <= GX_OP_CONTAINS && !gx_rules_add(&sh->cond, &c);
+  }
+  if (!strcmp(f[0], "L") && nf >= 3) { *area = c; if (!rule_range(f[1], area)) return 0; area->fg = (gx_u8)!atoi(f[2]); return 1; }
+  if (!strcmp(f[0], "Q") && nf >= 5) {
+    c = *area; c.c1 = c.c2 = (gx_u16)atoi(f[1]); c.op = (gx_u8)atoi(f[2]); c.bg = atoi(f[3]) ? GX_FILT_OR : 0;
+    snprintf(c.a, sizeof c.a, "%s", f[4]); snprintf(c.b, sizeof c.b, "%s", nf >= 6 ? f[5] : "");
+    return c.r2 && c.op <= GX_OP_NOT && atoi(f[1]) >= 0 && atoi(f[1]) < GX_MAX_COLS && !gx_rules_add(&sh->filt, &c);
+  }
+  return 0;
+}
 static int import_grid(Lines *L, gx_wbuf *out) {
   gx_grid *g = gx_grid_new(); gx_sheet *sh; size_t li; int rc = 0, nsheet = 0;
   if (!g) return GX_E_NOMEM;
   sh = g->sheets[0];
+  gx_crule area;
+  memset(&area, 0, sizeof area);
   for (li = 2; li < L->n && !rc; li++) {
     char *f[MAXF]; int nf = fields(L->line[li], f); gx_u32 r; gx_u16 c;
     if (nf < 0) { rc = GX_E_NOMEM; break; }
@@ -239,12 +274,79 @@ static int import_grid(Lines *L, gx_wbuf *out) {
       if (colon) { *colon = 0; if (!gx_grid_parse_ref(f[1], &r, &c) && !gx_grid_parse_ref(colon + 1, &r2, &c2)) gx_grid_set_merge(sh, r, c, r2, c2); }
     } else if (!strcmp(f[0], "W") && nf >= 3) {
       gx_u32 col = (gx_u32)atoi(f[1]); if (col < GX_MAX_COLS) sh->colw[col] = (gx_u16)atoi(f[2]);
+    } else if (!strcmp(f[0], "R") || !strcmp(f[0], "L") || !strcmp(f[0], "Q")) {
+      if (!rule_line(g, sh, f, nf, &area)) loss("rule", f[0]);
+    } else if (!strcmp(f[0], "K") || !strcmp(f[0], "H")) {
+      ;                                                    /* worked out again from the conditions below */
     } else if (f[0][0]) loss("unknown-line", f[0]);
     free_fields(f, nf);
   }
   if (!rc) rc = gx_grid_recalc(g);
+  { gx_u32 s; for (s = 0; !rc && s < g->nsheets; s++) rc = gx_grid_apply_filters(g, g->sheets[s]); }
   if (!rc) rc = gx_grid_save(g, out);
   gx_grid_free(g); return rc;
+}
+static void put(gx_wbuf *w, const char *s) { gx_wb_bytes(w, s, (gx_u32)strlen(s)); }
+static void put_area(gx_wbuf *w, const gx_crule *c) { gx_grid_cell_ref(w, c->r1, c->c1); gx_wb_u8(w, ':'); gx_grid_cell_ref(w, c->r2, c->c2); }
+/* the two values of a condition as typed, then what they mean as numbers (empty: text) */
+static void put_values(gx_wbuf *w, const gx_crule *c) {
+  double v;
+  put(w, "\t"); esc(w, c->a, (gx_u32)strlen(c->a)); put(w, "\t"); esc(w, c->b, (gx_u32)strlen(c->b)); put(w, "\t");
+  if (gx_grid_rule_number(c->a, &v)) numtxt(w, v);
+  put(w, "\t");
+  if (gx_grid_rule_number(c->b, &v)) numtxt(w, v);
+}
+static void put_color(const gx_grid *g, gx_wbuf *w, gx_u8 i) {
+  char b[8];
+  put(w, "\t");
+  if (i && i < g->c.npalette) { sprintf(b, "%03X", (unsigned)g->c.palette[i]); put(w, b); }
+}
+static size_t shown_text(const gx_grid *g, const gx_sheet *sh, gx_u32 r, gx_u16 c, char *out, size_t cap) {
+  const gx_gcell *x = gx_sheet_cell(sh, r, c); gx_wbuf t; size_t n = 0;
+  gx_wb_init(&t);
+  if (x && x->type != GC_BLANK && !gx_grid_display(g, sh, x, &t) && !t.err) { n = t.len < cap - 1 ? t.len : cap - 1; memcpy(out, t.p, n); }
+  out[n] = 0; gx_wb_free(&t);
+  return n;
+}
+/* Conditions, plus what a spreadsheet file needs and only the core can work out: the values each filtered column lets through. */
+static void export_rules(const gx_grid *g, const gx_sheet *sh, gx_wbuf *w) {
+  gx_u32 i, j, k, r; char b[32];
+  for (i = 0; i < sh->cond.n; i++) {
+    const gx_crule *c = &sh->cond.v[i];
+    put(w, "R\t"); put_area(w, c); sprintf(b, "\t%u", c->op); put(w, b); put_color(g, w, c->fg); put_color(g, w, c->bg); put_values(w, c); put(w, "\n");
+  }
+  if (!sh->filt.n) return;
+  { gx_crule a = sh->filt.v[0]; a.c1 = 255; a.c2 = 0;          /* the columns of the list as far as the conditions say */
+    for (i = 0; i < sh->filt.n; i++) { if (sh->filt.v[i].c1 < a.c1) a.c1 = sh->filt.v[i].c1; if (sh->filt.v[i].c2 > a.c2) a.c2 = sh->filt.v[i].c2; }
+    for (; a.c1; a.c1--) if (!gx_sheet_cell(sh, a.r1, (gx_u16)(a.c1 - 1))) break;     /* and the headings beside them */
+    while (a.c2 + 1 < GX_MAX_COLS && gx_sheet_cell(sh, a.r1, (gx_u16)(a.c2 + 1))) a.c2++;
+    if (a.fg) loss("column-filter", "a list without headings: a spreadsheet takes its first row as the heading");
+    put(w, "L\t"); put_area(w, &a); put(w, a.fg ? "\t0\n" : "\t1\n"); }
+  for (i = 0; i < sh->filt.n; i++) {
+    const gx_crule *c = &sh->filt.v[i];
+    sprintf(b, "Q\t%u\t%u\t%u", c->c1, c->op, c->bg & GX_FILT_OR); put(w, b); put_values(w, c); put(w, "\n");
+  }
+  for (i = 0; i < sh->filt.n; i = j) {                         /* one column at a time */
+    static char text[128], seen[512][64]; gx_u32 n = 0; int blank = 0; const gx_crule *c = &sh->filt.v[i];
+    for (j = i + 1; j < sh->filt.n && sh->filt.v[j].c1 == c->c1; j++) ;
+    sprintf(b, "K\t%u", c->c1);
+    for (r = c->r1 + (c->fg ? 0u : 1u); r <= c->r2; r++) {
+      int pass = 1, group = 1;
+      for (k = i; k < j; k++) {
+        const gx_crule *f = &sh->filt.v[k]; int m = gx_grid_test(g, sh, r, f->c1, f->op, f->a, f->b);
+        if (k > i && (f->bg & GX_FILT_OR)) group |= m; else { pass = pass && group; group = m; }
+      }
+      if (!(pass && group)) continue;
+      if (!shown_text(g, sh, r, c->c1, text, sizeof seen[0])) { blank = 1; continue; }
+      for (k = 0; k < n && strcasecmp(seen[k], text); k++) ;
+      if (k == n && n < 512) strcpy(seen[n++], text);
+      else if (k == n) { loss("column-filter", "more than 512 different values"); break; }
+    }
+    put(w, b); put(w, blank ? "\t1" : "\t0");
+    for (k = 0; k < n; k++) { put(w, "\t"); esc(w, seen[k], (gx_u32)strlen(seen[k])); }
+    put(w, "\n");
+  }
+  for (r = 0; r < sh->nrowh; r++) if (sh->rowh[r] & GX_FILTERED) { sprintf(b, "H\t%lu\n", (unsigned long)r + 1); put(w, b); }
 }
 static int export_grid(gx_grid *g, gx_wbuf *w) {
   gx_u32 si, i; gx_grid_recalc(g);
@@ -278,6 +380,7 @@ static int export_grid(gx_grid *g, gx_wbuf *w) {
       gx_wb_free(&ref);
     }
     for (m = 0; m < sh->nmerges; m++) { gx_wbuf a, b2; gx_wb_init(&a); gx_wb_init(&b2); gx_grid_cell_ref(&a, sh->merges[m].r1, sh->merges[m].c1); gx_grid_cell_ref(&b2, sh->merges[m].r2, sh->merges[m].c2); gx_wb_bytes(w, "M\t", 2); gx_wb_bytes(w, a.p, a.len); gx_wb_u8(w, ':'); gx_wb_bytes(w, b2.p, b2.len); gx_wb_u8(w, '\n'); gx_wb_free(&a); gx_wb_free(&b2); }
+    export_rules(g, sh, w);
   }
   return w->err;
 }

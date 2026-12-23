@@ -26,8 +26,11 @@ typedef struct { char name[GX_NAME_LEN]; gx_u8 sheet; gx_u32 r1, r2; gx_u16 c1, 
 /* A highlight rule (conditional formatting) or one column filter condition: what a cell must show, over a block. */
 enum { GX_OP_GT = 0, GX_OP_LT = 1, GX_OP_BETWEEN = 2, GX_OP_EQ = 3, GX_OP_CONTAINS = 4, GX_OP_NOT = 5 /* filters: hide this shown text */ };
 #define GX_RULE_TEXT 32
-#define GX_MAX_RULES 128
-typedef struct { gx_u32 r1, r2; gx_u16 c1, c2; gx_u8 op, fg, bg; char a[GX_RULE_TEXT], b[GX_RULE_TEXT]; } gx_crule;   /* fg, bg: palette index, 0 = unchanged */
+#define GX_MAX_RULES 512
+/* Highlight rules: fg, bg are palette indexes, 0 = unchanged. Filter conditions: fg = the list has no heading row, bg = GX_FILT_OR
+ * when it is an alternative to the condition before it on the same column. */
+typedef struct { gx_u32 r1, r2; gx_u16 c1, c2; gx_u8 op, fg, bg; char a[GX_RULE_TEXT], b[GX_RULE_TEXT]; } gx_crule;
+#define GX_FILT_OR 1
 typedef struct { gx_crule *v; gx_u32 n; } gx_rules;
 #define GX_NCATS 7       /* function library: Financial, Logical, Text, Date & Time, Lookup, Math & Trig, More */
 typedef struct {
@@ -115,12 +118,20 @@ int  gx_grid_set_merge(gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2)
 
 int  gx_grid_test(const gx_grid *g, const gx_sheet *sh, gx_u32 row, gx_u16 col, int op, const char *a, const char *b);   /* a blank cell passes nothing but GX_OP_NOT */
 int  gx_rules_add(gx_rules *list, const gx_crule *rule);                 /* GX_E_LIMIT when full */
-int  gx_rules_remove(gx_rules *list, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2);   /* every rule touching the block; count */
+/* Takes the block out of every rule; what a rule covers outside it stays. Rules touched, or -1: no room for the pieces (unchanged). */
+int  gx_rules_remove(gx_rules *list, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2);
+int  gx_grid_rule_number(const char *text, double *out);                 /* the number a rule's text means; 0: it is text */
 void gx_grid_cond_look(const gx_grid *g, const gx_sheet *sh, gx_u32 row, gx_u16 col, int *fg, int *bg);   /* sets what the matching rules ask for */
 int  gx_grid_apply_filters(gx_grid *g, gx_sheet *sh);                    /* hides and shows the rows of the filtered list */
 int  gx_grid_clear_filters(gx_sheet *sh);                                /* shows filtered rows and forgets the filters */
 /* Format painter: repeats the srows x scols block of formats over the target. */
 int  gx_grid_paint(gx_grid *g, gx_sheet *sh, const gx_u32 *xf, gx_u32 srows, gx_u32 scols, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2);
+/* What the painter picked up: formats, and the merged blocks and highlight rules relative to the block's corner. */
+typedef struct { gx_u32 rows, cols, nmerges; gx_u32 *xf; gx_merge *merges; gx_rules cond; } gx_brush;
+int  gx_grid_brush_take(const gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2, gx_brush *b);   /* b starts zeroed or freed */
+/* Puts it over the block, repeating as needed: formats, merges and highlight rules replace what was there. Values stay. */
+int  gx_grid_brush_paint(gx_grid *g, gx_sheet *sh, const gx_brush *b, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2);
+void gx_brush_free(gx_brush *b);
 const char *gx_func_category(int c);                     /* comma-separated function names */
 int  gx_func_known(const char *name);
 int  gx_func_count(void);
