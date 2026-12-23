@@ -23,6 +23,12 @@ enum { GX_TB_HEADER = 1, GX_TB_TOTAL = 2, GX_TB_BANDR = 4, GX_TB_FIRST = 8, GX_T
 typedef struct { char name[GX_NAME_LEN]; gx_u32 r1, r2; gx_u16 c1, c2; gx_u8 flags, style; } gx_tbl;   /* r1 is the heading row; with a total row it is r2 */
 typedef struct { gx_u32 r1, r2; gx_u16 c1, c2; char rule[80]; } gx_dval;   /* rule: "whole 1..10 ? prompt ! message" */
 typedef struct { char name[GX_NAME_LEN]; gx_u8 sheet; gx_u32 r1, r2; gx_u16 c1, c2; } gx_name;   /* workbook scope */
+/* A highlight rule (conditional formatting) or one column filter condition: what a cell must show, over a block. */
+enum { GX_OP_GT = 0, GX_OP_LT = 1, GX_OP_BETWEEN = 2, GX_OP_EQ = 3, GX_OP_CONTAINS = 4, GX_OP_NOT = 5 /* filters: hide this shown text */ };
+#define GX_RULE_TEXT 32
+#define GX_MAX_RULES 128
+typedef struct { gx_u32 r1, r2; gx_u16 c1, c2; gx_u8 op, fg, bg; char a[GX_RULE_TEXT], b[GX_RULE_TEXT]; } gx_crule;   /* fg, bg: palette index, 0 = unchanged */
+typedef struct { gx_crule *v; gx_u32 n; } gx_rules;
 #define GX_NCATS 7       /* function library: Financial, Logical, Text, Date & Time, Lookup, Math & Trig, More */
 typedef struct {
   gx_u32 oid; char name[64];
@@ -33,6 +39,8 @@ typedef struct {
   gx_u32 frozen_rows, frozen_cols;
   gx_tbl *tables; gx_u32 ntables;
   gx_dval *dvals; gx_u32 ndvals;
+  gx_rules cond;                          /* conditional formatting: a later rule wins */
+  gx_rules filt;                          /* column filters: r1..r2 is the list, c1 == c2 the column, fg 1 = no heading row */
   char header[64], footer[64];            /* "left|center|right"; printed from 1.0 */
   gx_node *extras;
 } gx_sheet;
@@ -105,6 +113,14 @@ int  gx_grid_shift_cells(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 
 int  gx_grid_fill_series(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2, int down);
 int  gx_grid_set_merge(gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2);
 
+int  gx_grid_test(const gx_grid *g, const gx_sheet *sh, gx_u32 row, gx_u16 col, int op, const char *a, const char *b);   /* a blank cell passes nothing but GX_OP_NOT */
+int  gx_rules_add(gx_rules *list, const gx_crule *rule);                 /* GX_E_LIMIT when full */
+int  gx_rules_remove(gx_rules *list, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2);   /* every rule touching the block; count */
+void gx_grid_cond_look(const gx_grid *g, const gx_sheet *sh, gx_u32 row, gx_u16 col, int *fg, int *bg);   /* sets what the matching rules ask for */
+int  gx_grid_apply_filters(gx_grid *g, gx_sheet *sh);                    /* hides and shows the rows of the filtered list */
+int  gx_grid_clear_filters(gx_sheet *sh);                                /* shows filtered rows and forgets the filters */
+/* Format painter: repeats the srows x scols block of formats over the target. */
+int  gx_grid_paint(gx_grid *g, gx_sheet *sh, const gx_u32 *xf, gx_u32 srows, gx_u32 scols, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2);
 const char *gx_func_category(int c);                     /* comma-separated function names */
 int  gx_func_known(const char *name);
 int  gx_func_count(void);

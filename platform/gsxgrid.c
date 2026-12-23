@@ -89,15 +89,16 @@ static int dirty = 0;
 static gx_u32 ancR = 0;               /* the other corner of the selection (selR/selC is the active cell) */
 static gx_u16 ancC = 0;
 static int colX[NCOLS + 1], rowY[NROWS + 1];   /* cell edges in the window, from the sheet's sizes */
-static char clip[CLIP_MAX];           /* what we last put on the Scrap, and where it came from */
-static char clipVal[CLIP_MAX];        /* the same cells as their values, for Paste Values */
+/* The copy buffers are allocated at the first Copy: the first load segment, which holds static data, is full. */
+static char *clip;                     /* what we last put on the Scrap, and where it came from */
+static char *clipVal;                  /* the same cells as their values, for Paste Values */
 static int clipValLen = 0;
 static gx_u32 cur = 0;                /* which sheet is shown */
 static int clipLen = -1;
 static gx_u32 clipR = 0;
 static gx_u16 clipC = 0;
 #define CLIP_XF 512
-static gx_u32 clipXf[CLIP_XF];
+static gx_u32 *clipXf;
 static int clipCols = 0, clipCells = 0;
 static const char *askMsg = "Save changes to this sheet?";
 static const char *askLabel[3] = { "Save", "Don't Save", "Cancel" };
@@ -108,6 +109,8 @@ static char findText[FIND_MAX + 1], gotoText[FIND_MAX + 1], replText[FIND_MAX + 
 static const char *textPrompt; static char *textBuf;
 
 static gx_hist hist;                   /* undo and redo */
+static gx_u32 *brush;                  /* Format Painter: the formats picked up, row by row */
+static int brushR = 0, brushC = 0;     /* 0: not painting */
 static int showLines = 1, enterDown = 1;    /* File > Options */
 #define NRECENT 8
 static char recent[NRECENT][14];            /* function names, newest first */
@@ -132,6 +135,7 @@ static void FreeGrid(void) {
   if (grid) { gx_grid_free(grid); grid = NULL; sheet = NULL; }
   selR = 0; selC = 0; ancR = 0; ancC = 0; selShown = 0; editing = 0; entryLen = 0; entry[0] = 0;
   dirty = 0; curPath[0] = 0; curIsSample = 0; clipLen = -1;
+  brushR = brushC = 0; CheckMItem(0, 615);
   gx_hist_clear(&hist);
 }
 
@@ -359,7 +363,7 @@ static void ColorCell(const Rect *b, const Rect *t, int fg, int bg) {
 }
 
 static void DrawCell(gx_u32 r, gx_u16 c) {
-  Rect b; char buf[ENTRY_MAX + 2]; int n, w, i, x, y, skip = 0, red = 0, fg = 0, face, align = 0, bg = 15, border; const gx_gcell *cell; const gx_xf *xf; const gx_tbl *t;
+  Rect b; char buf[ENTRY_MAX + 2]; int n, w, i, x, y, skip = 0, red = 0, fg = 0, ruleFg = -1, face, align = 0, bg = 15, border; const gx_gcell *cell; const gx_xf *xf; const gx_tbl *t;
   if (!ColW((int)c) || !RowH((int)r) || Covered(r, c)) return;
   CellRect(r, c, &b);
   EraseRect(&b);
@@ -371,6 +375,12 @@ static void DrawCell(gx_u32 r, gx_u16 c) {
   if (sheet->ntables && (t = gx_sheet_table_at(sheet, r, c)) != NULL) {
     int tb = 15; TableLook(t, r, c, &face, &tb, &border); if (bg == 15) bg = tb;
   }
+  if (sheet->cond.n) {
+    int cfg = 0, cbg = 0;
+    gx_grid_cond_look(grid, sheet, r, c, &cfg, &cbg);
+    if (cbg) bg = QDColorIn(&grid->c, (gx_u8)cbg, 15);
+    if (cfg) ruleFg = QDColorIn(&grid->c, (gx_u8)cfg, 0);
+  }
   if (border) Borders(&b, border);
   if (showFormulas && cell && cell->type == GC_FORMULA) { n = EditText(r, c, buf, ENTRY_MAX); align = 1; }
   else n = CellText(r, c, buf, ENTRY_MAX);
@@ -379,6 +389,7 @@ static void DrawCell(gx_u32 r, gx_u16 c) {
   if (!align) align = IsNumeric(cell) ? 3 : 1;
   CellFont(cell && cell->xf < grid->nxfs ? &grid->xfs[cell->xf] : NULL);
   if (cell && xf->fg != GX_NOCOLOR) fg = QDColorIn(&grid->c, xf->fg, 0);
+  if (ruleFg >= 0) fg = ruleFg;
   SetTextFace(face & ~(GF_UNDERLINE | GF_STRIKE));
   if (cell && cell->xf < grid->nxfs && (grid->xfs[cell->xf].valign & GX_WRAP) && !IsNumeric(cell)) {
     WrapCell(&b, buf, n, LineH(cell), xf->valign & GX_VALIGN_MASK);
@@ -422,8 +433,14 @@ static void DrawCell(gx_u32 r, gx_u16 c) {
   if (face & GF_UNDERLINE) { MoveTo(x, y + 1); LineTo(x + w, y + 1); }
   if (face & GF_STRIKE) { MoveTo(x, y - 3); LineTo(x + w, y - 3); }
   UseFont(0, 0);
-  if (red) fg = 4;
+  if (red && ruleFg < 0) fg = 4;
   { Rect t; SetRect(&t, x, b.v1 + 1, x + w, b.v2 - 1); ColorCell(&b, &t, fg, bg); }
+}
+
+static int Filtered(int c) {
+  gx_u32 i;
+  for (i = 0; i < sheet->filt.n; i++) if ((int)sheet->filt.v[i].c1 == c) return 1;
+  return 0;
 }
 
 static void DrawHeaders(void) {
@@ -445,8 +462,8 @@ static void DrawHeaders(void) {
       if ((c < FrozenC()) != pass || !ColW(c)) continue;
       b.v1 = TOP_Y + orgY; b.v2 = b.v1 + HDR_H + 1; b.h1 = colX[c] + (pass ? orgX : 0); b.h2 = b.h1 + ColW(c) + 1;
       EraseRect(&b); FrameRect(&b);
-      t[0] = (char)('A' + c); t[1] = 0;
-      MoveTo((b.h1 + b.h2) / 2 - 3, b.v2 - 3); DrawText((Pointer)t, 1);
+      t[0] = (char)('A' + c); t[1] = Filtered(c) ? '*' : 0;
+      MoveTo((b.h1 + b.h2) / 2 - 3, b.v2 - 3); DrawText((Pointer)t, t[1] ? 2 : 1);
     }
   for (pass = 0; pass < 2; pass++)
     for (r = 0; r < NROWS; r++) {
@@ -516,6 +533,7 @@ static void DrawBar(const Rect *vis) {
     MoveTo(bar.h2 - 8 * k - 8, bar.v2 - 4); DrawText((Pointer)tab, k);
   }
   MoveTo(bar.h1 + 40, bar.v2 - 4);
+  if (brushR) { MoveTo(bar.h1 + 40, bar.v2 - 4); DrawText((Pointer)"Painting: click a cell, or press Return (Esc: stop)", 51); return; }
   if (editing) {
     DrawEntry(bar.h1 + 40, bar.h2 - 4, bar.v2 - 4);
   } else {
@@ -737,6 +755,11 @@ static void ClearSelection(void) {
 static int DoCopy(void) {
   gx_u32 r; gx_u16 c; int n = 0;
   if (!grid) return 0;
+  if (!clip) {
+    clip = (char *)malloc(2u * CLIP_MAX); clipXf = (gx_u32 *)malloc(CLIP_XF * sizeof(gx_u32));
+    if (!clip || !clipXf) { free(clip); free(clipXf); clip = NULL; clipXf = NULL; SysBeep(); return 0; }
+    clipVal = clip + CLIP_MAX;
+  }
   clipCols = C2() - C1() + 1; clipCells = 0;
   for (r = R1(); r <= R2(); r++) for (c = C1(); c <= C2(); c++) {
     if (n + ENTRY_MAX + 2 > CLIP_MAX) { SysBeep(); return 0; }
@@ -1133,7 +1156,7 @@ static void Unhide(int columns) {
   gx_u32 i;
   if (!grid) return;
   if (columns) for (i = 0; i < NCOLS; i++) sheet->colw[i] &= (gx_u16)~GX_HIDDEN;
-  else for (i = 0; i < sheet->nrowh; i++) sheet->rowh[i] &= (gx_u16)~(GX_HIDDEN | GX_FILTERED);
+  else { for (i = 0; i < sheet->nrowh; i++) sheet->rowh[i] &= (gx_u16)~(GX_HIDDEN | GX_FILTERED); sheet->filt.n = 0; }
   dirty = 1; Changed();
 }
 
@@ -1226,6 +1249,7 @@ static void ClearCells(int contents) {          /* Clear All (contents too) or C
   gx_u32 r; gx_u16 c;
   if (!grid) return;
   gx_grid_unmerge(sheet, R1(), C1(), R2(), C2());
+  gx_rules_remove(&sheet->cond, R1(), C1(), R2(), C2());
   for (r = R1(); r <= R2(); r++) for (c = C1(); c <= C2(); c++) {
     gx_gcell *x = gx_sheet_cell(sheet, r, c);
     if (!x) continue;
@@ -1348,7 +1372,7 @@ static void ToggleStrip(int *flag, int item) {  /* formula bar, ruler */
 #define PICK_ROWS 12
 static char *pickItem[PICK_MAX];
 static const char *pickTitle;
-static int pickN = 0, pickAt = 0, pickCols = 1, pickRows = 1, pickW = 590;
+static int pickN = 0, pickAt = 0, pickCols = 1, pickRows = 1, pickW = 590, pickStart = 0;
 
 static void PickCell(int i, Rect *r) {
   SetRect(r, 5 + (i / pickRows) * pickW, 16 + (i % pickRows) * 11, 5 + (i / pickRows + 1) * pickW, 27 + (i % pickRows) * 11);
@@ -1368,7 +1392,7 @@ static void PickContents(void) {
 static int Pick(const char *title, int n) {
   static ParamList wp; static char name[] = "\pGSX-Grids";
   int result = -2, i, h; GrafPortPtr win; Rect r;
-  pickTitle = title; pickN = n; pickAt = 0;
+  pickTitle = title; pickN = n; pickAt = pickStart < n ? pickStart : 0; pickStart = 0;
   pickCols = n ? (n + PICK_ROWS - 1) / PICK_ROWS : 1;
   pickRows = n ? (n + pickCols - 1) / pickCols : 1;
   pickW = 590 / pickCols;
@@ -1948,6 +1972,33 @@ static void Options(void) {
   }
 }
 
+static void StopPainting(void) { brushR = brushC = 0; CheckMItem(0, 615); }
+/* Pick up the formats of the selection; the next click, or Return, puts them down. */
+static void FormatPainter(void) {
+  int r, c, n = 0, rows, cols;
+  if (!grid || message) return;
+  if (editing) Commit();
+  if (brushR) { StopPainting(); RedrawAll(); return; }
+  rows = (int)(R2() - R1()) + 1; cols = C2() - C1() + 1;
+  if ((long)rows * cols > CLIP_XF) { Notice("Select 512 cells or fewer to copy from."); return; }
+  if (!brush && !(brush = (gx_u32 *)malloc(CLIP_XF * sizeof(gx_u32)))) { SysBeep(); return; }
+  for (r = 0; r < rows; r++) for (c = 0; c < cols; c++) { const gx_gcell *x = gx_sheet_cell(sheet, R1() + r, (gx_u16)(C1() + c)); brush[n++] = x ? x->xf : 0; }
+  brushR = rows; brushC = cols; CheckMItem(1, 615);
+  RedrawAll();
+}
+/* Over the selection, and at least as large as what was picked up. */
+static void Paint(void) {
+  gx_u32 r2 = R2(); gx_u16 c2 = C2(); int rows = brushR, cols = brushC;
+  if (r2 < R1() + rows - 1) r2 = R1() + rows - 1;
+  if (c2 < C1() + cols - 1) c2 = (gx_u16)(C1() + cols - 1);
+  if (r2 >= NROWS) r2 = NROWS - 1;
+  if (c2 >= NCOLS) c2 = NCOLS - 1;
+  StopPainting();
+  Mark();
+  if (gx_grid_paint(grid, sheet, brush, (gx_u32)rows, (gx_u32)cols, R1(), C1(), r2, c2)) SysBeep();
+  dirty = 1; Changed();
+}
+
 static void TypeKey(int c, unsigned mods) {
   int ext = (mods & 0x0200) != 0;                  /* Shift */
   if (!grid || message) return;
@@ -1971,6 +2022,8 @@ static void TypeKey(int c, unsigned mods) {
     }
     return;
   }
+  if (brushR && c == 0x0D) { Paint(); return; }
+  if (brushR && c == 0x1B) { StopPainting(); RedrawAll(); return; }
   switch (c) {
     case 0x08: Step(0, -1, ext); return;
     case 0x15: Step(0, 1, ext); return;
@@ -2010,6 +2063,7 @@ static void ClickInContent(void) {
   if (twice && (gx_u32)r == selR && (gx_u16)c == selC) { if (!DropList()) BeginEdit(1); return; }
   if (editing) Commit();
   Select((gx_u32)r, (gx_u16)c, (lastEvent.modifiers & 0x0200) != 0);
+  if (brushR) Paint();
 }
 
 /* ---- files ---------------------------------------------------------------------------------- */
@@ -2191,6 +2245,8 @@ static void InitMenus(void) {
                      "--Sort A to Z\\N400\r"
                      "--Sort Z to A\\N401\r"
                      "--Custom Sort...\\N520\r"
+                     "--Filter Column...\\N414\r"
+                     "--Clear Filter\\N415\r"
                      "--Advanced Filter...\\N405V\r"
                      "--Remove Duplicates...\\N406\r"
                      "--Text to Columns...\\N407\r"
@@ -2256,7 +2312,9 @@ static void InitMenus(void) {
                      "--Format as Table\\N505V\r"
                      "--Strikethrough\\N610\r"
                      "--Text Color...\\N611\r"
-                     "--Fill Color...\\N612\r"
+                     "--Fill Color...\\N612V\r"
+                     "--Format Painter\\N615\r"
+                     "--Conditional Formatting...\\N616\r"
                      ".\r"), 0);
   InsertMenu(NewMenu(">> Font\\N7\r"
                      "--Default\\N440\r"
@@ -2361,21 +2419,161 @@ static int Changes(int item) {
       || (item >= 500 && item <= 516) || (item >= 530 && item <= 537) || item == 610;
 }
 
-/* One of the sixteen screen colours, or none, for the text or the fill. */
-static void CellColor(int what) {
+/* One of the sixteen screen colours, or none, as a palette index; -1: cancelled or the palette is full. */
+static int ChooseColor(int what) {
   static const char *const name[17] = { "Automatic", "Black", "Navy", "Olive", "Gray", "Maroon", "Purple", "Orange", "Pink", "Green", "Teal", "Lime", "Aqua", "Silver", "Sky", "Cream", "White" };
-  int i, k, v = GX_NOCOLOR;
-  if (editing) Commit();
+  int i, k, v;
   for (i = 0; i < 17; i++) pickItem[i] = (char *)name[i];
   k = Pick(what == GX_XF_FG ? "Text Color" : "Fill Color", 17);
-  if (k < 0) return;
+  if (k < 0) return -1;
+  if (!k || (what == GX_XF_FG && k == 1)) return GX_NOCOLOR;
+  gx_common_add_color(&grid->c, 0x000);                       /* entry 0 means "none", so it must be black */
+  v = gx_common_add_color(&grid->c, k == 1 ? 0x001 : qdRgb[k - 1]);
+  if (v < 0) SysBeep();
+  return v;
+}
+
+static void CellColor(int what) {
+  int v;
+  if (editing) Commit();
+  v = ChooseColor(what);
+  if (v < 0) return;
   Mark();
-  if (k && !(what == GX_XF_FG && k == 1)) {
-    gx_common_add_color(&grid->c, 0x000);                       /* entry 0 means "none", so it must be black */
-    v = gx_common_add_color(&grid->c, k == 1 ? 0x001 : qdRgb[k - 1]);
-    if (v < 0) { SysBeep(); return; }
-  }
   Restyle(what, (gx_u32)v);
+}
+
+/* ---- conditional formatting -------------------------------------------------------------------- */
+
+static void Conditional(void) {
+  static char *item[7] = { "Greater Than...", "Less Than...", "Between...", "Equal To...", "Text Contains...", "Remove the rules here", "Remove all rules on this sheet" };
+  static char title[48], a[GX_RULE_TEXT], b[GX_RULE_TEXT]; static gx_crule rule; int i, k, v;
+  if (!grid || message) return;
+  if (editing) Commit();
+  for (i = 0; i < 7; i++) pickItem[i] = item[i];
+  sprintf(title, "Conditional Formatting (%u on sheet)", (unsigned)sheet->cond.n);
+  k = Pick(title, 7);
+  if (k < 0) return;
+  if (k >= 5) {
+    if (!sheet->cond.n) { SysBeep(); return; }
+    Mark();
+    if (k == 6) sheet->cond.n = 0;
+    else if (!gx_rules_remove(&sheet->cond, R1(), C1(), R2(), C2())) { SysBeep(); return; }
+    dirty = 1; Changed(); return;
+  }
+  a[0] = b[0] = 0;
+  if (!AskLine(k == GX_OP_CONTAINS ? "Text contains:" : k == GX_OP_BETWEEN ? "Between (first value):" : k == GX_OP_GT ? "Greater than:" : k == GX_OP_LT ? "Less than:" : "Equal to:", a, GX_RULE_TEXT - 1) || !a[0]) return;
+  if (k == GX_OP_BETWEEN && (!AskText("and (second value):", b) || !b[0])) return;
+  if (k != GX_OP_EQ && k != GX_OP_CONTAINS && (!gx_grid_reads_as_number(a) || (k == GX_OP_BETWEEN && !gx_grid_reads_as_number(b)))) { Notice("That needs a number, amount, date or time."); return; }
+  pickItem[0] = (char *)"Fill colour..."; pickItem[1] = (char *)"Text colour...";
+  i = Pick("Show matching cells with", 2);
+  if (i < 0) return;
+  v = ChooseColor(i ? GX_XF_FG : GX_XF_BG);
+  if (v <= 0) return;                                        /* "none" would be a rule that does nothing */
+  memset(&rule, 0, sizeof rule);
+  rule.r1 = R1(); rule.r2 = R2(); rule.c1 = C1(); rule.c2 = C2(); rule.op = (gx_u8)k;
+  if (i) rule.fg = (gx_u8)v; else rule.bg = (gx_u8)v;
+  strcpy(rule.a, a); strcpy(rule.b, b);
+  Mark();
+  if (gx_rules_add(&sheet->cond, &rule)) { Notice("No room for another rule."); return; }
+  dirty = 1; Changed();
+}
+
+/* ---- column filter ----------------------------------------------------------------------------- */
+
+#define FILT_VALUES 60
+static void CellValueText(gx_u32 r, gx_u16 c, char *out) { CellText(r, c, out, GX_RULE_TEXT); }
+
+/* Replace column col's conditions with `add` (n of them) and show what passes every column. */
+static void SetColumnFilter(Block b, int head, gx_u16 col, const gx_crule *add, int n) {
+  gx_u32 i, keep = 0; int k;
+  Mark();
+  if (sheet->filt.n && (sheet->filt.v[0].r1 != b.r1 || sheet->filt.v[0].r2 != b.r2)) gx_grid_clear_filters(sheet);     /* one list at a time */
+  for (i = 0; i < sheet->filt.n; i++) if (sheet->filt.v[i].c1 != col) sheet->filt.v[keep++] = sheet->filt.v[i];
+  sheet->filt.n = keep;
+  if (!RoomForRows((int)b.r2)) return;
+  for (i = b.r1 + head; i <= b.r2; i++) if (sheet->rowh[i] & GX_FILTERED) sheet->rowh[i] &= (gx_u16)~(GX_HIDDEN | GX_FILTERED);
+  for (k = 0; k < n; k++) if (gx_rules_add(&sheet->filt, &add[k])) { Notice("Too many filter conditions."); break; }
+  if (gx_grid_apply_filters(grid, sheet)) SysBeep();
+  selR = ancR = b.r1; selC = ancC = col;
+  dirty = 1; Changed();
+  EnsureSelVisible();
+}
+
+/* Allocated while the filter list is open. */
+typedef struct { char val[FILT_VALUES][GX_RULE_TEXT], line[FILT_VALUES][GX_RULE_TEXT + 4], off[FILT_VALUES]; gx_crule rules[FILT_VALUES]; } FiltList;
+
+static void FilterList(FiltList *f) {
+  static char title[40], a[GX_RULE_TEXT], b2[GX_RULE_TEXT];
+  static gx_crule rule;
+  static char *op[5] = { "Greater Than...", "Less Than...", "Between...", "Equal To...", "Text Contains..." };
+  Block b; const gx_tbl *t; int head = 1, n = 0, i, k, at, full = 0; gx_u32 r, j; gx_u16 col; char text[GX_RULE_TEXT];
+  if (editing) Commit();
+  col = selC;
+  if (sheet->filt.n && selC >= C1() && selR >= sheet->filt.v[0].r1 && selR <= sheet->filt.v[0].r2) {      /* the list already being filtered */
+    b.r1 = sheet->filt.v[0].r1; b.r2 = sheet->filt.v[0].r2; b.c1 = b.c2 = col; head = !sheet->filt.v[0].fg;
+  } else {
+    b = DataBlock();
+    t = gx_sheet_table_at(sheet, b.r1, b.c1);
+    if (t && (t->flags & GX_TB_TOTAL) && b.r2 == t->r2) b.r2--;
+    if (t && b.r1 == t->r1) head = (t->flags & GX_TB_HEADER) != 0;
+  }
+  if (col < b.c1 || col > b.c2 || b.r2 < b.r1 + head) { Notice("Put the cursor in a column of a list."); return; }
+  for (r = b.r1 + head; r <= b.r2; r++) {                        /* the different values in the column */
+    CellValueText(r, col, text);
+    for (i = 0; i < n && !(Holds(f->val[i], text) && strlen(f->val[i]) == strlen(text)); i++) ;
+    if (i < n) continue;
+    if (n >= FILT_VALUES) { full = 1; break; }
+    strcpy(f->val[n++], text);
+  }
+  memset(f->off, 0, sizeof f->off);
+  for (j = 0; j < sheet->filt.n; j++) if (sheet->filt.v[j].c1 == col && sheet->filt.v[j].op == GX_OP_NOT)
+    for (i = 0; i < n; i++) if (Holds(f->val[i], sheet->filt.v[j].a) && strlen(f->val[i]) == strlen(sheet->filt.v[j].a)) f->off[i] = 1;
+  sprintf(title, "Filter column %c%s", 'A' + col, full ? " (first 60 values)" : "");
+  at = 0;
+  for (;;) {
+    pickItem[0] = (char *)"Apply ticks"; pickItem[1] = (char *)"Condition..."; pickItem[2] = (char *)"Show all"; pickItem[3] = (char *)"Tick none";
+    for (i = 0; i < n; i++) { sprintf(f->line[i], "%c %s", f->off[i] ? '-' : '+', f->val[i][0] ? f->val[i] : "(Blanks)"); pickItem[i + 4] = f->line[i]; }
+    pickStart = at;
+    k = Pick(title, n + 4);
+    if (k < 0) return;
+    at = k;
+    if (k >= 4) { f->off[k - 4] = !f->off[k - 4]; continue; }
+    if (k == 3) { memset(f->off, 1, sizeof f->off); continue; }
+    break;
+  }
+  memset(&rule, 0, sizeof rule);
+  rule.r1 = b.r1; rule.r2 = b.r2; rule.c1 = rule.c2 = col; rule.fg = (gx_u8)!head;
+  if (k == 2) { SetColumnFilter(b, head, col, NULL, 0); return; }
+  if (k == 0) {
+    int m = 0;
+    for (i = 0; i < n; i++) if (f->off[i]) { f->rules[m] = rule; f->rules[m].op = GX_OP_NOT; strcpy(f->rules[m].a, f->val[i]); m++; }
+    SetColumnFilter(b, head, col, f->rules, m);
+    return;
+  }
+  for (i = 0; i < 5; i++) pickItem[i] = op[i];
+  k = Pick("Show rows where the value is", 5);
+  if (k < 0) return;
+  a[0] = b2[0] = 0;
+  if (!AskLine(k == GX_OP_BETWEEN ? "Between (first value):" : "Value:", a, GX_RULE_TEXT - 1) || !a[0]) return;
+  if (k == GX_OP_BETWEEN && (!AskText("and (second value):", b2) || !b2[0])) return;
+  if (k != GX_OP_EQ && k != GX_OP_CONTAINS && (!gx_grid_reads_as_number(a) || (k == GX_OP_BETWEEN && !gx_grid_reads_as_number(b2)))) { Notice("That needs a number, amount, date or time."); return; }
+  rule.op = (gx_u8)k; strcpy(rule.a, a); strcpy(rule.b, b2);
+  SetColumnFilter(b, head, col, &rule, 1);
+}
+
+static void FilterColumn(void) {
+  FiltList *f;
+  if (!grid || message) return;
+  if (!(f = (FiltList *)malloc(sizeof(FiltList)))) { Notice("Out of memory."); return; }
+  FilterList(f);
+  free(f);
+}
+
+static void ClearFilter(void) {
+  if (!grid || message) return;
+  if (editing) Commit();
+  if (!sheet->filt.n) { SysBeep(); return; }
+  Mark(); gx_grid_clear_filters(sheet); dirty = 1; Changed(); EnsureSelVisible();
 }
 
 /* Borders and vertical alignment are picked the same way. */
@@ -2443,6 +2641,10 @@ static void HandleMenu(int item) {
   }
   if (item >= 611 && item <= 614) {
     if (grid && !message) { if (item == 613) CellBorders(); else if (item == 614) CellVAlign(); else CellColor(item == 611 ? GX_XF_FG : GX_XF_BG); }
+    HiliteMenu(0, menu); return;
+  }
+  if (item == 414 || item == 415 || item == 615 || item == 616) {     /* these mark the document themselves */
+    if (item == 414) FilterColumn(); else if (item == 415) ClearFilter(); else if (item == 615) FormatPainter(); else Conditional();
     HiliteMenu(0, menu); return;
   }
   if (Changes(item) && grid && !message) { if (editing) Commit(); Mark(); }

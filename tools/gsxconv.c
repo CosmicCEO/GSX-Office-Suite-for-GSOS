@@ -177,6 +177,7 @@ static void grid_unkept(const gx_grid *g) {
     const gx_xf *x0 = &g->xfs[0];
     if (x->face != x0->face || x->halign != x0->halign || x->valign != x0->valign || x->fg != x0->fg || x->bg != x0->bg) { loss("cell style/alignment/colour/wrap", "dropped"); break; }
   }
+  for (i = 0; i < g->nsheets; i++) if (g->sheets[i]->cond.n || g->sheets[i]->filt.n) { loss("conditional formatting and column filters", "dropped"); break; }
   for (i = 0; i < g->nsheets; i++) if (g->sheets[i]->frozen_rows || g->sheets[i]->frozen_cols) { loss("frozen panes", "dropped"); break; }
   for (i = 0; i < g->nsheets; i++) if (g->sheets[i]->nrowh) { loss("row heights and hidden rows", "dropped"); break; }
 }
