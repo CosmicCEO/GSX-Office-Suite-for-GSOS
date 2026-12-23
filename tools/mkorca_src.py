@@ -47,6 +47,29 @@ def add_segments(stem, text):
     return "\n".join(out)
 
 
+# Names the Toolbox headers already use (skill lessons L-009, L-047, L-050, L-056). ORCA/C fails on them with a
+# misleading message or hangs; host compilers say nothing. Add a name here when a new one bites.
+TOOLBOX_NAMES = ("ok", "family", "topMost", "black", "white", "Line", "Region")
+DECL = r"\b(?:void|int|char|long|unsigned|short|Rect|gx_\w+)\s+\**(%s)\b" % "|".join(TOOLBOX_NAMES)
+
+
+# shortcut: sees one-line signatures only; the compiler still catches the rest, just later
+def lint(fn, text):
+    """Mistakes that cost a long emulator build to find. Returns a list of messages."""
+    code = re.sub(r'/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\\n])*"', lambda m: "\n" * m.group(0).count("\n"), text, flags=re.S)
+    out, seen = [], {}
+    for n, line in enumerate(code.split("\n"), 1):
+        for m in re.finditer(DECL, line): out.append("%s:%d: '%s' is a Toolbox name" % (fn, n, m.group(1)))
+        m = re.match(r"(?!typedef)[A-Za-z_][\w \*]*?\b(\w+)\([^;]*\)\s*\{", line)       # a definition at file scope
+        if m:
+            if m.group(1) in seen: out.append("%s:%d: '%s' is already defined at line %d" % (fn, n, m.group(1), seen[m.group(1)]))
+            seen[m.group(1)] = n
+    return out
+
+
+assert len(lint("t.c", "int a(void) {\n}\nint a(void) {\n}\n  int ok;\n/* int white; */\n")) == 2
+
+
 def stage(text):
     def inc(m): return '#include "%s"' % pname(m.group(1))
     text = re.sub(r'#include "(?:\.\./core/)?([a-z_]+\.(?:h|inc))"', inc, text)
@@ -66,6 +89,9 @@ def main():
     srcs.append(os.path.join(ROOT, "platform", "gsxtext.h"))
     srcs.append(os.path.join(ROOT, "platform", "gsxcolor.h"))
     srcs.append(os.path.join(ROOT, "platform", "gsxpanel.h"))
+    checked = srcs + [os.path.join(ROOT, "platform", f) for f in ("gsxview.c", "gsxgrid.c", "gsxslides.c", "gsxoffice.c")]
+    bad = [m for p in checked for m in lint(os.path.relpath(p, ROOT), open(p).read())]
+    if bad: sys.exit("\n".join(bad))
     for p in srcs:
         fn = os.path.basename(p)
         if fn == "gsxsmoke.c": name = "GSXSMOKE.CC"
