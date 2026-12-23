@@ -239,32 +239,58 @@ static int ci_holds(const char *hay, const char *needle) {
   return 0;
 }
 /* The number a rule's text means: 12, $1,200, 50%, a date or a time. */
-static int rule_number(const char *s, double *out) {
+int gx_grid_rule_number(const char *s, double *out) {
   const char *fmt; char when[32];
   return typed_number(s, out, &fmt) || typed_when(s, out, when);
 }
-int gx_grid_test(const gx_grid *g, const gx_sheet *sh, gx_u32 row, gx_u16 col, int op, const char *a, const char *b) {
-  const gx_gcell *x = gx_sheet_cell(sh, row, col); static char text[128]; double v = 0, p, q; int num = 0; size_t n = 0; gx_wbuf w;
-  text[0] = 0;
-  if (x && x->type != GC_BLANK) {
-    if (x->type == GC_NUM) v = x->num, num = 1;
-    else if (x->type == GC_FORMULA && x->ctype == GC_NUM) v = x->cnum, num = 1;
-    gx_wb_init(&w);
-    if (!gx_grid_display(g, sh, x, &w) && !w.err) { n = w.len < sizeof text - 1 ? (size_t)w.len : sizeof text - 1; memcpy(text, w.p, n); }
-    text[n] = 0; gx_wb_free(&w);
+static int ci_order(const char *a, const char *b) {
+  for (; *a && toupper((unsigned char)*a) == toupper((unsigned char)*b); a++, b++) ;
+  return toupper((unsigned char)*a) - toupper((unsigned char)*b);
+}
+/* What a rule sees of a cell: 0 blank, 1 a number, 2 text, 3 other. text gets what is shown. */
+static int rule_cell(const gx_grid *g, const gx_sheet *sh, gx_u32 row, gx_u16 col, char *text, size_t cap, double *v) {
+  const gx_gcell *x = gx_sheet_cell(sh, row, col); size_t n = 0; gx_wbuf w; int kind;
+  text[0] = 0; *v = 0;
+  if (!x || x->type == GC_BLANK) return 0;
+  kind = x->type == GC_STR || (x->type == GC_FORMULA && x->ctype == GC_STR) ? 2 : 3;
+  if (x->type == GC_NUM) *v = x->num, kind = 1;
+  else if (x->type == GC_FORMULA && x->ctype == GC_NUM) *v = x->cnum, kind = 1;
+  gx_wb_init(&w);
+  if (!gx_grid_display(g, sh, x, &w) && !w.err) { n = w.len < cap - 1 ? (size_t)w.len : cap - 1; memcpy(text, w.p, n); }
+  text[n] = 0; gx_wb_free(&w);
+  return kind;
+}
+static int rule_match(int kind, const char *text, double v, int op, const char *a, const char *b) {
+  double p, q; int low, high;
+  if (op == GX_OP_NOT) {                                          /* a keeps only GX_RULE_TEXT - 1 characters */
+    size_t n = strlen(text), m = strlen(a);
+    if (m == GX_RULE_TEXT - 1 && n > m) n = m;
+    { size_t i; if (n != m) return 1; for (i = 0; i < n && toupper((unsigned char)text[i]) == toupper((unsigned char)a[i]); ) i++; return i < n; }
   }
-  if (op == GX_OP_NOT) { if (strlen(a) == GX_RULE_TEXT - 1) text[GX_RULE_TEXT - 1] = 0; return !(ci_holds(text, a) && strlen(text) == strlen(a)); }
   if (!text[0]) return 0;
   if (op == GX_OP_CONTAINS) return ci_holds(text, a);
   if (op == GX_OP_EQ) {
-    if (num && rule_number(a, &p)) return v == p;
-    return ci_holds(text, a) && strlen(text) == strlen(a);
+    if (kind == 1 && gx_grid_rule_number(a, &p)) return v == p;
+    return !ci_order(text, a);
   }
-  if (!num || !rule_number(a, &p)) return 0;
-  if (op == GX_OP_GT) return v > p;
-  if (op == GX_OP_LT) return v < p;
-  if (op != GX_OP_BETWEEN || !rule_number(b, &q)) return 0;
-  return p <= q ? v >= p && v <= q : v >= q && v <= p;
+  if (gx_grid_rule_number(a, &p)) {                               /* a number compares with numbers */
+    if (kind != 1) return 0;
+    if (op == GX_OP_GT) return v > p;
+    if (op == GX_OP_LT) return v < p;
+    if (op != GX_OP_BETWEEN || !gx_grid_rule_number(b, &q)) return 0;
+    return p <= q ? v >= p && v <= q : v >= q && v <= p;
+  }
+  if (kind != 2) return 0;                                        /* and text with text, ignoring case */
+  if (op == GX_OP_GT) return ci_order(text, a) > 0;
+  if (op == GX_OP_LT) return ci_order(text, a) < 0;
+  if (op != GX_OP_BETWEEN || gx_grid_rule_number(b, &q)) return 0;
+  low = ci_order(text, a); high = ci_order(text, b);
+  return (low >= 0 && high <= 0) || (low <= 0 && high >= 0);
+}
+int gx_grid_test(const gx_grid *g, const gx_sheet *sh, gx_u32 row, gx_u16 col, int op, const char *a, const char *b) {
+  static char text[128]; double v;
+  int kind = rule_cell(g, sh, row, col, text, sizeof text, &v);
+  return rule_match(kind, text, v, op, a, b);
 }
 void gx_grid_cond_look(const gx_grid *g, const gx_sheet *sh, gx_u32 row, gx_u16 col, int *fg, int *bg) {
   gx_u32 i;

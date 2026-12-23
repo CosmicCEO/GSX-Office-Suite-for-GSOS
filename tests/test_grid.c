@@ -594,7 +594,7 @@ static void test_rules_filter_paint(void) {
   CHECK_EQ(gx_grid_shift(G, S(), 0, 0, 1), 0); CHECK(S()->cond.v[0].r1 == 2 && S()->filt.v[0].r1 == 1);
   CHECK_EQ(gx_grid_shift(G, S(), 0, 0, -1), 0);
   gx_grid_clear_filters(S()); CHECK(!hidden(1) && !hidden(2) && !S()->filt.n);
-  CHECK_EQ(gx_rules_remove(&S()->cond, 3, 1, 3, 1), 2); CHECK_EQ((int)S()->cond.n, 0);
+  CHECK_EQ(gx_rules_remove(&S()->cond, 3, 1, 3, 1), 2); CHECK_EQ((int)S()->cond.n, 2); CHECK(S()->cond.v[0].r1 == 1 && S()->cond.v[0].r2 == 2);
 
   CHECK_EQ(gx_grid_restyle(G, S(), 0, 0, 0, 0, GX_XF_FACE, 1), 0);
   xf[0] = gx_sheet_cell(S(), 0, 0)->xf; xf[1] = 0;
@@ -618,4 +618,63 @@ static void test_copy_sheet_refs(void) {
   gx_wb_init(&w); CHECK(gx_grid_formula_text(G, gx_sheet_cell(b, 1, 2), &w) == 0 && w.len == 13 && !memcmp(w.p, "SUM(Table1_2)", 13)); gx_wb_free(&w);
   gx_grid_free(G);
 }
-int main(void) { RUN(test_rules_filter_paint); RUN(test_copy_sheet_refs); RUN(test_copy_replace); RUN(test_cell_styles); RUN(test_format_choices); RUN(test_typed); RUN(test_func_set_c); RUN(test_071); RUN(test_library); RUN(test_names_tables); RUN(test_cells_merge_series); RUN(test_history); RUN(test_sheet_ops); RUN(test_replace); RUN(test_arith); RUN(test_func_set_a); RUN(test_func_set_b); RUN(test_edit_ops); RUN(test_decimals); RUN(test_chain); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }
+static void test_073(void) {
+  gx_grid *g2 = NULL; gx_wbuf w; gx_crule c; gx_brush br; gx_u32 i; gx_sheet *b;
+  /* names follow a copied sheet, in formulas and validation */
+  G = gx_grid_new(); CHECK(gx_grid_add_sheet(G, "Other") != NULL);
+  IN("A1", "2"); IN("A2", "3"); CHECK_EQ(gx_grid_define_name(G, "Total", 0, 0, 0, 1, 0), 0); CHECK_EQ(gx_grid_define_name(G, "Away", 1, 0, 0, 0, 0), 0);
+  F("B1", "SUM(Total)+Away"); CHECK_EQ(gx_grid_set_formula(G, G->sheets[1], 0, 1, "SUM(Total)", NULL), 0);
+  CHECK_EQ(gx_grid_set_dval(S(), 2, 0, 2, 0, "list =total ? Total ! no"), 0);
+  CHECK_EQ(gx_grid_copy_sheet(G, 0), 0); b = G->sheets[1];
+  CHECK_EQ((int)G->nnames, 3); CHECK(gx_grid_name(G, "Total_2") && gx_grid_name(G, "Total_2")->sheet == 1);
+  CHECK(!strcmp(b->dvals[0].rule, "list =Total_2 ? Total ! no")); CHECK(!strcmp(S()->dvals[0].rule, "list =total ? Total ! no"));
+  CHECK_EQ(gx_grid_set_number(G, b, 0, 0, 10), 0); gx_grid_recalc(G);
+  CHECK(gx_sheet_cell(b, 0, 1)->cnum == 13 && numat("B1") == 5 && gx_sheet_cell(G->sheets[2], 0, 1)->cnum == 5);
+  gx_wb_init(&w); CHECK(gx_grid_save(G, &w) == 0); CHECK(gx_grid_load(w.p, w.len, &g2) == 0 && g2->nnames == 3); gx_wb_free(&w); gx_grid_free(g2);
+  gx_grid_free(G);
+
+  /* text comparisons */
+  G = gx_grid_new(); IN("A1", "apple"); IN("A2", "Mango"); IN("A3", "7"); IN("A4", "pear"); F("A5", "A4&\"s\""); gx_grid_recalc(G);
+  CHECK(gx_grid_test(G, S(), 1, 0, GX_OP_GT, "banana", "")); CHECK(!gx_grid_test(G, S(), 0, 0, GX_OP_GT, "banana", "")); CHECK(gx_grid_test(G, S(), 0, 0, GX_OP_LT, "B", ""));
+  CHECK(gx_grid_test(G, S(), 1, 0, GX_OP_BETWEEN, "n", "B")); CHECK(!gx_grid_test(G, S(), 3, 0, GX_OP_BETWEEN, "b", "n")); CHECK(gx_grid_test(G, S(), 4, 0, GX_OP_GT, "pear", ""));
+  CHECK(!gx_grid_test(G, S(), 2, 0, GX_OP_GT, "a", "")); CHECK(!gx_grid_test(G, S(), 1, 0, GX_OP_BETWEEN, "a", "9"));
+
+  /* two conditions on a column (or), and a second filtered column */
+  c = rule(GX_OP_EQ, 0, 0, 4, 0, "apple", ""); c.fg = 1; CHECK_EQ(gx_rules_add(&S()->filt, &c), 0);
+  c.bg = GX_FILT_OR; strcpy(c.a, "7"); CHECK_EQ(gx_rules_add(&S()->filt, &c), 0);
+  CHECK_EQ(gx_grid_apply_filters(G, S()), 0); CHECK(!hidden(0) && hidden(1) && !hidden(2) && hidden(3));
+  IN("B1", "x"); c = rule(GX_OP_EQ, 0, 1, 4, 1, "x", ""); c.fg = 1; CHECK_EQ(gx_rules_add(&S()->filt, &c), 0);
+  CHECK_EQ(gx_grid_apply_filters(G, S()), 0); CHECK(!hidden(0) && hidden(2));
+  gx_wb_init(&w); CHECK(gx_grid_save(G, &w) == 0); CHECK(gx_grid_load(w.p, w.len, &g2) == 0 && g2->sheets[0]->filt.v[1].bg == GX_FILT_OR); gx_wb_free(&w); gx_grid_free(g2);
+  gx_grid_free(G);
+
+  /* more conditions than the old limit of 128 */
+  G = gx_grid_new();
+  for (i = 0; i < 300; i++) { c = rule(GX_OP_NOT, 0, 0, 99, 0, "v", ""); CHECK_EQ(gx_rules_add(&S()->filt, &c), 0); }
+  gx_wb_init(&w); CHECK(gx_grid_save(G, &w) == 0); CHECK(gx_grid_load(w.p, w.len, &g2) == 0 && g2->sheets[0]->filt.n == 300); gx_wb_free(&w); gx_grid_free(g2);
+
+  /* removing rules from a block leaves the rest of each rule */
+  c = rule(GX_OP_GT, 1, 1, 8, 4, "1", ""); CHECK_EQ(gx_rules_add(&S()->cond, &c), 0);
+  CHECK_EQ(gx_rules_remove(&S()->cond, 3, 2, 4, 3), 1); CHECK_EQ((int)S()->cond.n, 4);
+  { gx_u32 r; gx_u16 k; for (r = 0; r < 10; r++) for (k = 0; k < 6; k++) { int n = 0; for (i = 0; i < S()->cond.n; i++) { const gx_crule *f = &S()->cond.v[i]; n += r >= f->r1 && r <= f->r2 && k >= f->c1 && k <= f->c2; }
+      CHECK_EQ(n, (r >= 1 && r <= 8 && k >= 1 && k <= 4) && !(r >= 3 && r <= 4 && k >= 2 && k <= 3)); } }
+  CHECK_EQ(gx_rules_remove(&S()->cond, 20, 0, 21, 0), 0);
+  gx_grid_free(G);
+
+  /* the painter carries merged blocks and rules */
+  G = gx_grid_new(); memset(&br, 0, sizeof br);
+  CHECK_EQ(gx_grid_set_merge(S(), 0, 0, 0, 1), 0);
+  c = rule(GX_OP_GT, 0, 0, 1, 1, "1", ""); c.bg = 2; CHECK_EQ(gx_rules_add(&S()->cond, &c), 0);
+  c = rule(GX_OP_LT, 1, 1, 1, 1, "9", ""); c.fg = 3; CHECK_EQ(gx_rules_add(&S()->cond, &c), 0);
+  CHECK_EQ(gx_grid_brush_take(S(), 0, 0, 1, 1, &br), 0); CHECK_EQ((int)br.nmerges, 1); CHECK_EQ((int)br.cond.n, 2);
+  CHECK_EQ(gx_grid_set_merge(S(), 4, 3, 5, 3), 0); IN("D5", "keep");
+  CHECK_EQ(gx_grid_brush_paint(G, S(), &br, 4, 2, 7, 5), 0);
+  CHECK_EQ((int)S()->nmerges, 5); CHECK(gx_sheet_merge_at(S(), 4, 3)->c1 == 2 && gx_sheet_merge_at(S(), 6, 5)->c1 == 4); CHECK(!strcmp(disp("D5"), "keep"));
+  CHECK_EQ((int)S()->cond.n, 2 + 1 + 4);                                     /* the whole-block rule once, the one-cell rule per repeat */
+  CHECK(S()->cond.v[2].r1 == 4 && S()->cond.v[2].r2 == 7 && S()->cond.v[2].c1 == 2 && S()->cond.v[2].c2 == 5);
+  /* a whole column as the source */
+  CHECK_EQ(gx_grid_brush_take(S(), 0, 0, 98, 0, &br), 0); CHECK_EQ(gx_grid_brush_paint(G, S(), &br, 0, 7, 98, 7), 0);
+  CHECK(S()->cond.v[S()->cond.n - 1].c1 == 7);
+  gx_brush_free(&br); gx_grid_free(G);
+}
+int main(void) { RUN(test_073); RUN(test_rules_filter_paint); RUN(test_copy_sheet_refs); RUN(test_copy_replace); RUN(test_cell_styles); RUN(test_format_choices); RUN(test_typed); RUN(test_func_set_c); RUN(test_071); RUN(test_library); RUN(test_names_tables); RUN(test_cells_merge_series); RUN(test_history); RUN(test_sheet_ops); RUN(test_replace); RUN(test_arith); RUN(test_func_set_a); RUN(test_func_set_b); RUN(test_edit_ops); RUN(test_decimals); RUN(test_chain); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }

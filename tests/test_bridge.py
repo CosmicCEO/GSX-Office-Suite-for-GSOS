@@ -30,6 +30,33 @@ class T(unittest.TestCase):
             self.assertEqual(conv("export", self.p("b.gsx"), self.p("c.gsxt")).returncode, 0)
             self.assertEqual(open(self.p("b.gsxt")).read(), open(self.p("c.gsxt")).read(), fam)   # export is a fixed point
 
+    def test_xlsx_rules_and_filters(self):
+        import xml.etree.ElementTree as ET
+        g = ("GSXT\t1\nfamily\tgrid\nS\tData\nV\tA1\tItem\nV\tB1\tCost\nV\tA2\tapple\nV\tB2\t5\nV\tA3\tpear\nV\tB3\t12\nV\tA4\tfig\nV\tB4\t20\n"
+             "R\tB2:B4\t0\tF00\t\t10\t\nR\tB2:B4\t2\t\t0F0\t30\t1\nR\tA2:A4\t1\t00F\tFF0\tg\t\nR\tA2:A4\t4\tF00\t\ta*\t\n"
+             "L\tA1:B4\t1\nQ\t0\t5\t0\tfig\t\nQ\t1\t0\t0\t4\t\nQ\t1\t3\t1\t20\t\n")
+        open(self.p("a.gsxt"), "w", newline="").write(g)
+        self.assertEqual(conv("import", self.p("a.gsxt"), self.p("a.gsx")).returncode, 0)
+        self.assertEqual(conv("export", self.p("a.gsx"), self.p("b.gsxt")).returncode, 0)
+        out = open(self.p("b.gsxt")).read()
+        self.assertIn("R\tB2:B4\t0\tF00\t\t10\t\t10\t\n", out); self.assertIn("\nL\tA1:B4\t1\n", out)
+        self.assertIn("\nK\t0\t0\tapple\tpear\n", out); self.assertIn("\nH\t4\n", out)    # fig is unticked
+        self.assertEqual(conv("import", self.p("b.gsxt"), self.p("b.gsx")).returncode, 0)
+        self.assertEqual(conv("export", self.p("b.gsx"), self.p("c.gsxt")).returncode, 0)
+        self.assertEqual(out, open(self.p("c.gsxt")).read())
+        craft, B.USE_CRAFT = B.USE_CRAFT, False
+        try: loss = B.from_gsx(self.p("a.gsx"), self.p("out.xlsx"))
+        finally: B.USE_CRAFT = craft
+        self.assertFalse(any("conditional" in l or "hidden rows" in l for l in loss), loss)
+        with zipfile.ZipFile(self.p("out.xlsx")) as z:
+            sheet = z.read("xl/worksheets/sheet1.xml").decode(); styles = z.read("xl/styles.xml").decode(); book = z.read("xl/workbook.xml").decode()
+        for x in (sheet, styles, book): ET.fromstring(x.encode())
+        for want in ('<row r="4" hidden="1">', '<autoFilter ref="A1:B4">', '<filter val="apple"/>', '<customFilter operator="greaterThan" val="4"/>',
+                     'AND(ISNUMBER(B2),B2&gt;10)', 'AND(ISNUMBER(B2),B2&gt;=1,B2&lt;=30)', 'AND(ISTEXT(A2),A2&lt;"g")', 'text="a*"', 'SEARCH("a~*",A2)', 'priority="1"'):
+            self.assertIn(want, sheet)
+        self.assertIn('<dxfs count="4">', styles); self.assertIn('rgb="FF00FF00"', styles); self.assertIn("_xlnm._FilterDatabase", book)
+        self.assertLess(sheet.index("</sheetData>"), sheet.index("<autoFilter")); self.assertLess(sheet.index("</autoFilter>"), sheet.index("<conditionalFormatting"))
+
     def test_rejects_garbage(self):
         open(self.p("g.gsx"), "wb").write(b"not a gsx file at all")
         self.assertNotEqual(conv("export", self.p("g.gsx"), self.p("o")).returncode, 0)
