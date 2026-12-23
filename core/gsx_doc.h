@@ -156,7 +156,12 @@ typedef struct {
 enum { GSF_FIRST_DIFFERENT = 1, GSF_ODD_EVEN = 2 };              /* gx_sect.flags */
 enum { GN_ARABIC = 0, GN_LOWER = 1, GN_UPPER = 2, GN_ROMAN_LOWER = 3, GN_ROMAN_UPPER = 4 };
 enum { GH_MAIN = 0, GH_FIRST = 1, GH_EVEN = 2 };
-enum { GFD_PAGE = 1, GFD_PAGES = 2 };                            /* GM_FIELD type byte */
+enum { GFD_PAGE = 1, GFD_PAGES = 2, GFD_DATE = 3 };              /* GM_FIELD type byte; a date's second byte is its format */
+/* Date and time fields show the time last given here (month 1..12, hour 0..23). */
+#define GX_NDATEFMT 8
+void gx_set_now(int year, int month, int day, int hour, int minute);
+const char *gx_date_text(int fmt);
+const char *gx_date_field(const gx_story *s, gx_u32 off);           /* NULL if the marker at off is not a date */
 typedef struct {
   gx_common c;
   gx_story *body;

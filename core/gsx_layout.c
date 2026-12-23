@@ -1,4 +1,5 @@
 #include "gsx_doc.h"
+#include <stdio.h>
 #include <string.h>
 
 #define PAD_X 24u
@@ -110,6 +111,33 @@ gx_u16 gx_tab_advance(const gx_common *c, const gx_story *s, gx_u32 k, gx_u32 xn
   }
   return (gx_u16)(((xnow / TAB_STOP) + 1) * TAB_STOP - xnow);
 }
+/* ---- date fields ---- */
+static char dateText[GX_NDATEFMT][32];
+void gx_set_now(int y, int m, int d, int h, int mi) {
+  static const char *const mon[12] = { "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" };
+  static const char *const day[7] = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };
+  static const int off[12] = { 0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4 };
+  int yy, wd, h12 = h % 12 ? h % 12 : 12; const char *ap = h < 12 ? "AM" : "PM";
+  if (m < 1 || m > 12) m = 1;
+  yy = y - (m < 3);
+  wd = (yy + yy / 4 - yy / 100 + yy / 400 + off[m - 1] + d) % 7;
+  sprintf(dateText[0], "%d/%d/%d", m, d, y);
+  sprintf(dateText[1], "%s, %s %d, %d", day[wd], mon[m - 1], d, y);
+  sprintf(dateText[2], "%d %s %d", d, mon[m - 1], y);
+  sprintf(dateText[3], "%s %d, %d", mon[m - 1], d, y);
+  sprintf(dateText[4], "%d-%.3s-%02d", d, mon[m - 1], y % 100);
+  sprintf(dateText[5], "%s %d", mon[m - 1], y);
+  sprintf(dateText[6], "%d/%d/%d %d:%02d %s", m, d, y, h12, mi, ap);
+  sprintf(dateText[7], "%d:%02d %s", h12, mi, ap);
+}
+const char *gx_date_text(int fmt) { return dateText[fmt >= 0 && fmt < GX_NDATEFMT ? fmt : 0]; }
+const char *gx_date_field(const gx_story *s, gx_u32 off) {
+  const gx_mark *m;
+  if (off >= s->tlen || s->text[off] != GM_FIELD) return NULL;
+  m = &s->marks[gx_story_marker_index(s, off)];
+  return m->len >= 2 && m->data[0] == GFD_DATE ? gx_date_text(m->data[1]) : NULL;
+}
+
 static gx_u16 adv(LCtx *L, const gx_eff *pe, const gx_ovr *o, gx_u8 ch, gx_u32 xnow) {
   gx_u8 font = pe->font, face = pe->face; gx_u16 size = pe->size8;
   if (o->has_font) { font = o->font; }
@@ -127,6 +155,13 @@ static gx_u16 adv(LCtx *L, const gx_eff *pe, const gx_ovr *o, gx_u8 ch, gx_u32 x
 }
 
 static gx_u32 story_height(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx_u16 width, gx_measure_fn m, void *ctx, int depth);
+/* the advance of the byte at k: a date field is as wide as its date */
+static gx_u16 adv_at(LCtx *L, const gx_eff *pe, const gx_ovr *o, gx_u32 k, gx_u32 xnow) {
+  const char *t = L->s->text[k] == GM_FIELD ? gx_date_field(L->s, k) : NULL; gx_u16 w = 0;
+  if (!t) return adv(L, pe, o, L->s->text[k], xnow);
+  while (*t) w = (gx_u16)(w + adv(L, pe, o, (gx_u8)*t++, xnow));
+  return w;
+}
 static int table_rows(const gx_common *c, const gx_wdoc *d, const gx_table *t, gx_measure_fn m, void *ctx, gx_u16 *rowh, int depth) {
   gx_u32 r, cidx;
   for (r = 0; r < t->rows; r++) {
@@ -206,7 +241,7 @@ static int layout_range(const gx_common *c, const gx_wdoc *d, const gx_story *s,
       for (k = lstart; k < pend; k++) {
         gx_u8 ch = s->text[k]; gx_u16 cw;
         while (rr + 1 < s->nruns && k >= rrs + s->runs[rr].len) { rrs += s->runs[rr].len; rr++; }
-        cw = ch == 0x09 && pe->tabn ? gx_tab_advance(c, s, k, w, m, ctx) : adv(&L, pe, &L.ovr[rr], ch, w);
+        cw = ch == 0x09 && pe->tabn ? gx_tab_advance(c, s, k, w, m, ctx) : adv_at(&L, pe, &L.ovr[rr], k, w);
         if (ch == GM_CR) { lend = k + 1; forced = 1; break; }
         if (ch == 0x0B || ch == GM_COLBREAK) { lend = k + 1; forced = 1; break; }
         if (ch == 0x0C) { lend = k + 1; forced = 1; pagebreak = 1; break; }
@@ -224,7 +259,7 @@ static int layout_range(const gx_common *c, const gx_wdoc *d, const gx_story *s,
         for (q = lstart; q < lend; q++) {
           gx_u8 ch = s->text[q]; gx_u16 cw; gx_u16 sz;
           while (rq + 1 < s->nruns && q >= rqs + s->runs[rq].len) { rqs += s->runs[rq].len; rq++; }
-          cw = ch == 0x09 && pe->tabn ? gx_tab_advance(c, s, q, widthsofar, m, ctx) : adv(&L, pe, &L.ovr[rq], ch, widthsofar);
+          cw = ch == 0x09 && pe->tabn ? gx_tab_advance(c, s, q, widthsofar, m, ctx) : adv_at(&L, pe, &L.ovr[rq], q, widthsofar);
           sz = L.ovr[rq].has_size ? L.ovr[rq].size : pe->size8;
           if (sz > maxsize) maxsize = sz;
           widthsofar += cw;

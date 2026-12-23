@@ -246,4 +246,60 @@ static void test_objects(void) {
   gx_deck_free(c); gx_deck_free(e); gx_deck_free(d);
 }
 
-int main(void) { RUN(test_dtable); RUN(test_layouts_reset_align_size); RUN(test_master_view); RUN(test_themes); RUN(test_text_extras); RUN(test_tabs); RUN(test_objects); RUN(test_history); RUN(test_tables_master_layouts); RUN(test_duplicate); RUN(test_build); RUN(test_roundtrip); RUN(test_outline); RUN(test_hostile); DONE(); }
+/* ---------- 0.7.2 ---------- */
+static char cov[64][160]; static int nseg;
+static void cover(void *c, int y, int x0, int x1) { (void)c; for (; x0 < x1; x0++) if (y >= 0 && y < 64 && x0 >= 0 && x0 < 160) cov[y][x0] = 1; }
+static void segs(void *c, int x0, int y0, int x1, int y1) { (void)c; (void)x0; (void)y0; (void)x1; (void)y1; nseg++; }
+static void test_line_geometry(void) {
+  gx_thick_seg(20, 30, 100, 30, 6, GLC_FLAT, cover, NULL);
+  CHECK(cov[27][20] && cov[32][99] && !cov[26][50] && !cov[33][50] && !cov[30][19] && !cov[30][100]);
+  memset(cov, 0, sizeof cov); gx_thick_seg(20, 30, 100, 30, 6, GLC_SQUARE, cover, NULL); CHECK(cov[27][14] && cov[32][105] && !cov[27][13]);
+  memset(cov, 0, sizeof cov); gx_thick_seg(20, 30, 100, 30, 6, GLC_ROUND, cover, NULL); CHECK(cov[30][14] && !cov[27][14] && cov[30][105]);
+  memset(cov, 0, sizeof cov); gx_thick_frame(10, 10, 100, 40, 4, GLJ_MITER, cover, NULL); CHECK(cov[10][10] && cov[39][99] && cov[25][17] && !cov[25][18] && !cov[25][50]);
+  memset(cov, 0, sizeof cov); gx_thick_frame(10, 10, 100, 40, 4, GLJ_BEVEL, cover, NULL); CHECK(!cov[10][10] && !cov[10][25] && cov[10][26] && cov[18][10]);
+  memset(cov, 0, sizeof cov); gx_thick_frame(10, 10, 100, 40, 4, GLJ_ROUND, cover, NULL); CHECK(!cov[10][10] && cov[10][26] && cov[18][10]);
+  memset(cov, 0, sizeof cov); gx_thick_frame(10, 10, 100, 40, 4, GLJ_ROUND | GLJ_SOLID, cover, NULL); CHECK(!cov[10][10] && cov[25][50] && cov[25][10]);
+  nseg = 0; gx_dash_seg(0, 0, 100, 0, 1, GLD_SOLID, segs, NULL); CHECK_EQ(nseg, 1);
+  nseg = 0; gx_dash_seg(0, 0, 100, 0, 1, GLD_DOT, segs, NULL); CHECK(nseg > 3);
+  nseg = 0; gx_dash_seg(5, 5, 5, 5, 1, GLD_DASH, segs, NULL); CHECK_EQ(nseg, 1);
+}
+static gx_u16 ten10(void *c, gx_u8 f, gx_u16 s, gx_u8 face, gx_u8 ch) { (void)c; (void)f; (void)s; (void)face; (void)ch; return 10; }
+static void test_072(void) {
+  gx_deck *d = gx_deck_new(), *e; gx_box *b = NULL; gx_slide *s; gx_u32 i, n; gx_u8 v = 2; gx_story *st, *to; const gx_u8 *p;
+  gx_set_now(2026, 12, 22, 14, 5);
+  CHECK(!strcmp(gx_date_text(0), "12/22/2026")); CHECK(!strcmp(gx_date_text(1), "Tuesday, December 22, 2026")); CHECK(!strcmp(gx_date_text(7), "2:05 PM"));
+  gx_deck_add_slide(d, d->layouts[3].oid, 0, NULL); s = &d->slides[0];
+  /* line style and transparency are saved */
+  gx_deck_add_box(d, s, GB_RECT, 100, 200, 1000, 500, &b); b->linew = 6;
+  gx_props_set(&b->p, BX_DASH, &v, 1); gx_props_set(&b->p, BX_CAP, &v, 1); gx_props_set(&b->p, BX_JOIN, &v, 1); gx_props_set(&b->p, BX_ALPHA, &v, 1);
+  e = reload(d); CHECK(e != NULL);
+  if (e) { const gx_box *x = &e->slides[0].boxes[0]; CHECK(x->linew == 6 && gx_props_u8(&x->p, BX_DASH, 0) == 2 && gx_props_u8(&x->p, BX_CAP, 0) == 2 && gx_props_u8(&x->p, BX_JOIN, 0) == 2 && gx_props_u8(&x->p, BX_ALPHA, 0) == 2); gx_deck_free(e); }
+  /* duplicate with offset, several times so the box list moves */
+  gx_deck_add_box(d, s, GB_TEXT, 500, 600, 1000, 500, &b); gx_story_set_utf8(gx_deck_box_story(d, b), "copy me", 7);
+  for (i = 1; i < 9; i++) CHECK_EQ(gx_deck_dup_box(d, s, i, 300, 200, &n), 0);
+  CHECK(s->nboxes == 10 && s->boxes[9].x == 500 + 8 * 300 && s->boxes[9].y == 600 + 8 * 200 && s->boxes[9].ref != s->boxes[1].ref && !strcmp(txt(d, &s->boxes[9]), "copy me"));
+  CHECK_EQ(gx_deck_dup_box(d, s, 0, 0, 0, &n), 0); CHECK(s->boxes[n].linew == 6 && gx_props_u8(&s->boxes[n].p, BX_DASH, 0) == 2);
+  CHECK(gx_deck_dup_box(d, s, 99, 0, 0, NULL) != 0);
+  /* replace fonts */
+  CHECK_EQ(gx_deck_replace_font(d, "Helvetica", "Courier"), 1); CHECK_EQ(gx_deck_replace_font(d, "Nowhere", "Courier"), 0);
+  e = reload(d); CHECK(e && !strcmp(e->c.fonts[0].name, "Courier")); gx_deck_free(e);
+  /* date on every slide */
+  CHECK_EQ(gx_deck_master_date(d, 3, NULL), 0); b = gx_deck_master_find(d, GR_DATE); CHECK(b != NULL);
+  e = reload(d); CHECK(e && (b = gx_deck_master_find(e, GR_DATE)) != NULL);
+  if (e && b) {
+    st = gx_deck_box_story(e, b); CHECK(st && !strcmp(gx_date_field(st, 0), "December 22, 2026"));
+    CHECK(e->c.features & GFT_FIELDS);
+    to = gx_story_new(999, 0); CHECK_EQ(gx_story_paste_from(to, 0, st, 0, 1), 0); CHECK(gx_date_field(to, 0) != NULL); CHECK_EQ(gx_story_check(to), 0); gx_story_free(to);
+  }
+  gx_deck_free(e);
+  CHECK_EQ(gx_deck_master_date(d, 0, "Spring"), 0); b = gx_deck_master_find(d, GR_DATE); CHECK(!strcmp(txt(d, b), "Spring"));
+  CHECK_EQ(gx_deck_master_date(d, -1, NULL), 0); CHECK(!gx_deck_master_find(d, GR_DATE));
+  /* a field wraps as wide as its date */
+  { gx_u8 rec[3] = { GFD_DATE, 0, 0 }; gx_layout lay; st = gx_common_new_story(&d->c, 0);
+    gx_story_insert_marker(st, 0, GM_FIELD, rec, 3);
+    CHECK_EQ(gx_layout_story(&d->c, NULL, st, 16000, 0, ten10, NULL, &lay), 0); CHECK_EQ(lay.lines[0].width, 100); gx_layout_free(&lay); }
+  (void)p;
+  gx_deck_free(d);
+}
+
+int main(void) { RUN(test_line_geometry); RUN(test_072); RUN(test_dtable); RUN(test_layouts_reset_align_size); RUN(test_master_view); RUN(test_themes); RUN(test_text_extras); RUN(test_tabs); RUN(test_objects); RUN(test_history); RUN(test_tables_master_layouts); RUN(test_duplicate); RUN(test_build); RUN(test_roundtrip); RUN(test_outline); RUN(test_hostile); DONE(); }

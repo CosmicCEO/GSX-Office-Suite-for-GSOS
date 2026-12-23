@@ -452,7 +452,18 @@ int gx_deck_set_size(gx_deck *d, gx_u16 w, gx_u16 h) {
 int gx_story_paste_from(gx_story *dst, gx_u32 at, const gx_story *src, gx_u32 off, gx_u32 n) {
   gx_u32 r, rs = 0, lo, hi; int rc;
   if (!n || off > src->tlen || n > src->tlen - off) return GX_E_FORMAT;
-  if ((rc = gx_story_insert(dst, at, src->text + off, n))) return rc;
+  { gx_u32 i, from = off, done = 0;                       /* markers go in one at a time, with their records */
+    for (i = off; i <= off + n; i++) {
+      if (i < off + n && !gx_is_marker(src->text[i])) continue;
+      if (i > from) { if ((rc = gx_story_insert(dst, at + from - off, src->text + from, i - from))) return rc; if (done) gx_story_undo_join(dst); done = 1; }
+      if (i < off + n) {
+        const gx_mark *m = &src->marks[gx_story_marker_index(src, i)];
+        if ((rc = gx_story_insert_marker(dst, at + i - off, src->text[i], m->data, m->len))) return rc;
+        if (done) gx_story_undo_join(dst);
+        done = 1;
+      }
+      from = i + 1;
+    } }
   for (r = 0; r < src->nruns; rs += src->runs[r].len, r++) {
     gx_rbuf rb;
     lo = rs > off ? rs : off; hi = rs + src->runs[r].len < off + n ? rs + src->runs[r].len : off + n;
@@ -551,4 +562,87 @@ int gx_deckx_take(gx_deck *d, const gx_node *k) {
   else if (!memcmp(k->tag, "xHMA", 4)) rc = load_boxes(d, &r, &d->hm.boxes, &d->hm.nboxes);
   else return 0;
   return rc ? rc : 1;
+}
+
+/* ---------- 0.7.2: fonts, date, line geometry ---------- */
+int gx_deck_replace_font(gx_deck *d, const char *from, const char *to) {
+  gx_u32 i; int n = 0;
+  if (!strcmp(from, to)) return 0;
+  for (i = 0; i < d->c.nfonts; i++) if (!strcmp(d->c.fonts[i].name, from)) {
+    memset(d->c.fonts[i].name, 0, sizeof d->c.fonts[i].name); strncpy(d->c.fonts[i].name, to, sizeof d->c.fonts[i].name - 1);
+    d->c.fonts[i].nsubs = 0; n++;                  /* every reference is by place in this list */
+  }
+  return n;
+}
+int gx_deck_master_date(gx_deck *d, int fmt, const char *fixed) {
+  gx_box *b; gx_story *st; int rc; gx_u8 rec[3];
+  gx_deck_master_box(d, GR_DATE, NULL);
+  if (fmt < 0) return GX_OK;
+  if ((rc = gx_deck_master_box(d, GR_DATE, fixed ? fixed : ""))) return rc;
+  b = gx_deck_master_find(d, GR_DATE);
+  b->x = (gx_s16)((long)d->sw * 25 / 48); b->w = (gx_u16)((long)d->sw * 7 / 24);       /* between footer and number */
+  b->y = (gx_s16)((long)d->sh * 65 / 72);
+  if (fixed) return GX_OK;
+  st = gx_deck_box_story(d, b); rec[0] = GFD_DATE; rec[1] = (gx_u8)fmt; rec[2] = 0;
+  return gx_story_insert_marker(st, 0, GM_FIELD, rec, 3);
+}
+
+/* Lines are worked out in a space with square units: X = 4 * column, Y = 8 * row. */
+static long root(long v) { long r = 0, b = 1L << 30; while (b > v) b >>= 2; while (b) { if (v >= r + b) { v -= r + b; r = (r >> 1) + b; } else r >>= 1; b >>= 2; } return r; }
+void gx_dash_seg(int x0, int y0, int x1, int y1, int w, int dash, gx_seg_fn f, void *ctx) {
+  static const unsigned char pat[GLD_N][4] = { { 0, 0, 0, 0 }, { 4, 3, 4, 3 }, { 1, 2, 1, 2 }, { 4, 2, 1, 2 }, { 8, 3, 8, 3 } };
+  long dx = x1 - x0, dy = y1 - y0, len = root(dx * dx / 4 + dy * dy), t = 0, unit = w < 3 ? 3 : w; int i;
+  if (dash <= 0 || dash >= GLD_N || len <= 0) { f(ctx, x0, y0, x1, y1); return; }
+  for (i = 0; t < len; i = (i + 2) & 3) {
+    long a = t, b = t + pat[dash][i] * unit;
+    if (b > len) b = len;
+    f(ctx, x0 + (int)(dx * a / len), y0 + (int)(dy * a / len), x0 + (int)(dx * b / len), y0 + (int)(dy * b / len));
+    t += (long)(pat[dash][i] + pat[dash][i + 1]) * unit;
+  }
+}
+static void span(gx_span_fn f, void *ctx, int y, long a, long b) {       /* a, b in X units */
+  int x0 = (int)((a + 2) >> 2), x1 = (int)((b + 2) >> 2);
+  f(ctx, y, x0, x1 > x0 ? x1 : x0 + 1);
+}
+void gx_thick_seg(int px0, int py0, int px1, int py1, int w, int cap, gx_span_fn f, void *ctx) {
+  long x0 = px0 * 4L, y0 = py0 * 8L, x1 = px1 * 4L, y1 = py1 * 8L, dx = x1 - x0, dy = y1 - y0, len = root(dx * dx + dy * dy), hw = w * 4L, nx, ny, qx[4], qy[4], lo, hi, Y; int i, y;
+  if (!len) { dx = 8; len = 8; }
+  if (cap == GLC_SQUARE) { x0 -= dx * hw / len; y0 -= dy * hw / len; x1 += dx * hw / len; y1 += dy * hw / len; }
+  nx = -dy * hw / len; ny = dx * hw / len;
+  qx[0] = x0 + nx; qy[0] = y0 + ny; qx[1] = x1 + nx; qy[1] = y1 + ny; qx[2] = x1 - nx; qy[2] = y1 - ny; qx[3] = x0 - nx; qy[3] = y0 - ny;
+  lo = hi = qy[0]; for (i = 1; i < 4; i++) { if (qy[i] < lo) lo = qy[i]; if (qy[i] > hi) hi = qy[i]; }
+  for (y = (int)(lo >> 3); y <= (int)(hi >> 3); y++) {               /* rows whose middle is inside */
+    long a = 0x7FFFFFFFL, b = -0x7FFFFFFFL;
+    Y = y * 8L + 4;
+    if (Y < lo || Y > hi) continue;
+    for (i = 0; i < 4; i++) {
+      long ax = qx[i], ay = qy[i], bx = qx[(i + 1) & 3], by = qy[(i + 1) & 3], X;
+      if ((Y < ay && Y < by) || (Y > ay && Y > by)) continue;
+      if (ay == by) { if (ax < a) a = ax; if (ax > b) b = ax; X = bx; } else X = ax + (bx - ax) * (Y - ay) / (by - ay);
+      if (X < a) a = X; if (X > b) b = X;
+    }
+    if (a <= b) span(f, ctx, y, a, b);
+  }
+  if (cap == GLC_ROUND)
+    for (i = 0; i < 2; i++) {
+      long cx = i ? x1 : x0, cy = i ? y1 : y0;
+      for (y = (int)((cy - hw) >> 3); y <= (int)((cy + hw) >> 3); y++) {
+        long d = y * 8L + 4 - cy, r;
+        if (d < -hw || d > hw) continue;
+        r = root(hw * hw - d * d); span(f, ctx, y, cx - r, cx + r);
+      }
+    }
+}
+/* The frame of a rectangle, inside it, w rows thick and 2w columns at the sides; corners per join. */
+void gx_thick_frame(int x0, int y0, int x1, int y1, int w, int join, gx_span_fn f, void *ctx) {
+  int y, r = w * 2, solid = join & GLJ_SOLID;          /* r: how far the corner treatment reaches, rows */
+  join &= ~GLJ_SOLID;
+  if (r > (y1 - y0) / 2) r = (y1 - y0) / 2;
+  for (y = y0; y < y1; y++) {
+    int d = y - y0 < y1 - 1 - y ? y - y0 : y1 - 1 - y, in = 0;
+    if (d < r && join == GLJ_BEVEL) in = (r - d) * 2;
+    else if (d < r && join == GLJ_ROUND) { long k = 2L * (r - d) - 1; in = (int)(r * 2 - root(4L * r * r - k * k)); }
+    if (d < w || solid) f(ctx, y, x0 + in, x1 - in);
+    else { f(ctx, y, x0 + in, x0 + 2 * w > x0 + in ? x0 + 2 * w : x0 + in + 1); f(ctx, y, x1 - 2 * w < x1 - in ? x1 - 2 * w : x1 - in - 1, x1 - in); }
+  }
 }

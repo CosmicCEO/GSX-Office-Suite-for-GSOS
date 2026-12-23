@@ -7,6 +7,7 @@ enum { GB_TEXT = 1, GB_IMAGE = 2, GB_RECT = 3, GB_ROUND = 4, GB_ELLIPSE = 5, GB_
 /* A table box is a story: each paragraph is a row, tabs separate its cells. */
 #define GX_BOX_HAS_STORY(k) ((k) == GB_TEXT || (k) == GB_TABLE)
 enum { GR_NONE = 0, GR_TITLE = 1, GR_BODY = 2, GR_SUBTITLE = 3, GR_FOOTER = 4, GR_NUMBER = 5, GR_IMAGE = 6 };
+#define GR_DATE 10             /* the master's date box (7-9 are below) */
 enum { GT_NONE = 0, GT_CUT, GT_FADE, GT_WIPE, GT_PUSH, GT_COVER, GT_UNCOVER, GT_SPLIT, GT_BLINDS, GT_MAXKIND = GT_BLINDS };
 #define GX_NOCOLOR 255
 #define GX_MAX_SLIDES 999
@@ -66,7 +67,12 @@ int  gx_deck_save(const gx_deck *d, gx_wbuf *out);
 int  gx_deck_load(const void *data, gx_u32 len, gx_deck **out);
 
 /* ---- 0.7: properties, layouts, masters, themes, arranging, sizes (gsx_deckx.c) ---- */
-enum { BX_VALIGN = 1, BX_ML, BX_MT, BX_MR, BX_MB, BX_NOWRAP, BX_AUTOFIT, BX_COLS, BX_LINK, BX_TABLE, BX_EFFECT };
+enum { BX_VALIGN = 1, BX_ML, BX_MT, BX_MR, BX_MB, BX_NOWRAP, BX_AUTOFIT, BX_COLS, BX_LINK, BX_TABLE, BX_EFFECT, BX_DASH, BX_CAP, BX_JOIN, BX_ALPHA };
+/* Line style: the width is gx_box.linew; the others are one-byte properties, absent = 0. BX_ALPHA: see-through quarters, 0..3. */
+enum { GLD_SOLID, GLD_DASH, GLD_DOT, GLD_DASHDOT, GLD_LONGDASH, GLD_N };
+enum { GLC_FLAT, GLC_SQUARE, GLC_ROUND };
+enum { GLJ_MITER, GLJ_BEVEL, GLJ_ROUND };
+#define GLJ_SOLID 8                /* gx_thick_frame: the whole area inside those corners, for the fill */
 enum { SL_HIDDEN = 1, SL_HIDEBG, SL_BG, SL_NOCLICK };
 enum { DP_THEME = 1, DP_VARIANT, DP_COLORS, DP_FONTS, DP_EFFECT, DP_BGSTYLE, DP_BG, DP_SLOTS,
        DP_TITLE = 16, DP_SUBJECT, DP_AUTHOR, DP_KEYWORDS, DP_COMMENTS, DP_PERPAGE };
@@ -119,6 +125,20 @@ int  gx_deckx_save_slide(const gx_slide *s, gx_node *slide_group);
 int  gx_deckx_take(gx_deck *d, const gx_node *k);                      /* 1 taken, 0 not ours, < 0 error */
 int  gx_deckx_take_slide(gx_slide *s, const gx_node *k);
 void gx_deck_drop_box_story(gx_deck *d, gx_u32 oid);
+
+/* ---- 0.7.2 ---- */
+/* copy box i on top of its own slide, moved by (dx, dy) */
+int  gx_deck_dup_box(gx_deck *d, gx_slide *s, gx_u32 i, int dx, int dy, gx_u32 *idx);
+/* every use of the font called `from` shows `to`; the number of font entries changed */
+int  gx_deck_replace_font(gx_deck *d, const char *from, const char *to);
+/* The date on every slide: a field in the format `fmt`, or the fixed text; fmt < 0 removes it. */
+int  gx_deck_master_date(gx_deck *d, int fmt, const char *fixed);
+/* Line geometry in 640-mode pixels (one is half as wide as it is tall); w is the line's height-wise thickness. */
+typedef void (*gx_seg_fn)(void *ctx, int x0, int y0, int x1, int y1);
+typedef void (*gx_span_fn)(void *ctx, int y, int x0, int x1);              /* row y, columns x0 .. x1-1 */
+void gx_dash_seg(int x0, int y0, int x1, int y1, int w, int dash, gx_seg_fn f, void *ctx);
+void gx_thick_seg(int x0, int y0, int x1, int y1, int w, int cap, gx_span_fn f, void *ctx);
+void gx_thick_frame(int x0, int y0, int x1, int y1, int w, int join, gx_span_fn f, void *ctx);
 
 /* ---- 0.7: table boxes (gsx_dtable.c) ----
  * The text stays a story (row per paragraph, tabs between cells); sizes, styles and cells sit in BX_TABLE. */

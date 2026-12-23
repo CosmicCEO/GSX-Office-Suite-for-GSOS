@@ -8,6 +8,8 @@
  * Cut, Copy and Paste act on the selected text, else the selected object, else the slide.
  * Show (Apple-G from the start, Apple-R from this slide): Space / Return / Right / Down = next,
  * Left / Up / Delete = previous, Esc or Q ends. Design: footer, slide numbers, dark background, Notes Page.
+ * Shapes have line width, dash, cap, join and see-through fills; Arrange also places them by number and duplicates
+ * them with a repeated offset. Edit copies and pastes formats; Insert puts in dates and times.
  * Table boxes keep plain cell text: Tab starts the next cell, Return the next row. File > Import Outline reads a text file.
  * Views: Normal, Slide Sorter, Slide Master (master, layouts, notes and handout masters), Notes Page.
  * Undo and redo: text in the box being edited first, then saved copies of the whole deck (one per box visit).
@@ -20,6 +22,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include <types.h>
 #include <quickdraw.h>
@@ -141,6 +144,14 @@
 #define tran_Options 460
 #define tran_Timing  461
 #define tran_All     462
+#define ins_Date     470
+#define arr_Dup      471
+#define arr_SizePos  472
+#define arr_Style    473
+#define arr_Alpha    474
+#define txt_Replace  475
+#define edit_CopyFmt 476
+#define edit_PasteFmt 477
 
 #define SAMPLE_PATH ":GSX.OFFICE:SAMPLES:INTRO"
 #define MAX_FILE    60000L
@@ -184,6 +195,11 @@ static gx_u32 selMask[2];               /* objects picked along with selBox (Shi
 static int textHigh = 0;                /* height of the text last laid out, pixels */
 static gx_story *clipText = NULL;       /* the last copied text, with its formatting */
 static int textNewer = 0;               /* it was copied after the last object or slide */
+static gx_u32 dupOid = 0;               /* the last duplicate, and where its original was: the repeat offset */
+static int dupX, dupY;
+static int fmtText = 0, fmtShape = 0;   /* a copied format: of text, of a shape */
+static int noDraw = 0;                  /* a command that formats several things draws once, itself */
+static void SetNow(void);
 
 static void LeaveMaster(void);
 static void EffStale(void);
@@ -209,7 +225,7 @@ static const char *transName[] = { "none", "Cut", "Fade", "Wipe", "Push", "Cover
 static gx_hist hist;                    /* undo and redo */
 static int textMarked = 0;              /* this visit to a box already has its undo step */
 
-static void Reset(void) { sorter = 0; drawTable = 0; selMask[0] = selMask[1] = 0; cur = 0; top = 0; editBox = -1; selBox = -1; caret = 0; anchor = 0; dirty = 0; message = NULL; }
+static void Reset(void) { dupOid = 0; fmtText = fmtShape = 0; sorter = 0; drawTable = 0; selMask[0] = selMask[1] = 0; cur = 0; top = 0; editBox = -1; selBox = -1; caret = 0; anchor = 0; dirty = 0; message = NULL; }
 
 static void FreeDeck(void) {
   if (deck) { if (mview.open) gx_deck_mv_close(deck, &mview); gx_deck_free(deck); deck = NULL; }
@@ -268,8 +284,10 @@ static void SlideTitle(const gx_slide *s, char *out, int max) {
       gx_u32 i;
       for (i = 0; i < st->tlen && n < max - 1; i++) {
         unsigned char c = st->text[i];
+        const char *t = c == GM_FIELD ? gx_date_field(st, i) : NULL;
         if (c == GM_CR) break;
-        if (c >= 32 && c < 127) out[n++] = (char)c;
+        if (t) { while (*t && n < max - 1) out[n++] = *t++; }
+        else if (c >= 32 && c < 127) out[n++] = (char)c;
       }
     }
     break;
@@ -292,6 +310,11 @@ static int FacePt(gx_u16 size8, gx_u8 face) {
 static gx_u16 Measure(void *ctx, gx_u8 font, gx_u16 size8, gx_u8 face, gx_u8 ch) {
   (void)ctx;
   return (gx_u16)(PxWidth(font, size8, face, ch) * 8);
+}
+
+static void SetNow(void) {                      /* what date fields show */
+  time_t now = time(NULL); struct tm *t = localtime(&now);
+  if (t) gx_set_now(t->tm_year + 1900, t->tm_mon + 1, t->tm_mday, t->tm_hour, t->tm_min);
 }
 
 /* ---- drawing a slide ------------------------------------------------------------------------- */
@@ -413,6 +436,15 @@ static void CellLook(const gx_story *st, gx_u32 i, int bold, gx_u8 *face, Word *
 }
 static int CellCharW(const gx_story *st, gx_u32 i, int bold) {
   gx_u8 c = st->text[i], face; Word fam; int pt, fg, bg;
+  if (c == GM_FIELD) {                                   /* a date, as wide as its letters */
+    const char *t = gx_date_field(st, i); int w = 0;
+    if (!t) return 0;
+    CellLook(st, i, bold, &face, &fam, &pt, &fg, &bg);
+    if (pt) { const gx_eff *e = EffAt(st, i); while (*t) w += PxWidth(e->font, e->size8, face, (unsigned char)*t++); return w; }
+    UseFont(0, 0); SetTextFace(face);
+    while (*t) w += CharWidth((int)(unsigned char)*t++);
+    return w;
+  }
   if (c < 32 || c == 127) return 0;
   CellLook(st, i, bold, &face, &fam, &pt, &fg, &bg);
   if (pt) { const gx_eff *e = EffAt(st, i); return PxWidth(e->font, e->size8, face, c); }
@@ -469,12 +501,15 @@ static void DrawTable(const gx_box *b, const gx_story *st, const Rect *r) {
     { gx_u8 face = 0, look; Word fam = 0, f2; int pt = 0, p2, fg = 0, g2, bg = 15, b2;
       MoveTo(ln->x, ln->y);
       for (i = ln->start, n = 0, w = ln->x; i < ln->end && n < 127; i++) {        /* what fits in the cell */
-        gx_u8 c = st->text[i];
-        if (c < 32 || c == 127) continue;
+        gx_u8 c = st->text[i]; char one[2]; const char *t = one;
+        one[0] = (char)c; one[1] = 0;
+        if (c == GM_FIELD) { if (!(t = gx_date_field(st, i))) continue; }
+        else if (c < 32 || c == 127) continue;
         w += CellCharW(st, i, bold); if (w > ln->r.h2 - 1) break;
         CellLook(st, i, bold, &look, &f2, &p2, &g2, &b2);
         if (n && (look != face || f2 != fam || p2 != pt || g2 != fg || b2 != bg)) { UseFont(fam, pt); SRun(buf, n, face, fg, bg); n = 0; }
-        face = look; fam = f2; pt = p2; fg = g2; bg = b2; buf[n++] = (char)c;
+        face = look; fam = f2; pt = p2; fg = g2; bg = b2;
+        while (*t && n < 127) buf[n++] = *t++;
       }
       if (n) { UseFont(fam, pt); SRun(buf, n, face, fg, bg); }
       UseFont(0, 0); SetTextFace(0);
@@ -568,6 +603,13 @@ static int TabW(const gx_story *st, gx_u32 off, int x) {
 
 static int CharW(const gx_story *st, gx_u32 off) {
   gx_u8 c = st->text[off]; const gx_eff *e; gx_u16 size; int w;
+  if (c == GM_FIELD) {
+    const char *t = gx_date_field(st, off);
+    if (!t) return 0;
+    e = EffAt(st, off);
+    for (w = 0; *t; t++) { c = (gx_u8)*t; size = e->size8; gx_glyph_caps(e->caps, &c, &size); w += PxWidth(e->font, size, e->face, c) + e->spacing / 8; }
+    return w;
+  }
   if (c < 32 || c == 127) return 0;
   e = EffAt(st, off); size = e->size8;
   gx_glyph_caps(e->caps, &c, &size);
@@ -587,13 +629,19 @@ static void DrawLineText(const gx_story *st, const gx_line *ln) {
       GetPen(&p1); Move(TabW(st, i, p1.h - x0), 0);
       continue;
     }
-    if (c < 32 || c == 127) continue;
-    e = EffAt(st, i); f = FamOf(e->font); ef = QDColor(e->color, 0); eb = QDColor(e->back, 15);
-    size = e->size8; gx_glyph_caps(e->caps, &c, &size); ept = FacePt(size, e->face); look = e->face; esp = e->spacing / 8;
-    if (LinkAt(st, i, &ln2)) { look |= GF_UNDERLINE; if (!ef) ef = 7; }
-    if (n && (look != face || f != fam || ept != pt || ef != fg || eb != bg || esp != space || space || n >= 95)) { UseFont(fam, pt); SRun(buf, n, face, fg, bg); n = 0; Move(space, 0); }
-    face = look; fam = f; pt = ept; fg = ef; bg = eb; space = esp;
-    buf[n++] = (char)c;
+    { char one[2]; const char *t = one;
+      one[0] = (char)c; one[1] = 0;
+      if (c == GM_FIELD) { if (!(t = gx_date_field(st, i))) continue; }
+      else if (c < 32 || c == 127) continue;
+      for (; *t; t++) {
+        c = (gx_u8)*t;
+        e = EffAt(st, i); f = FamOf(e->font); ef = QDColor(e->color, 0); eb = QDColor(e->back, 15);
+        size = e->size8; gx_glyph_caps(e->caps, &c, &size); ept = FacePt(size, e->face); look = e->face; esp = e->spacing / 8;
+        if (LinkAt(st, i, &ln2)) { look |= GF_UNDERLINE; if (!ef) ef = 7; }
+        if (n && (look != face || f != fam || ept != pt || ef != fg || eb != bg || esp != space || space || n >= 95)) { UseFont(fam, pt); SRun(buf, n, face, fg, bg); n = 0; Move(space, 0); }
+        face = look; fam = f; pt = ept; fg = ef; bg = eb; space = esp;
+        buf[n++] = (char)c;
+      } }
   }
   if (n) { UseFont(fam, pt); SRun(buf, n, face, fg, bg); }
   SetTextFace(0);
@@ -624,16 +672,75 @@ static void DrawBoxText(const gx_box *b, const gx_story *st, const Rect *r) {
   viewPct = pct;
 }
 
+static unsigned char grayMask[8] = { 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA };
+static unsigned char solidMask[8] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+/* see-through fills: the pen mask leaves a quarter, half or three quarters of what is underneath, in pixel pairs so
+ * that the two halves of a 640-mode colour stay together */
+static unsigned char seeMask[3][8] = {
+  { 0xFF, 0x33, 0xFF, 0xCC, 0xFF, 0x33, 0xFF, 0xCC },
+  { 0x33, 0xCC, 0x33, 0xCC, 0x33, 0xCC, 0x33, 0xCC },
+  { 0x33, 0x00, 0xCC, 0x00, 0x33, 0x00, 0xCC, 0x00 } };
+
+/* the line style of the shape being drawn */
+static int lineW, lineCap;
+static Rect *arcRect;
+static void Span(void *ctx, int y, int x0, int x1) { Rect r; (void)ctx; SetRect(&r, x0, y, x1, y + 1); PaintRect(&r); }
+static void Piece(void *ctx, int x0, int y0, int x1, int y1) {
+  (void)ctx;
+  if (lineW <= 1) { MoveTo(x0, y0); LineTo(x1, y1); }
+  else gx_thick_seg(x0, y0, x1, y1, lineW, lineCap, Span, NULL);
+}
+static int arcLen;                              /* the oval's way round, doubled */
+static void ArcPiece(void *ctx, int x0, int y0, int x1, int y1) {
+  int a = (int)((long)x0 * 360 / arcLen), z = (int)((long)x1 * 360 / arcLen);
+  (void)ctx; (void)y0; (void)y1;
+  FrameArc(arcRect, a, z > a ? z - a : 1);
+}
+
+static void ShapeEdge(const gx_box *b, Rect *r, int dash, int join) {
+  if (b->kind == GB_ELLIPSE) {
+    SetPenSize(lineW > 1 ? lineW * 2 : 1, lineW);
+    if (!dash) FrameOval(r);
+    else {
+      arcLen = (int)(((long)(r->h2 - r->h1) / 4 + (r->v2 - r->v1) / 2) * 44 / 7);
+      arcRect = r;
+      if (arcLen > 0) gx_dash_seg(0, 0, arcLen, 0, lineW, dash, ArcPiece, NULL);
+    }
+    SetPenSize(1, 1);
+  } else if (dash) {
+    int i = lineW > 1 ? lineW : 0, x0 = r->h1 + i, y0 = r->v1 + i / 2, x1 = r->h2 - 1 - i, y1 = r->v2 - 1 - i / 2;
+    gx_dash_seg(x0, y0, x1, y0, lineW, dash, Piece, NULL); gx_dash_seg(x1, y0, x1, y1, lineW, dash, Piece, NULL);
+    gx_dash_seg(x1, y1, x0, y1, lineW, dash, Piece, NULL); gx_dash_seg(x0, y1, x0, y0, lineW, dash, Piece, NULL);
+  } else if (lineW > 1) gx_thick_frame(r->h1, r->v1, r->h2, r->v2, lineW, join, Span, NULL);
+  else FrameRect(r);
+}
+
 static void DrawShape(const gx_box *b, Rect *r) {
   int fill = QDColor(b->fill, -1), line = QDColor(b->line, -1), effect = gx_props_u8(&deck->p, DP_EFFECT, 0);
-  if (effect == 1 && b->kind != GB_LINE && fill >= 0 && b->role != GR_THEMEART) {          /* shadow */
+  int dash = gx_props_u8(&b->p, BX_DASH, 0), join = gx_props_u8(&b->p, BX_JOIN, 0), see = gx_props_u8(&b->p, BX_ALPHA, 0);
+  /* the width is in screen pixels on the editor's slide (150 rows) and scales with larger and smaller pictures */
+  lineW = (int)(((long)b->linew * (page.v2 - page.v1) + 75) / 150); if (lineW < 1) lineW = 1;
+  lineCap = gx_props_u8(&b->p, BX_CAP, 0);
+  if (effect == 1 && b->kind != GB_LINE && fill >= 0 && !see && b->role != GR_THEMEART) {          /* shadow */
     Rect s = *r; OffsetRect(&s, 4, 2); SetSolidPenPat(0); if (b->kind == GB_ELLIPSE) PaintOval(&s); else PaintRect(&s);
   }
-  if (effect == 2 && b->role != GR_THEMEART) SetPenSize(3, 2);
-  if (b->kind == GB_LINE) { if (line >= 0) { PenColor(line); MoveTo(r->h1, r->v1); LineTo(r->h2, r->v2); } }
-  else {
-    if (fill >= 0) { PenColor(fill); if (b->kind == GB_ELLIPSE) PaintOval(r); else PaintRect(r); }
-    if (line >= 0) { PenColor(line); if (b->kind == GB_ELLIPSE) FrameOval(r); else FrameRect(r); }
+  if (b->kind != GB_LINE && fill >= 0) {
+    PenColor(fill);
+    if (see >= 1 && see <= 3) SetPenMask((Pointer)seeMask[see - 1]);
+    if (b->kind == GB_ELLIPSE) PaintOval(r);
+    else if (line >= 0 && lineW > 1 && join && !dash) gx_thick_frame(r->h1, r->v1, r->h2, r->v2, lineW, join | GLJ_SOLID, Span, NULL);   /* no fill outside a cut or round corner */
+    else PaintRect(r);
+    SetPenMask((Pointer)solidMask);
+  }
+  if (line >= 0) {
+    PenColor(line);
+    if (effect == 2 && b->role != GR_THEMEART && lineW == 1 && !dash) SetPenSize(3, 2);
+    if (b->kind == GB_LINE) {
+      if (dash) gx_dash_seg(r->h1, r->v1, r->h2, r->v2, lineW, dash, Piece, NULL);
+      else if (lineW > 1) Piece(NULL, r->h1, r->v1, r->h2, r->v2);
+      else { MoveTo(r->h1, r->v1); LineTo(r->h2, r->v2); }
+    } else if (effect == 2 && lineW == 1 && !dash) { if (b->kind == GB_ELLIPSE) FrameOval(r); else FrameRect(r); }
+    else ShapeEdge(b, r, dash, join);
   }
   SetPenSize(1, 1);
   SetSolidPenPat(0);
@@ -649,7 +756,11 @@ static void DrawBoxAt(const gx_box *b, const Rect *dst, int mini) {
   if (b->role == GR_TITLE) {                  /* a thumbnail: the title in the system font, the rest as rules */
     static char t[40]; int n = 0, w = 0; gx_u32 i;
     UseFont(0, 0);
-    for (i = 0; i < st->tlen && n < 39 && st->text[i] != GM_CR; i++) if (st->text[i] >= 32) { w += CharWidth((int)st->text[i]); if (w > r.h2 - r.h1 - 2) break; t[n++] = (char)st->text[i]; }
+    for (i = 0; i < st->tlen && n < 39 && st->text[i] != GM_CR; i++) {
+      const char *d = st->text[i] == GM_FIELD ? gx_date_field(st, i) : NULL; char one[2];
+      one[0] = st->text[i] >= 32 ? (char)st->text[i] : 0; one[1] = 0;
+      for (d = d ? d : one; *d && n < 39; d++) { w += CharWidth((int)(unsigned char)*d); if (w > r.h2 - r.h1 - 2) break; t[n++] = *d; }
+    }
     if (n) { MoveTo(r.h1 + 1, r.v1 + 8); SText(t, n); }
   } else {
     int y = r.v1 + 3, n = 0; gx_u32 i;
@@ -671,16 +782,17 @@ static void DrawMaster(gx_u32 idx, const Rect *dst, int mini) {
     if (idx >= 1 && idx + 2 < deck->nslides) for (k = 0; k < deck->slides[0].nboxes; k++) if (deck->slides[0].boxes[k].role == GR_THEMEART || !deck->slides[0].boxes[k].role) DrawBoxAt(&deck->slides[0].boxes[k], dst, mini);
     return;
   }
-  for (k = 0; k < m->nboxes; k++) if (!hide && m->boxes[k].role != GR_FOOTER && m->boxes[k].role != GR_NUMBER) DrawBoxAt(&m->boxes[k], dst, mini);
+  for (k = 0; k < m->nboxes; k++) if (!hide && m->boxes[k].role != GR_FOOTER && m->boxes[k].role != GR_NUMBER && m->boxes[k].role != GR_DATE) DrawBoxAt(&m->boxes[k], dst, mini);
   if (l && !hide) for (k = 0; k < l->nboxes; k++) DrawBoxAt(&l->boxes[k], dst, mini);
   if (mini) return;
   for (k = 0; k < m->nboxes; k++) {
     const gx_box *b = &m->boxes[k]; gx_story *st = gx_deck_box_story(deck, b); Rect r; char num[8]; int n, y;
-    if (!st || (b->role != GR_FOOTER && b->role != GR_NUMBER)) continue;
+    if (!st || (b->role != GR_FOOTER && b->role != GR_NUMBER && b->role != GR_DATE)) continue;
     BoxRect(b, dst, &r);
     y = r.v1 + 8 < dst->v2 - 2 ? r.v1 + 8 : dst->v2 - 2;
     UseFont(0, 0);
     if (b->role == GR_NUMBER) { n = sprintf(num, "%lu", (unsigned long)(idx + 1)); MoveTo(r.h1, y); SText(num, n); }
+    else if (b->role == GR_DATE && gx_date_field(st, 0)) { MoveTo(r.h1, y); SText(gx_date_field(st, 0), (int)strlen(gx_date_field(st, 0))); }
     else DrawBytes(st->text, 0, st->tlen, r.h1 + 4, y);
   }
 }
@@ -824,6 +936,7 @@ static void StartShow(gx_u32 first) {
   static ParamList wp;
   if (!deck || first >= deck->nslides || showWindow) return;
   editBox = -1; selBox = -1; drawTable = 0; cur = first;
+  SetNow();
   memset(&wp, 0, sizeof wp);
   wp.paramLength = 78;
   wp.wFrameBits  = 0x2020;             /* no frame parts: visible, no title, no bars */
@@ -1033,8 +1146,6 @@ static void DrawCaret(const gx_box *b, const gx_story *st) {
   }
 }
 
-static unsigned char grayMask[8] = { 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA };
-static unsigned char solidMask[8] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
 #define HANDLE_W 8
 #define HANDLE_H 5
 
@@ -1132,6 +1243,7 @@ static void DrawList(void) {
 
 static void DrawWindow(void) {
   Rect r; int w, h;
+  SetNow();
   GetPortRect(&r);
   EraseRect(&r);
   if (!deck) {
@@ -1454,11 +1566,13 @@ static void CopyText(const gx_story *st) {
   clipText = gx_story_new(0, 0);
   if (clipText && gx_story_paste_from(clipText, 0, st, lo, hi - lo) != GX_OK) { gx_story_free(clipText); clipText = NULL; }
   textNewer = 1;
-  buf = (gx_u8 *)malloc(hi - lo);
+  buf = (gx_u8 *)malloc(hi - lo + st->nmarks * 32u);
   if (!buf) return;
   for (i = lo; i < hi; i++) {
     gx_u8 c = st->text[i];
-    if ((c >= 32 && c != 127) || c == 9) buf[n++] = c; else if (c == GM_CR || c == 0x0B) buf[n++] = 0x0D;
+    const char *t = c == GM_FIELD ? gx_date_field(st, i) : NULL;
+    if (t) { while (*t) buf[n++] = (gx_u8)*t++; }
+    else if ((c >= 32 && c != 127) || c == 9) buf[n++] = c; else if (c == GM_CR || c == 0x0B) buf[n++] = 0x0D;
   }
   ZeroScrap();
   PutScrap((LongWord)n, 0, (Pointer)buf);
@@ -1561,11 +1675,11 @@ static void CharFormat(gx_story *st, gx_u32 lo, gx_u32 hi, gx_u8 id, const void 
         gx_dtab_text(st, r, c, &a, &e);
         if (e > a && gx_story_format(st, a, e - a, id, v, n) == GX_OK) done1 = 1;
       }
-      if (done1) { TextChanged(); RedrawEdit(); }
+      if (done1) { TextChanged(); if (!noDraw) RedrawEdit(); }
       return;
     }
   }
-  if (gx_story_format(st, lo, hi - lo, id, v, n) == GX_OK) { TextChanged(); RedrawEdit(); }
+  if (gx_story_format(st, lo, hi - lo, id, v, n) == GX_OK) { TextChanged(); if (!noDraw) RedrawEdit(); }
 }
 
 static void DoFace(int bit) {
@@ -2920,7 +3034,7 @@ static void PasteSpecial(void) {
       gx_story *src = gx_deck_box_story(clip, &clip->slides[0].boxes[k]);
       if (!src || src->tlen < 2) continue;
       StopEdit(); selBox = -1; AddTextBox();
-      if ((st = EditStory()) != NULL) InsertBytes(st, src->text, src->tlen - 1);
+      if ((st = EditStory()) != NULL && gx_story_paste_from(st, 0, src, 0, src->tlen - 1) == GX_OK) { caret = src->tlen - 1; anchor = caret; TextChanged(); }
     }
     RedrawWindow();
     return;
@@ -2936,6 +3050,211 @@ static void PasteSpecial(void) {
     }
     Redo_All();
   }
+}
+
+/* ---- date and time --------------------------------------------------------------------------------- */
+
+static void DateTime(void) {
+  static const char *fmts[GX_NDATEFMT]; int i, inText, had; gx_u8 rec[3]; gx_story *st; gx_box *b;
+  if (!deck || cur >= deck->nslides) return;
+  SetNow();
+  for (i = 0; i < GX_NDATEFMT; i++) fmts[i] = gx_date_text(i);
+  inText = EditStory() != NULL;
+  if (!inText) LeaveMaster();
+  b = inText ? NULL : gx_deck_master_find(deck, GR_DATE);
+  nfld = 0;
+  FormField("Format", fmts, GX_NDATEFMT, 0, NULL);
+  FormField("Update automatically", noYes, 2, 1, NULL);
+  if (!inText) FormField("Date on every slide", noYes, 2, 1, NULL);
+  if (b && (st = gx_deck_box_story(deck, b)) != NULL && st->tlen) {          /* start from what is there */
+    if (gx_date_field(st, 0)) fld[0].v = st->marks[0].data[1] < GX_NDATEFMT ? st->marks[0].data[1] : 0; else fld[1].v = 0;
+  }
+  if (!RunForm()) { RedrawWindow(); return; }
+  if (!inText) {
+    Mark();
+    if (gx_deck_master_date(deck, fld[2].v ? fld[0].v : -1, fld[1].v ? NULL : fmts[fld[0].v]) != GX_OK) SysBeep();
+    Redo_All();
+    return;
+  }
+  st = EditStory(); if (!st) return;
+  if (!fld[1].v) { InsertBytes(st, (const gx_u8 *)fmts[fld[0].v], (gx_u32)strlen(fmts[fld[0].v])); RedrawWindow(); return; }
+  MarkText();
+  had = DeleteSelection(st);
+  rec[0] = GFD_DATE; rec[1] = (gx_u8)fld[0].v; rec[2] = 0;
+  if (gx_story_insert_marker(st, caret, GM_FIELD, rec, 3) != GX_OK) { SysBeep(); return; }
+  if (had) gx_story_undo_join(st);
+  caret++; anchor = caret; TextChanged(); RedrawWindow();
+}
+
+/* ---- line style, transparency, size and position, duplicate ----------------------------------------- */
+
+/* the picked shapes (not text or tables) get one property or the line width */
+static void ShapeProps(int linew, const gx_u8 *ids, const gx_u8 *vals, int n) {
+  gx_u32 m[2], k; int i; gx_slide *s;
+  Mark(); Picked(m); s = &deck->slides[cur];
+  for (k = 0; k < s->nboxes; k++) {
+    gx_box *b = &s->boxes[k];
+    if (!(m[k >> 5] & ((gx_u32)1 << (k & 31))) || GX_BOX_HAS_STORY(b->kind)) continue;
+    if (linew >= 0) b->linew = (gx_u8)linew;
+    for (i = 0; i < n; i++) if (vals[i]) gx_props_set(&b->p, ids[i], &vals[i], 1); else gx_props_del(&b->p, ids[i]);
+  }
+  Redo_All();
+}
+static int ShapePicked(void) {
+  gx_box *b = SelBox();
+  if (b && !GX_BOX_HAS_STORY(b->kind)) return 1;
+  Ask("Select a shape first.", "OK", NULL);
+  return 0;
+}
+static void LineStyle(void) {
+  static const char *const widths[] = { "1", "2", "3", "4", "6", "8" };
+  static const gx_u8 wv[] = { 1, 2, 3, 4, 6, 8 };
+  static const char *const dashes[] = { "Solid", "Dashes", "Dots", "Dash dot", "Long dashes" };
+  static const char *const caps[] = { "Flat", "Square", "Round" };
+  static const char *const joins[] = { "Miter", "Bevel", "Round" };
+  static const gx_u8 ids[] = { BX_DASH, BX_CAP, BX_JOIN };
+  gx_u8 v[3]; int i; gx_box *b;
+  if (!deck || !ShapePicked()) return;
+  b = SelBox();
+  for (i = 5; i > 0 && wv[i] > b->linew; i--) ;
+  nfld = 0;
+  FormField("Width", widths, 6, i, NULL);
+  FormField("Dash", dashes, GLD_N, gx_props_u8(&b->p, BX_DASH, 0), NULL);
+  FormField("Cap", caps, 3, gx_props_u8(&b->p, BX_CAP, 0), NULL);
+  FormField("Join (corners)", joins, 3, gx_props_u8(&b->p, BX_JOIN, 0), NULL);
+  if (!RunForm()) return;
+  for (i = 0; i < 3; i++) v[i] = (gx_u8)fld[i + 1].v;
+  ShapeProps(wv[fld[0].v], ids, v, 3);
+}
+static void Transparency(void) {
+  static const char *const what[] = { "None (solid)", "25%", "50%", "75%" };
+  static const gx_u8 id[] = { BX_ALPHA };
+  gx_u8 v; int i;
+  if (!deck || !ShapePicked()) return;
+  if ((i = Pick("Fill transparency:", what, 4, gx_props_u8(&SelBox()->p, BX_ALPHA, 0))) < 0) return;
+  v = (gx_u8)i;
+  ShapeProps(-1, id, &v, 1);
+}
+static void SizePosition(void) {
+  static const char *const names[] = { "From left (inches)", "From top (inches)", "Width (inches)", "Height (inches)" };
+  static char was[4][12]; gx_box *b = CurBox(); long u[4]; int i;
+  if (!deck || !b) { Ask("Select an object first.", "OK", NULL); return; }
+  u[0] = b->x; u[1] = b->y; u[2] = b->w; u[3] = b->h;
+  nfld = 0;
+  for (i = 0; i < 4; i++) { FormField(names[i], NULL, 0, 0, NULL); ShowInches(u[i], fld[i].s); strcpy(was[i], fld[i].s); }
+  if (!RunForm()) return;
+  Mark(); b = CurBox(); if (!b) return;
+  for (i = 0; i < 4; i++) if (strcmp(was[i], fld[i].s)) u[i] = Inches(fld[i].s);      /* untouched numbers stay exact */
+  b->x = (gx_s16)u[0]; b->y = (gx_s16)u[1]; b->w = (gx_u16)u[2]; b->h = (gx_u16)u[3];
+  Keep(b); FitShape(b); Redo_All();
+}
+/* Duplicate the picked objects. Move the copy and duplicate again: the next one is as far again. */
+static void DupObjects(void) {
+  gx_u32 m[2], k, n, idx; int dx = 200, dy = 150, sel = -1; gx_slide *s; gx_box *b = SelBox();
+  if (!b) { Ask("Select an object first.", "OK", NULL); return; }
+  if (b->oid == dupOid) { dx = b->x - dupX; dy = b->y - dupY; }
+  Mark(); Picked(m); s = &deck->slides[cur];
+  selMask[0] = selMask[1] = 0;
+  n = s->nboxes;
+  for (k = 0; k < n; k++) {
+    if (!(m[k >> 5] & ((gx_u32)1 << (k & 31)))) continue;
+    if (gx_deck_dup_box(deck, s, k, dx, dy, &idx) != GX_OK) { SysBeep(); break; }
+    Keep(&s->boxes[idx]);
+    selMask[idx >> 5] |= (gx_u32)1 << (idx & 31);
+    if ((int)k == selBox || sel < 0) { sel = (int)idx; dupX = s->boxes[k].x; dupY = s->boxes[k].y; }
+  }
+  if (sel >= 0) { selBox = sel; dupOid = s->boxes[sel].oid; }
+  Redo_All();
+}
+
+/* ---- replace fonts ----------------------------------------------------------------------------------- */
+
+static void ReplaceFonts(void) {
+  static const char *used[24]; static char names[24][20]; int n = 0, i; gx_u32 k;
+  if (!deck) return;
+  for (k = 0; k < deck->c.nfonts && n < 24; k++) {
+    for (i = 0; i < n && strncmp(names[i], deck->c.fonts[k].name, 19); i++) ;
+    if (i < n) continue;
+    strncpy(names[n], deck->c.fonts[k].name, 19); names[n][19] = 0; used[n] = names[n]; n++;
+  }
+  if (!n) return;
+  nfld = 0;
+  FormField("Replace", used, n, 0, NULL);
+  FormField("With", famName, 6, 1, NULL);
+  if (!RunForm()) return;
+  Mark();
+  if (!gx_deck_replace_font(deck, used[fld[0].v], famName[fld[1].v])) SysBeep();
+  Redo_All();
+}
+
+/* ---- format painter ---------------------------------------------------------------------------------- */
+
+static struct { gx_u8 font, face, color, back, caps, spacing, align; gx_u16 size8, line, before, after; } fmtPt;
+static struct { gx_u8 fill, line, linew, dash, cap, join, see; } fmtSh;
+
+static void CopyFormat(void) {
+  gx_story *st = EditStory(); gx_box *b = SelBox(); const gx_eff *e; gx_u32 at = 0;
+  if (!deck) return;
+  if (st) at = SelLo();
+  else if (b && !GX_BOX_HAS_STORY(b->kind)) {
+    fmtSh.fill = b->fill; fmtSh.line = b->line; fmtSh.linew = b->linew;
+    fmtSh.dash = gx_props_u8(&b->p, BX_DASH, 0); fmtSh.cap = gx_props_u8(&b->p, BX_CAP, 0); fmtSh.join = gx_props_u8(&b->p, BX_JOIN, 0); fmtSh.see = gx_props_u8(&b->p, BX_ALPHA, 0);
+    fmtShape = 1; fmtText = 0;
+    return;
+  } else if (!b || !(st = gx_deck_box_story(deck, b))) { SysBeep(); return; }
+  EffStale(); e = EffAt(st, at);
+  fmtPt.font = e->font; fmtPt.face = e->face; fmtPt.color = e->color; fmtPt.back = e->back; fmtPt.caps = e->caps; fmtPt.spacing = (gx_u8)e->spacing;
+  fmtPt.size8 = e->size8; fmtPt.align = e->align; fmtPt.line = e->line_pct; fmtPt.before = e->space_before; fmtPt.after = e->space_after;
+  fmtText = 1; fmtShape = 0;
+}
+
+static void PasteFormat(void) {
+  static const gx_u8 ids[] = { BX_DASH, BX_CAP, BX_JOIN, BX_ALPHA };
+  static const gx_u8 chars[] = { GP_FONT, GP_SIZE, GP_FACE, GP_COLOR, GP_BG, GP_CAPS, GP_SPACING };
+  gx_u8 v[4], w[2]; gx_u32 lo, hi, off, start = 0, pi; gx_story *st; gx_box *b = SelBox(); int i, table;
+  if (!deck) return;
+  if (fmtShape) {
+    if (!b || GX_BOX_HAS_STORY(b->kind)) { SysBeep(); return; }
+    v[0] = fmtSh.dash; v[1] = fmtSh.cap; v[2] = fmtSh.join; v[3] = fmtSh.see;
+    ShapeProps(fmtSh.linew, ids, v, 4);                              /* marks the undo step */
+    { gx_u32 m[2], k; Picked(m);
+      for (k = 0; k < deck->slides[cur].nboxes; k++) { gx_box *t = &deck->slides[cur].boxes[k]; if ((m[k >> 5] & ((gx_u32)1 << (k & 31))) && !GX_BOX_HAS_STORY(t->kind)) { t->fill = fmtSh.fill; t->line = fmtSh.line; } } }
+    RedrawWindow();
+    return;
+  }
+  if (!fmtText || !(st = Target(&lo, &hi, 0)) || lo >= hi) { SysBeep(); return; }
+  table = EditStory() == st && EditBox()->kind == GB_TABLE;
+  noDraw = 1;
+  for (i = 0; i < 7; i++) {
+    const void *val = v; gx_u32 n = 1;
+    switch (i) {
+      case 0: v[0] = fmtPt.font; break;
+      case 1: v[0] = (gx_u8)fmtPt.size8; v[1] = (gx_u8)(fmtPt.size8 >> 8); n = 2; break;
+      case 2: v[0] = fmtPt.face; break;
+      case 3: v[0] = fmtPt.color; if (fmtPt.color == GX_NOCOLOR) { val = NULL; n = 0; } break;
+      case 4: v[0] = fmtPt.back; if (fmtPt.back == GX_NOCOLOR) { val = NULL; n = 0; } break;
+      case 5: v[0] = fmtPt.caps; break;
+      default: v[0] = fmtPt.spacing; break;
+    }
+    CharFormat(st, lo, hi, chars[i], val, n);
+    if (i && !table) gx_story_undo_join(st);
+  }
+  noDraw = 0;
+  if (!table) {
+    off = lo;
+    do {
+      static const gx_u8 pars[] = { GP_LINE_SPACING, GP_SPACE_BEFORE, GP_SPACE_AFTER };
+      pi = gx_story_par_index(st, off, &start);
+      if (gx_story_par_prop(st, off, GP_ALIGN, &fmtPt.align, 1) == GX_OK) gx_story_undo_join(st);
+      for (i = 0; i < 3; i++) {
+        gx_u16 x = i == 0 ? fmtPt.line : i == 1 ? fmtPt.before : fmtPt.after;
+        w[0] = (gx_u8)x; w[1] = (gx_u8)(x >> 8);
+        if (gx_story_par_prop(st, off, pars[i], w, 2) == GX_OK) gx_story_undo_join(st);
+      }
+      off = start + st->pars[pi].len;
+    } while (off < hi && off < st->tlen);
+  }
+  TextChanged(); RedrawWindow();
 }
 
 /* File > New, Open and Save work on the slides, not on the master pages. */
@@ -3120,8 +3439,12 @@ static void InitMenus(void) {
                      "--Send Backward\\N362\r"
                      "--Send to Back\\N363V\r"
                      "--Align...\\N423\r"
+                     "--Duplicate Object\\N471\r"
+                     "--Size and Position...\\N472V\r"
                      "--Fill Color...\\N364\r"
-                     "--Line Color...\\N365V\r"
+                     "--Line Color...\\N365\r"
+                     "--Line Style...\\N473\r"
+                     "--Transparency...\\N474V\r"
                      "--Delete Object\\N309\r"
                      ".\r"), 0);
   InsertMenu(NewMenu(">> Format\\N7\r"
@@ -3152,6 +3475,7 @@ static void InitMenus(void) {
                      "--Effects...\\N413\r"
                      "--Change Case...\\N414\r"
                      "--Clear Formatting\\N415\r"
+                     "--Replace Fonts...\\N475\r"
                      ".\r"), 0);
   InsertMenu(NewMenu(">> Insert\\N4\r"
                      "--Text Box\\N353\r"
@@ -3160,6 +3484,7 @@ static void InitMenus(void) {
                      "--Line\\N352V\r"
                      "--Table\\N308\r"
                      "--Draw Table\\N409V\r"
+                     "--Date and Time...\\N470\r"
                      "--Symbol...\\N410\r"
                      "--Link...\\N411\r"
                      "--Placeholder...\\N412\r"
@@ -3192,6 +3517,8 @@ static void InitMenus(void) {
                      "--Copy\\N252*Cc\r"
                      "--Paste\\N253*Vv\r"
                      "--Paste Special...\\N401\r"
+                     "--Copy Format\\N476\r"
+                     "--Paste Format\\N477\r"
                      "--Clear\\N254\r"
                      "--Select All\\N267V*Aa\r"
                      "--Find...\\N268*Ff\r"
@@ -3226,7 +3553,9 @@ static void HandleMenu(int item) {
   if (mview.open && (item == file_Save || item == file_SaveAs || item == show_Start || item == show_Here || item == slide_Table || item == edit_Special)) { LeaveMaster(); RedrawWindow(); }
   if (sorter && ((item >= ins_Rect && item <= ins_Text) || item == slide_Table || item == ins_Draw || item == ins_Symbol)) { sorter = 0; RedrawWindow(); }
   if (sorter && (item == edit_Find || item == edit_Next || item == edit_Replace)) { sorter = 0; RedrawWindow(); }
-  if (item >= slide_New && item <= slide_DelBox) { if (deck) SlideCommand(item); }
+  /* Apple-D duplicates the selected object; chosen from the Slide menu, Duplicate is the slide's */
+  if (item == slide_Dup && !sorter && SelBox() && (lastEvent.modifiers & 0x0100)) DupObjects();
+  else if (item >= slide_New && item <= slide_DelBox) { if (deck) SlideCommand(item); }
   else if (item >= dsn_Footer && item <= dsn_Notes) Design(item);
   else if (item >= tran_Kind && item <= tran_Kind + GT_MAXKIND) { if (!mview.open) SetTransition(item); else SysBeep(); }
   else if (item >= 251 && item <= 254) Clipboard(item);
@@ -3297,6 +3626,14 @@ static void HandleMenu(int item) {
     case tran_Options: EffectOptions(); break;
     case tran_Timing:  Timing(); break;
     case tran_All:     ApplyToAll(); break;
+    case ins_Date:     DateTime(); break;
+    case arr_Dup:      if (deck) DupObjects(); break;
+    case arr_SizePos:  SizePosition(); break;
+    case arr_Style:    LineStyle(); break;
+    case arr_Alpha:    Transparency(); break;
+    case txt_Replace:  ReplaceFonts(); break;
+    case edit_CopyFmt: CopyFormat(); break;
+    case edit_PasteFmt: PasteFormat(); break;
     case file_Close:   EndShow(); if (MayDiscard()) { CloseEditWindow(); FreeDeck(); } break;
     case file_Quit:    if (MayDiscard()) done = 1; break;
     case apple_About:  message = "GSX-Slides 0.7.1 - part of the GSX Office Suite (MIT)."; ShowDeck(); message = NULL; break;
