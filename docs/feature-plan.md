@@ -43,6 +43,7 @@ The point of the large "out" and "preserved" columns: the Craft apps copy a whol
 | 0.9 | Beta | Pictures in Write and Slides from host-made SHR previews (stretch, if they fit), user guide, release candidates for the 1.0 print work |
 | **1.0** | Print and real hardware | **Printing** through the Print Manager for all three apps, page setup and print area (Grids), page layout. The same tests on a real IIgs with a real printer driver (the only gate that needs hardware) |
 | 1.x (option) | Ribbon | One-row strip of clickable controls for common commands, showing current state. Not part of the 1.0 MVP. See [Ribbon option](#ribbon-option-1x) |
+| 1.x | Interoperability | Exchange files with other platforms from inside GSX: import and export `.txt`, `.csv`, `.docx`, `.xlsx` and `.pptx` on the IIgs, without the Mac converter. Order and size not yet designed; memory and speed not measured. Recorded 2026-12-23 |
 | 1.5 or later | Spelling | Spelling check with a dictionary that fits; thesaurus |
 | 2.0 | Multiple documents | Two documents open at once in separate windows (for example two Slides files). Needs per-document state and a memory budget check on 1.25 MB |
 
