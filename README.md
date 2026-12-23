@@ -6,7 +6,7 @@ A native office suite for the Apple IIgs (65816, GS/OS 6): a word processor, a s
 
 
 https://github.com/user-attachments/assets/1d2a41fa-44d3-4793-8a59-d136fa6ffd25
-
+Using Bernie Unleashed 4.2.0 emulator (www.bernie.gs)
 
 ## Download
 
