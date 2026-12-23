@@ -533,7 +533,7 @@ static void DrawBar(const Rect *vis) {
     MoveTo(bar.h2 - 8 * k - 8, bar.v2 - 4); DrawText((Pointer)tab, k);
   }
   MoveTo(bar.h1 + 40, bar.v2 - 4);
-  if (brushR) { MoveTo(bar.h1 + 40, bar.v2 - 4); DrawText((Pointer)"Format Painter: click a cell, or select and press Return (Esc: stop)", 66); return; }
+  if (brushR) { MoveTo(bar.h1 + 40, bar.v2 - 4); DrawText((Pointer)"Painting: click a cell, or press Return (Esc: stop)", 51); return; }
   if (editing) {
     DrawEntry(bar.h1 + 40, bar.h2 - 4, bar.v2 - 4);
   } else {

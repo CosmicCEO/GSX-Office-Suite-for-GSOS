@@ -56,6 +56,8 @@ static int adjust(const Ed *d, int sheet, Ref *a, Ref *b) {
 static char name[256];
 static gx_u16 neww[GX_MAX_COLS];
 
+static int map[256];     /* new place of each sheet */
+
 /* Rewrites the token stream of one formula in place (it can only stay the same size or shrink). */
 static int rewrite(gx_gcell *c, const Ed *d) {
   gx_rbuf r; gx_wbuf w;
@@ -104,7 +106,7 @@ void gx_grid_move_refs(gx_grid *g, gx_gcell *c, long drow, long dcol) {
 
 /* Deletes (to < 0) or moves a sheet, rewriting every reference that names a sheet. */
 static int reorder(gx_grid *g, gx_u32 from, long to) {
-  static int map[256]; Ed d; gx_u32 s, i, k; gx_sheet *sh;
+  Ed d; gx_u32 s, i, k; gx_sheet *sh;
   if (from >= g->nsheets || to >= (long)g->nsheets || (to < 0 && g->nsheets < 2)) return GX_E_LIMIT;
   for (s = 0; s < 256; s++) {
     k = s;
@@ -332,7 +334,7 @@ int gx_grid_replace_at(gx_grid *g, gx_sheet *sh, gx_u32 row, gx_u16 col, const c
 /* A second sheet with the same cells, sizes, merges, rules and tables (renamed), placed after the one copied. */
 /* As desktop spreadsheets do, what the copy says about the original sheet or its tables comes to mean the copy. */
 static int follow_copy(gx_grid *g, gx_sheet *b, const gx_sheet *a, gx_u32 from) {
-  static int map[256]; Ed d; gx_u32 i, t;
+  Ed d; gx_u32 i, t;
   for (i = 0; i < 256; i++) map[i] = (int)i;
   map[from] = (int)g->nsheets - 1;                           /* b is still last */
   for (i = 0; i < b->ncells; i++) {
