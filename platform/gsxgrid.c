@@ -89,15 +89,16 @@ static int dirty = 0;
 static gx_u32 ancR = 0;               /* the other corner of the selection (selR/selC is the active cell) */
 static gx_u16 ancC = 0;
 static int colX[NCOLS + 1], rowY[NROWS + 1];   /* cell edges in the window, from the sheet's sizes */
-static char clip[CLIP_MAX];           /* what we last put on the Scrap, and where it came from */
-static char clipVal[CLIP_MAX];        /* the same cells as their values, for Paste Values */
+/* The copy buffers are allocated at the first Copy: the first load segment, which holds static data, is full. */
+static char *clip;                     /* what we last put on the Scrap, and where it came from */
+static char *clipVal;                  /* the same cells as their values, for Paste Values */
 static int clipValLen = 0;
 static gx_u32 cur = 0;                /* which sheet is shown */
 static int clipLen = -1;
 static gx_u32 clipR = 0;
 static gx_u16 clipC = 0;
 #define CLIP_XF 512
-static gx_u32 clipXf[CLIP_XF];
+static gx_u32 *clipXf;
 static int clipCols = 0, clipCells = 0;
 static const char *askMsg = "Save changes to this sheet?";
 static const char *askLabel[3] = { "Save", "Don't Save", "Cancel" };
@@ -108,7 +109,7 @@ static char findText[FIND_MAX + 1], gotoText[FIND_MAX + 1], replText[FIND_MAX + 
 static const char *textPrompt; static char *textBuf;
 
 static gx_hist hist;                   /* undo and redo */
-static gx_u32 brush[CLIP_XF];          /* Format Painter: the formats picked up, row by row */
+static gx_u32 *brush;                  /* Format Painter: the formats picked up, row by row */
 static int brushR = 0, brushC = 0;     /* 0: not painting */
 static int showLines = 1, enterDown = 1;    /* File > Options */
 #define NRECENT 8
@@ -754,6 +755,11 @@ static void ClearSelection(void) {
 static int DoCopy(void) {
   gx_u32 r; gx_u16 c; int n = 0;
   if (!grid) return 0;
+  if (!clip) {
+    clip = (char *)malloc(2u * CLIP_MAX); clipXf = (gx_u32 *)malloc(CLIP_XF * sizeof(gx_u32));
+    if (!clip || !clipXf) { free(clip); free(clipXf); clip = NULL; clipXf = NULL; SysBeep(); return 0; }
+    clipVal = clip + CLIP_MAX;
+  }
   clipCols = C2() - C1() + 1; clipCells = 0;
   for (r = R1(); r <= R2(); r++) for (c = C1(); c <= C2(); c++) {
     if (n + ENTRY_MAX + 2 > CLIP_MAX) { SysBeep(); return 0; }
@@ -1975,6 +1981,7 @@ static void FormatPainter(void) {
   if (brushR) { StopPainting(); RedrawAll(); return; }
   rows = (int)(R2() - R1()) + 1; cols = C2() - C1() + 1;
   if ((long)rows * cols > CLIP_XF) { Notice("Select 512 cells or fewer to copy from."); return; }
+  if (!brush && !(brush = (gx_u32 *)malloc(CLIP_XF * sizeof(gx_u32)))) { SysBeep(); return; }
   for (r = 0; r < rows; r++) for (c = 0; c < cols; c++) { const gx_gcell *x = gx_sheet_cell(sheet, R1() + r, (gx_u16)(C1() + c)); brush[n++] = x ? x->xf : 0; }
   brushR = rows; brushC = cols; CheckMItem(1, 615);
   RedrawAll();
@@ -2492,12 +2499,14 @@ static void SetColumnFilter(Block b, int head, gx_u16 col, const gx_crule *add, 
   EnsureSelVisible();
 }
 
-static void FilterColumn(void) {
-  static char val[FILT_VALUES][GX_RULE_TEXT], line[FILT_VALUES][GX_RULE_TEXT + 4], title[40], a[GX_RULE_TEXT], b2[GX_RULE_TEXT];
-  static char off[FILT_VALUES]; static gx_crule rules[FILT_VALUES]; static gx_crule rule;
+/* Allocated while the filter list is open. */
+typedef struct { char val[FILT_VALUES][GX_RULE_TEXT], line[FILT_VALUES][GX_RULE_TEXT + 4], off[FILT_VALUES]; gx_crule rules[FILT_VALUES]; } FiltList;
+
+static void FilterList(FiltList *f) {
+  static char title[40], a[GX_RULE_TEXT], b2[GX_RULE_TEXT];
+  static gx_crule rule;
   static char *op[5] = { "Greater Than...", "Less Than...", "Between...", "Equal To...", "Text Contains..." };
   Block b; const gx_tbl *t; int head = 1, n = 0, i, k, at, full = 0; gx_u32 r, j; gx_u16 col; char text[GX_RULE_TEXT];
-  if (!grid || message) return;
   if (editing) Commit();
   col = selC;
   if (sheet->filt.n && selC >= C1() && selR >= sheet->filt.v[0].r1 && selR <= sheet->filt.v[0].r2) {      /* the list already being filtered */
@@ -2511,25 +2520,25 @@ static void FilterColumn(void) {
   if (col < b.c1 || col > b.c2 || b.r2 < b.r1 + head) { Notice("Put the cursor in a column of a list."); return; }
   for (r = b.r1 + head; r <= b.r2; r++) {                        /* the different values in the column */
     CellValueText(r, col, text);
-    for (i = 0; i < n && !(Holds(val[i], text) && strlen(val[i]) == strlen(text)); i++) ;
+    for (i = 0; i < n && !(Holds(f->val[i], text) && strlen(f->val[i]) == strlen(text)); i++) ;
     if (i < n) continue;
     if (n >= FILT_VALUES) { full = 1; break; }
-    strcpy(val[n++], text);
+    strcpy(f->val[n++], text);
   }
-  memset(off, 0, sizeof off);
+  memset(f->off, 0, sizeof f->off);
   for (j = 0; j < sheet->filt.n; j++) if (sheet->filt.v[j].c1 == col && sheet->filt.v[j].op == GX_OP_NOT)
-    for (i = 0; i < n; i++) if (Holds(val[i], sheet->filt.v[j].a) && strlen(val[i]) == strlen(sheet->filt.v[j].a)) off[i] = 1;
+    for (i = 0; i < n; i++) if (Holds(f->val[i], sheet->filt.v[j].a) && strlen(f->val[i]) == strlen(sheet->filt.v[j].a)) f->off[i] = 1;
   sprintf(title, "Filter column %c%s", 'A' + col, full ? " (first 60 values)" : "");
   at = 0;
   for (;;) {
     pickItem[0] = (char *)"Apply ticks"; pickItem[1] = (char *)"Condition..."; pickItem[2] = (char *)"Show all"; pickItem[3] = (char *)"Tick none";
-    for (i = 0; i < n; i++) { sprintf(line[i], "%c %s", off[i] ? '-' : '+', val[i][0] ? val[i] : "(Blanks)"); pickItem[i + 4] = line[i]; }
+    for (i = 0; i < n; i++) { sprintf(f->line[i], "%c %s", f->off[i] ? '-' : '+', f->val[i][0] ? f->val[i] : "(Blanks)"); pickItem[i + 4] = f->line[i]; }
     pickStart = at;
     k = Pick(title, n + 4);
     if (k < 0) return;
     at = k;
-    if (k >= 4) { off[k - 4] = !off[k - 4]; continue; }
-    if (k == 3) { memset(off, 1, sizeof off); continue; }
+    if (k >= 4) { f->off[k - 4] = !f->off[k - 4]; continue; }
+    if (k == 3) { memset(f->off, 1, sizeof f->off); continue; }
     break;
   }
   memset(&rule, 0, sizeof rule);
@@ -2537,8 +2546,8 @@ static void FilterColumn(void) {
   if (k == 2) { SetColumnFilter(b, head, col, NULL, 0); return; }
   if (k == 0) {
     int m = 0;
-    for (i = 0; i < n; i++) if (off[i]) { rules[m] = rule; rules[m].op = GX_OP_NOT; strcpy(rules[m].a, val[i]); m++; }
-    SetColumnFilter(b, head, col, rules, m);
+    for (i = 0; i < n; i++) if (f->off[i]) { f->rules[m] = rule; f->rules[m].op = GX_OP_NOT; strcpy(f->rules[m].a, f->val[i]); m++; }
+    SetColumnFilter(b, head, col, f->rules, m);
     return;
   }
   for (i = 0; i < 5; i++) pickItem[i] = op[i];
@@ -2550,6 +2559,14 @@ static void FilterColumn(void) {
   if (k != GX_OP_EQ && k != GX_OP_CONTAINS && (!gx_grid_reads_as_number(a) || (k == GX_OP_BETWEEN && !gx_grid_reads_as_number(b2)))) { Notice("That needs a number, amount, date or time."); return; }
   rule.op = (gx_u8)k; strcpy(rule.a, a); strcpy(rule.b, b2);
   SetColumnFilter(b, head, col, &rule, 1);
+}
+
+static void FilterColumn(void) {
+  FiltList *f;
+  if (!grid || message) return;
+  if (!(f = (FiltList *)malloc(sizeof(FiltList)))) { Notice("Out of memory."); return; }
+  FilterList(f);
+  free(f);
 }
 
 static void ClearFilter(void) {
