@@ -1,0 +1,791 @@
+GSXT	1
+family	grid
+S	Assumptions
+W	0	1900
+W	1	700
+W	2	700
+W	3	700
+V	A1	Planning assumptions (change the figures here)
+M	A1:D1
+V	A3	Input
+V	B3	Cautious
+V	C3	Base
+V	D3	Strong
+V	A4	Orchard farms in reach
+V	B4	1800
+F	B4	#,##0
+V	C4	2600
+F	C4	#,##0
+V	D4	3400
+F	D4	#,##0
+V	A5	Share won at peak
+V	B5	0.06
+F	B5	0.0%
+V	C5	0.12
+F	C5	0.0%
+V	D5	0.2
+F	D5	0.0%
+V	A6	Robots per farm
+V	B6	2
+F	B6	#,##0
+V	C6	3
+F	C6	#,##0
+V	D6	4
+F	D6	#,##0
+V	A7	Yearly lease per robot
+V	B7	14000
+F	B7	$#,##0
+V	C7	18000
+F	C7	$#,##0
+V	D7	21000
+F	D7	$#,##0
+V	A8	Discount and channel share
+V	B8	0.2
+F	B8	0.0%
+V	C8	0.15
+F	C8	0.0%
+V	D8	0.12
+F	D8	0.0%
+V	A9	Build cost per robot
+V	B9	46000
+F	B9	$#,##0
+V	C9	39000
+F	C9	$#,##0
+V	D9	34000
+F	D9	$#,##0
+V	A10	Robot life, years
+V	B10	5
+F	B10	#,##0
+V	C10	6
+F	C10	#,##0
+V	D10	7
+F	D10	#,##0
+V	A11	Service cost per robot-year
+V	B11	3200
+F	B11	$#,##0
+V	C11	2700
+F	C11	$#,##0
+V	D11	2300
+F	D11	$#,##0
+V	A12	Operating cost, share of sales
+V	B12	0.38
+F	B12	0.0%
+V	C12	0.3
+F	C12	0.0%
+V	D12	0.26
+F	D12	0.0%
+V	A13	Tax rate
+V	B13	0.24
+F	B13	0.0%
+V	C13	0.24
+F	C13	0.0%
+V	D13	0.24
+F	D13	0.0%
+V	A14	Discount rate
+V	B14	0.18
+F	B14	0.0%
+V	C14	0.15
+F	C14	0.0%
+V	D14	0.13
+F	D14	0.0%
+V	A15	First sales year
+V	B15	2031
+F	B15	0
+V	C15	2030
+F	C15	0
+V	D15	2029
+F	D15	0
+V	A17	Chance of passing each gate
+V	A18	Field prototype
+V	B18	0.7
+F	B18	0.0%
+V	C18	0.8
+F	C18	0.0%
+V	D18	0.9
+F	D18	0.0%
+V	A19	Two-season pilot
+V	B19	0.5
+F	B19	0.0%
+V	C19	0.65
+F	C19	0.0%
+V	D19	0.75
+F	D19	0.0%
+V	A20	Production line
+V	B20	0.7
+F	B20	0.0%
+V	C20	0.8
+F	C20	0.0%
+V	D20	0.85
+F	D20	0.0%
+V	A21	Cumulative
+V	B21	=PRODUCT(B18:B20)
+F	B21	0.0%
+V	C21	=PRODUCT(C18:C20)
+F	C21	0.0%
+V	D21	=PRODUCT(D18:D20)
+F	D21	0.0%
+S	Scenarios
+W	0	1900
+W	1	700
+W	2	700
+W	3	700
+V	A1	Peak-year scenarios
+M	A1:D1
+V	A3	Line
+V	B3	Cautious
+V	C3	Base
+V	D3	Strong
+V	A4	Net lease per robot-year
+V	B4	=Assumptions!B7*(1-Assumptions!B8)
+F	B4	$#,##0
+V	C4	=Assumptions!C7*(1-Assumptions!C8)
+F	C4	$#,##0
+V	D4	=Assumptions!D7*(1-Assumptions!D8)
+F	D4	$#,##0
+V	A5	Robots working at peak
+V	B5	=ROUND(Assumptions!B4*Assumptions!B5*Assumptions!B6,0)
+F	B5	#,##0
+V	C5	=ROUND(Assumptions!C4*Assumptions!C5*Assumptions!C6,0)
+F	C5	#,##0
+V	D5	=ROUND(Assumptions!D4*Assumptions!D5*Assumptions!D6,0)
+F	D5	#,##0
+V	A6	Peak yearly revenue ($M)
+V	B6	=B4*B5/1000000
+F	B6	$#,##0.0
+V	C6	=C4*C5/1000000
+F	C6	$#,##0.0
+V	D6	=D4*D5/1000000
+F	D6	$#,##0.0
+V	A7	Cost per robot-year
+V	B7	=Assumptions!B9/Assumptions!B10+Assumptions!B11
+F	B7	$#,##0
+V	C7	=Assumptions!C9/Assumptions!C10+Assumptions!C11
+F	C7	$#,##0
+V	D7	=Assumptions!D9/Assumptions!D10+Assumptions!D11
+F	D7	$#,##0
+V	A8	Gross margin
+V	B8	=(B4-B7)/B4
+F	B8	0.0%
+V	C8	=(C4-C7)/C4
+F	C8	0.0%
+V	D8	=(D4-D7)/D4
+F	D8	0.0%
+V	A9	Peak pre-tax profit ($M)
+V	B9	=B6*(1-Assumptions!B12)-B5*B7/1000000
+F	B9	$#,##0.0
+V	C9	=C6*(1-Assumptions!C12)-C5*C7/1000000
+F	C9	$#,##0.0
+V	D9	=D6*(1-Assumptions!D12)-D5*D7/1000000
+F	D9	$#,##0.0
+V	A10	Payback on one robot, years
+V	B10	=Assumptions!B9/(B4-Assumptions!B11)
+F	B10	0.0
+V	C10	=Assumptions!C9/(C4-Assumptions!C11)
+F	C10	0.0
+V	D10	=Assumptions!D9/(D4-Assumptions!D11)
+F	D10	0.0
+R	B8:D8	1		$0FF0	0.35		0.35	
+S	Market
+W	0	2200
+W	1	800
+W	2	800
+V	A1	Market funnel
+M	A1:C1
+V	A3	Layer
+V	B3	Farms
+V	C3	Share of prior
+V	A4	Tree-fruit farms
+V	B4	42000
+F	B4	#,##0
+V	A5	Over 40 hectares
+V	B5	11000
+F	B5	#,##0
+V	C5	=B5/B4
+F	C5	0.0%
+V	A6	Trellised rows a robot can follow
+V	B6	5200
+F	B6	#,##0
+V	C6	=B6/B5
+F	C6	0.0%
+V	A7	Short of seasonal labor
+V	B7	3400
+F	B7	#,##0
+V	C7	=B7/B6
+F	C7	0.0%
+V	A8	Able to lease equipment
+V	B8	2600
+F	B8	#,##0
+V	C8	=B8/B7
+F	C8	0.0%
+S	CashFlow
+W	0	600
+W	1	800
+W	2	800
+W	3	800
+W	4	800
+W	5	800
+W	6	800
+W	7	800
+V	A1	Annual cash flow by scenario, $ millions
+M	A1:H1
+V	A3	Year
+V	B3	C sales
+V	C3	B sales
+V	D3	S sales
+V	E3	Develop
+V	F3	C cash
+V	G3	B cash
+V	H3	S cash
+V	A4	=2027
+F	A4	0
+V	B4	=IF(A4<Assumptions!B15,0,Scenarios!B6*CHOOSE(MIN(5,A4-Assumptions!B15+1),0.15,0.35,0.6,0.85,1))
+F	B4	$#,##0.0
+V	C4	=IF(A4<Assumptions!C15,0,Scenarios!C6*CHOOSE(MIN(5,A4-Assumptions!C15+1),0.15,0.35,0.6,0.85,1))
+F	C4	$#,##0.0
+V	D4	=IF(A4<Assumptions!D15,0,Scenarios!D6*CHOOSE(MIN(5,A4-Assumptions!D15+1),0.15,0.35,0.6,0.85,1))
+F	D4	$#,##0.0
+V	E4	2
+F	E4	$#,##0.0
+V	F4	=IF((B4*(1-Assumptions!B12-(1-Scenarios!B8))-E4)>0,(B4*(1-Assumptions!B12-(1-Scenarios!B8))-E4)*(1-Assumptions!B13),(B4*(1-Assumptions!B12-(1-Scenarios!B8))-E4))
+F	F4	$#,##0.0
+V	G4	=IF((C4*(1-Assumptions!C12-(1-Scenarios!C8))-E4)>0,(C4*(1-Assumptions!C12-(1-Scenarios!C8))-E4)*(1-Assumptions!C13),(C4*(1-Assumptions!C12-(1-Scenarios!C8))-E4))
+F	G4	$#,##0.0
+V	H4	=IF((D4*(1-Assumptions!D12-(1-Scenarios!D8))-E4)>0,(D4*(1-Assumptions!D12-(1-Scenarios!D8))-E4)*(1-Assumptions!D13),(D4*(1-Assumptions!D12-(1-Scenarios!D8))-E4))
+F	H4	$#,##0.0
+V	A5	=2028
+F	A5	0
+V	B5	=IF(A5<Assumptions!B15,0,Scenarios!B6*CHOOSE(MIN(5,A5-Assumptions!B15+1),0.15,0.35,0.6,0.85,1))
+F	B5	$#,##0.0
+V	C5	=IF(A5<Assumptions!C15,0,Scenarios!C6*CHOOSE(MIN(5,A5-Assumptions!C15+1),0.15,0.35,0.6,0.85,1))
+F	C5	$#,##0.0
+V	D5	=IF(A5<Assumptions!D15,0,Scenarios!D6*CHOOSE(MIN(5,A5-Assumptions!D15+1),0.15,0.35,0.6,0.85,1))
+F	D5	$#,##0.0
+V	E5	4
+F	E5	$#,##0.0
+V	F5	=IF((B5*(1-Assumptions!B12-(1-Scenarios!B8))-E5)>0,(B5*(1-Assumptions!B12-(1-Scenarios!B8))-E5)*(1-Assumptions!B13),(B5*(1-Assumptions!B12-(1-Scenarios!B8))-E5))
+F	F5	$#,##0.0
+V	G5	=IF((C5*(1-Assumptions!C12-(1-Scenarios!C8))-E5)>0,(C5*(1-Assumptions!C12-(1-Scenarios!C8))-E5)*(1-Assumptions!C13),(C5*(1-Assumptions!C12-(1-Scenarios!C8))-E5))
+F	G5	$#,##0.0
+V	H5	=IF((D5*(1-Assumptions!D12-(1-Scenarios!D8))-E5)>0,(D5*(1-Assumptions!D12-(1-Scenarios!D8))-E5)*(1-Assumptions!D13),(D5*(1-Assumptions!D12-(1-Scenarios!D8))-E5))
+F	H5	$#,##0.0
+V	A6	=2029
+F	A6	0
+V	B6	=IF(A6<Assumptions!B15,0,Scenarios!B6*CHOOSE(MIN(5,A6-Assumptions!B15+1),0.15,0.35,0.6,0.85,1))
+F	B6	$#,##0.0
+V	C6	=IF(A6<Assumptions!C15,0,Scenarios!C6*CHOOSE(MIN(5,A6-Assumptions!C15+1),0.15,0.35,0.6,0.85,1))
+F	C6	$#,##0.0
+V	D6	=IF(A6<Assumptions!D15,0,Scenarios!D6*CHOOSE(MIN(5,A6-Assumptions!D15+1),0.15,0.35,0.6,0.85,1))
+F	D6	$#,##0.0
+V	E6	7
+F	E6	$#,##0.0
+V	F6	=IF((B6*(1-Assumptions!B12-(1-Scenarios!B8))-E6)>0,(B6*(1-Assumptions!B12-(1-Scenarios!B8))-E6)*(1-Assumptions!B13),(B6*(1-Assumptions!B12-(1-Scenarios!B8))-E6))
+F	F6	$#,##0.0
+V	G6	=IF((C6*(1-Assumptions!C12-(1-Scenarios!C8))-E6)>0,(C6*(1-Assumptions!C12-(1-Scenarios!C8))-E6)*(1-Assumptions!C13),(C6*(1-Assumptions!C12-(1-Scenarios!C8))-E6))
+F	G6	$#,##0.0
+V	H6	=IF((D6*(1-Assumptions!D12-(1-Scenarios!D8))-E6)>0,(D6*(1-Assumptions!D12-(1-Scenarios!D8))-E6)*(1-Assumptions!D13),(D6*(1-Assumptions!D12-(1-Scenarios!D8))-E6))
+F	H6	$#,##0.0
+V	A7	=2030
+F	A7	0
+V	B7	=IF(A7<Assumptions!B15,0,Scenarios!B6*CHOOSE(MIN(5,A7-Assumptions!B15+1),0.15,0.35,0.6,0.85,1))
+F	B7	$#,##0.0
+V	C7	=IF(A7<Assumptions!C15,0,Scenarios!C6*CHOOSE(MIN(5,A7-Assumptions!C15+1),0.15,0.35,0.6,0.85,1))
+F	C7	$#,##0.0
+V	D7	=IF(A7<Assumptions!D15,0,Scenarios!D6*CHOOSE(MIN(5,A7-Assumptions!D15+1),0.15,0.35,0.6,0.85,1))
+F	D7	$#,##0.0
+V	E7	9
+F	E7	$#,##0.0
+V	F7	=IF((B7*(1-Assumptions!B12-(1-Scenarios!B8))-E7)>0,(B7*(1-Assumptions!B12-(1-Scenarios!B8))-E7)*(1-Assumptions!B13),(B7*(1-Assumptions!B12-(1-Scenarios!B8))-E7))
+F	F7	$#,##0.0
+V	G7	=IF((C7*(1-Assumptions!C12-(1-Scenarios!C8))-E7)>0,(C7*(1-Assumptions!C12-(1-Scenarios!C8))-E7)*(1-Assumptions!C13),(C7*(1-Assumptions!C12-(1-Scenarios!C8))-E7))
+F	G7	$#,##0.0
+V	H7	=IF((D7*(1-Assumptions!D12-(1-Scenarios!D8))-E7)>0,(D7*(1-Assumptions!D12-(1-Scenarios!D8))-E7)*(1-Assumptions!D13),(D7*(1-Assumptions!D12-(1-Scenarios!D8))-E7))
+F	H7	$#,##0.0
+V	A8	=2031
+F	A8	0
+V	B8	=IF(A8<Assumptions!B15,0,Scenarios!B6*CHOOSE(MIN(5,A8-Assumptions!B15+1),0.15,0.35,0.6,0.85,1))
+F	B8	$#,##0.0
+V	C8	=IF(A8<Assumptions!C15,0,Scenarios!C6*CHOOSE(MIN(5,A8-Assumptions!C15+1),0.15,0.35,0.6,0.85,1))
+F	C8	$#,##0.0
+V	D8	=IF(A8<Assumptions!D15,0,Scenarios!D6*CHOOSE(MIN(5,A8-Assumptions!D15+1),0.15,0.35,0.6,0.85,1))
+F	D8	$#,##0.0
+V	E8	6
+F	E8	$#,##0.0
+V	F8	=IF((B8*(1-Assumptions!B12-(1-Scenarios!B8))-E8)>0,(B8*(1-Assumptions!B12-(1-Scenarios!B8))-E8)*(1-Assumptions!B13),(B8*(1-Assumptions!B12-(1-Scenarios!B8))-E8))
+F	F8	$#,##0.0
+V	G8	=IF((C8*(1-Assumptions!C12-(1-Scenarios!C8))-E8)>0,(C8*(1-Assumptions!C12-(1-Scenarios!C8))-E8)*(1-Assumptions!C13),(C8*(1-Assumptions!C12-(1-Scenarios!C8))-E8))
+F	G8	$#,##0.0
+V	H8	=IF((D8*(1-Assumptions!D12-(1-Scenarios!D8))-E8)>0,(D8*(1-Assumptions!D12-(1-Scenarios!D8))-E8)*(1-Assumptions!D13),(D8*(1-Assumptions!D12-(1-Scenarios!D8))-E8))
+F	H8	$#,##0.0
+V	A9	=2032
+F	A9	0
+V	B9	=IF(A9<Assumptions!B15,0,Scenarios!B6*CHOOSE(MIN(5,A9-Assumptions!B15+1),0.15,0.35,0.6,0.85,1))
+F	B9	$#,##0.0
+V	C9	=IF(A9<Assumptions!C15,0,Scenarios!C6*CHOOSE(MIN(5,A9-Assumptions!C15+1),0.15,0.35,0.6,0.85,1))
+F	C9	$#,##0.0
+V	D9	=IF(A9<Assumptions!D15,0,Scenarios!D6*CHOOSE(MIN(5,A9-Assumptions!D15+1),0.15,0.35,0.6,0.85,1))
+F	D9	$#,##0.0
+V	E9	4
+F	E9	$#,##0.0
+V	F9	=IF((B9*(1-Assumptions!B12-(1-Scenarios!B8))-E9)>0,(B9*(1-Assumptions!B12-(1-Scenarios!B8))-E9)*(1-Assumptions!B13),(B9*(1-Assumptions!B12-(1-Scenarios!B8))-E9))
+F	F9	$#,##0.0
+V	G9	=IF((C9*(1-Assumptions!C12-(1-Scenarios!C8))-E9)>0,(C9*(1-Assumptions!C12-(1-Scenarios!C8))-E9)*(1-Assumptions!C13),(C9*(1-Assumptions!C12-(1-Scenarios!C8))-E9))
+F	G9	$#,##0.0
+V	H9	=IF((D9*(1-Assumptions!D12-(1-Scenarios!D8))-E9)>0,(D9*(1-Assumptions!D12-(1-Scenarios!D8))-E9)*(1-Assumptions!D13),(D9*(1-Assumptions!D12-(1-Scenarios!D8))-E9))
+F	H9	$#,##0.0
+V	A10	=2033
+F	A10	0
+V	B10	=IF(A10<Assumptions!B15,0,Scenarios!B6*CHOOSE(MIN(5,A10-Assumptions!B15+1),0.15,0.35,0.6,0.85,1))
+F	B10	$#,##0.0
+V	C10	=IF(A10<Assumptions!C15,0,Scenarios!C6*CHOOSE(MIN(5,A10-Assumptions!C15+1),0.15,0.35,0.6,0.85,1))
+F	C10	$#,##0.0
+V	D10	=IF(A10<Assumptions!D15,0,Scenarios!D6*CHOOSE(MIN(5,A10-Assumptions!D15+1),0.15,0.35,0.6,0.85,1))
+F	D10	$#,##0.0
+V	E10	0
+F	E10	$#,##0.0
+V	F10	=IF((B10*(1-Assumptions!B12-(1-Scenarios!B8))-E10)>0,(B10*(1-Assumptions!B12-(1-Scenarios!B8))-E10)*(1-Assumptions!B13),(B10*(1-Assumptions!B12-(1-Scenarios!B8))-E10))
+F	F10	$#,##0.0
+V	G10	=IF((C10*(1-Assumptions!C12-(1-Scenarios!C8))-E10)>0,(C10*(1-Assumptions!C12-(1-Scenarios!C8))-E10)*(1-Assumptions!C13),(C10*(1-Assumptions!C12-(1-Scenarios!C8))-E10))
+F	G10	$#,##0.0
+V	H10	=IF((D10*(1-Assumptions!D12-(1-Scenarios!D8))-E10)>0,(D10*(1-Assumptions!D12-(1-Scenarios!D8))-E10)*(1-Assumptions!D13),(D10*(1-Assumptions!D12-(1-Scenarios!D8))-E10))
+F	H10	$#,##0.0
+V	A11	=2034
+F	A11	0
+V	B11	=IF(A11<Assumptions!B15,0,Scenarios!B6*CHOOSE(MIN(5,A11-Assumptions!B15+1),0.15,0.35,0.6,0.85,1))
+F	B11	$#,##0.0
+V	C11	=IF(A11<Assumptions!C15,0,Scenarios!C6*CHOOSE(MIN(5,A11-Assumptions!C15+1),0.15,0.35,0.6,0.85,1))
+F	C11	$#,##0.0
+V	D11	=IF(A11<Assumptions!D15,0,Scenarios!D6*CHOOSE(MIN(5,A11-Assumptions!D15+1),0.15,0.35,0.6,0.85,1))
+F	D11	$#,##0.0
+V	E11	0
+F	E11	$#,##0.0
+V	F11	=IF((B11*(1-Assumptions!B12-(1-Scenarios!B8))-E11)>0,(B11*(1-Assumptions!B12-(1-Scenarios!B8))-E11)*(1-Assumptions!B13),(B11*(1-Assumptions!B12-(1-Scenarios!B8))-E11))
+F	F11	$#,##0.0
+V	G11	=IF((C11*(1-Assumptions!C12-(1-Scenarios!C8))-E11)>0,(C11*(1-Assumptions!C12-(1-Scenarios!C8))-E11)*(1-Assumptions!C13),(C11*(1-Assumptions!C12-(1-Scenarios!C8))-E11))
+F	G11	$#,##0.0
+V	H11	=IF((D11*(1-Assumptions!D12-(1-Scenarios!D8))-E11)>0,(D11*(1-Assumptions!D12-(1-Scenarios!D8))-E11)*(1-Assumptions!D13),(D11*(1-Assumptions!D12-(1-Scenarios!D8))-E11))
+F	H11	$#,##0.0
+V	A12	=2035
+F	A12	0
+V	B12	=IF(A12<Assumptions!B15,0,Scenarios!B6*CHOOSE(MIN(5,A12-Assumptions!B15+1),0.15,0.35,0.6,0.85,1))
+F	B12	$#,##0.0
+V	C12	=IF(A12<Assumptions!C15,0,Scenarios!C6*CHOOSE(MIN(5,A12-Assumptions!C15+1),0.15,0.35,0.6,0.85,1))
+F	C12	$#,##0.0
+V	D12	=IF(A12<Assumptions!D15,0,Scenarios!D6*CHOOSE(MIN(5,A12-Assumptions!D15+1),0.15,0.35,0.6,0.85,1))
+F	D12	$#,##0.0
+V	E12	0
+F	E12	$#,##0.0
+V	F12	=IF((B12*(1-Assumptions!B12-(1-Scenarios!B8))-E12)>0,(B12*(1-Assumptions!B12-(1-Scenarios!B8))-E12)*(1-Assumptions!B13),(B12*(1-Assumptions!B12-(1-Scenarios!B8))-E12))
+F	F12	$#,##0.0
+V	G12	=IF((C12*(1-Assumptions!C12-(1-Scenarios!C8))-E12)>0,(C12*(1-Assumptions!C12-(1-Scenarios!C8))-E12)*(1-Assumptions!C13),(C12*(1-Assumptions!C12-(1-Scenarios!C8))-E12))
+F	G12	$#,##0.0
+V	H12	=IF((D12*(1-Assumptions!D12-(1-Scenarios!D8))-E12)>0,(D12*(1-Assumptions!D12-(1-Scenarios!D8))-E12)*(1-Assumptions!D13),(D12*(1-Assumptions!D12-(1-Scenarios!D8))-E12))
+F	H12	$#,##0.0
+V	A13	=2036
+F	A13	0
+V	B13	=IF(A13<Assumptions!B15,0,Scenarios!B6*CHOOSE(MIN(5,A13-Assumptions!B15+1),0.15,0.35,0.6,0.85,1))
+F	B13	$#,##0.0
+V	C13	=IF(A13<Assumptions!C15,0,Scenarios!C6*CHOOSE(MIN(5,A13-Assumptions!C15+1),0.15,0.35,0.6,0.85,1))
+F	C13	$#,##0.0
+V	D13	=IF(A13<Assumptions!D15,0,Scenarios!D6*CHOOSE(MIN(5,A13-Assumptions!D15+1),0.15,0.35,0.6,0.85,1))
+F	D13	$#,##0.0
+V	E13	0
+F	E13	$#,##0.0
+V	F13	=IF((B13*(1-Assumptions!B12-(1-Scenarios!B8))-E13)>0,(B13*(1-Assumptions!B12-(1-Scenarios!B8))-E13)*(1-Assumptions!B13),(B13*(1-Assumptions!B12-(1-Scenarios!B8))-E13))
+F	F13	$#,##0.0
+V	G13	=IF((C13*(1-Assumptions!C12-(1-Scenarios!C8))-E13)>0,(C13*(1-Assumptions!C12-(1-Scenarios!C8))-E13)*(1-Assumptions!C13),(C13*(1-Assumptions!C12-(1-Scenarios!C8))-E13))
+F	G13	$#,##0.0
+V	H13	=IF((D13*(1-Assumptions!D12-(1-Scenarios!D8))-E13)>0,(D13*(1-Assumptions!D12-(1-Scenarios!D8))-E13)*(1-Assumptions!D13),(D13*(1-Assumptions!D12-(1-Scenarios!D8))-E13))
+F	H13	$#,##0.0
+V	A14	=2037
+F	A14	0
+V	B14	=IF(A14<Assumptions!B15,0,Scenarios!B6*CHOOSE(MIN(5,A14-Assumptions!B15+1),0.15,0.35,0.6,0.85,1))
+F	B14	$#,##0.0
+V	C14	=IF(A14<Assumptions!C15,0,Scenarios!C6*CHOOSE(MIN(5,A14-Assumptions!C15+1),0.15,0.35,0.6,0.85,1))
+F	C14	$#,##0.0
+V	D14	=IF(A14<Assumptions!D15,0,Scenarios!D6*CHOOSE(MIN(5,A14-Assumptions!D15+1),0.15,0.35,0.6,0.85,1))
+F	D14	$#,##0.0
+V	E14	0
+F	E14	$#,##0.0
+V	F14	=IF((B14*(1-Assumptions!B12-(1-Scenarios!B8))-E14)>0,(B14*(1-Assumptions!B12-(1-Scenarios!B8))-E14)*(1-Assumptions!B13),(B14*(1-Assumptions!B12-(1-Scenarios!B8))-E14))
+F	F14	$#,##0.0
+V	G14	=IF((C14*(1-Assumptions!C12-(1-Scenarios!C8))-E14)>0,(C14*(1-Assumptions!C12-(1-Scenarios!C8))-E14)*(1-Assumptions!C13),(C14*(1-Assumptions!C12-(1-Scenarios!C8))-E14))
+F	G14	$#,##0.0
+V	H14	=IF((D14*(1-Assumptions!D12-(1-Scenarios!D8))-E14)>0,(D14*(1-Assumptions!D12-(1-Scenarios!D8))-E14)*(1-Assumptions!D13),(D14*(1-Assumptions!D12-(1-Scenarios!D8))-E14))
+F	H14	$#,##0.0
+V	A15	=2038
+F	A15	0
+V	B15	=IF(A15<Assumptions!B15,0,Scenarios!B6*CHOOSE(MIN(5,A15-Assumptions!B15+1),0.15,0.35,0.6,0.85,1))
+F	B15	$#,##0.0
+V	C15	=IF(A15<Assumptions!C15,0,Scenarios!C6*CHOOSE(MIN(5,A15-Assumptions!C15+1),0.15,0.35,0.6,0.85,1))
+F	C15	$#,##0.0
+V	D15	=IF(A15<Assumptions!D15,0,Scenarios!D6*CHOOSE(MIN(5,A15-Assumptions!D15+1),0.15,0.35,0.6,0.85,1))
+F	D15	$#,##0.0
+V	E15	0
+F	E15	$#,##0.0
+V	F15	=IF((B15*(1-Assumptions!B12-(1-Scenarios!B8))-E15)>0,(B15*(1-Assumptions!B12-(1-Scenarios!B8))-E15)*(1-Assumptions!B13),(B15*(1-Assumptions!B12-(1-Scenarios!B8))-E15))
+F	F15	$#,##0.0
+V	G15	=IF((C15*(1-Assumptions!C12-(1-Scenarios!C8))-E15)>0,(C15*(1-Assumptions!C12-(1-Scenarios!C8))-E15)*(1-Assumptions!C13),(C15*(1-Assumptions!C12-(1-Scenarios!C8))-E15))
+F	G15	$#,##0.0
+V	H15	=IF((D15*(1-Assumptions!D12-(1-Scenarios!D8))-E15)>0,(D15*(1-Assumptions!D12-(1-Scenarios!D8))-E15)*(1-Assumptions!D13),(D15*(1-Assumptions!D12-(1-Scenarios!D8))-E15))
+F	H15	$#,##0.0
+V	A16	=2039
+F	A16	0
+V	B16	=IF(A16<Assumptions!B15,0,Scenarios!B6*CHOOSE(MIN(5,A16-Assumptions!B15+1),0.15,0.35,0.6,0.85,1))
+F	B16	$#,##0.0
+V	C16	=IF(A16<Assumptions!C15,0,Scenarios!C6*CHOOSE(MIN(5,A16-Assumptions!C15+1),0.15,0.35,0.6,0.85,1))
+F	C16	$#,##0.0
+V	D16	=IF(A16<Assumptions!D15,0,Scenarios!D6*CHOOSE(MIN(5,A16-Assumptions!D15+1),0.15,0.35,0.6,0.85,1))
+F	D16	$#,##0.0
+V	E16	0
+F	E16	$#,##0.0
+V	F16	=IF((B16*(1-Assumptions!B12-(1-Scenarios!B8))-E16)>0,(B16*(1-Assumptions!B12-(1-Scenarios!B8))-E16)*(1-Assumptions!B13),(B16*(1-Assumptions!B12-(1-Scenarios!B8))-E16))
+F	F16	$#,##0.0
+V	G16	=IF((C16*(1-Assumptions!C12-(1-Scenarios!C8))-E16)>0,(C16*(1-Assumptions!C12-(1-Scenarios!C8))-E16)*(1-Assumptions!C13),(C16*(1-Assumptions!C12-(1-Scenarios!C8))-E16))
+F	G16	$#,##0.0
+V	H16	=IF((D16*(1-Assumptions!D12-(1-Scenarios!D8))-E16)>0,(D16*(1-Assumptions!D12-(1-Scenarios!D8))-E16)*(1-Assumptions!D13),(D16*(1-Assumptions!D12-(1-Scenarios!D8))-E16))
+F	H16	$#,##0.0
+V	A17	=2040
+F	A17	0
+V	B17	=IF(A17<Assumptions!B15,0,Scenarios!B6*CHOOSE(MIN(5,A17-Assumptions!B15+1),0.15,0.35,0.6,0.85,1))
+F	B17	$#,##0.0
+V	C17	=IF(A17<Assumptions!C15,0,Scenarios!C6*CHOOSE(MIN(5,A17-Assumptions!C15+1),0.15,0.35,0.6,0.85,1))
+F	C17	$#,##0.0
+V	D17	=IF(A17<Assumptions!D15,0,Scenarios!D6*CHOOSE(MIN(5,A17-Assumptions!D15+1),0.15,0.35,0.6,0.85,1))
+F	D17	$#,##0.0
+V	E17	0
+F	E17	$#,##0.0
+V	F17	=IF((B17*(1-Assumptions!B12-(1-Scenarios!B8))-E17)>0,(B17*(1-Assumptions!B12-(1-Scenarios!B8))-E17)*(1-Assumptions!B13),(B17*(1-Assumptions!B12-(1-Scenarios!B8))-E17))
+F	F17	$#,##0.0
+V	G17	=IF((C17*(1-Assumptions!C12-(1-Scenarios!C8))-E17)>0,(C17*(1-Assumptions!C12-(1-Scenarios!C8))-E17)*(1-Assumptions!C13),(C17*(1-Assumptions!C12-(1-Scenarios!C8))-E17))
+F	G17	$#,##0.0
+V	H17	=IF((D17*(1-Assumptions!D12-(1-Scenarios!D8))-E17)>0,(D17*(1-Assumptions!D12-(1-Scenarios!D8))-E17)*(1-Assumptions!D13),(D17*(1-Assumptions!D12-(1-Scenarios!D8))-E17))
+F	H17	$#,##0.0
+V	A18	=2041
+F	A18	0
+V	B18	=IF(A18<Assumptions!B15,0,Scenarios!B6*CHOOSE(MIN(5,A18-Assumptions!B15+1),0.15,0.35,0.6,0.85,1))
+F	B18	$#,##0.0
+V	C18	=IF(A18<Assumptions!C15,0,Scenarios!C6*CHOOSE(MIN(5,A18-Assumptions!C15+1),0.15,0.35,0.6,0.85,1))
+F	C18	$#,##0.0
+V	D18	=IF(A18<Assumptions!D15,0,Scenarios!D6*CHOOSE(MIN(5,A18-Assumptions!D15+1),0.15,0.35,0.6,0.85,1))
+F	D18	$#,##0.0
+V	E18	0
+F	E18	$#,##0.0
+V	F18	=IF((B18*(1-Assumptions!B12-(1-Scenarios!B8))-E18)>0,(B18*(1-Assumptions!B12-(1-Scenarios!B8))-E18)*(1-Assumptions!B13),(B18*(1-Assumptions!B12-(1-Scenarios!B8))-E18))
+F	F18	$#,##0.0
+V	G18	=IF((C18*(1-Assumptions!C12-(1-Scenarios!C8))-E18)>0,(C18*(1-Assumptions!C12-(1-Scenarios!C8))-E18)*(1-Assumptions!C13),(C18*(1-Assumptions!C12-(1-Scenarios!C8))-E18))
+F	G18	$#,##0.0
+V	H18	=IF((D18*(1-Assumptions!D12-(1-Scenarios!D8))-E18)>0,(D18*(1-Assumptions!D12-(1-Scenarios!D8))-E18)*(1-Assumptions!D13),(D18*(1-Assumptions!D12-(1-Scenarios!D8))-E18))
+F	H18	$#,##0.0
+R	F4:H18	1	$0D00		0		0	
+V	A19	Total
+V	B19	=SUM(B4:B18)
+F	B19	$#,##0.0
+V	C19	=SUM(C4:C18)
+F	C19	$#,##0.0
+V	D19	=SUM(D4:D18)
+F	D19	$#,##0.0
+V	E19	=SUM(E4:E18)
+F	E19	$#,##0.0
+V	F19	=SUM(F4:F18)
+F	F19	$#,##0.0
+V	G19	=SUM(G4:G18)
+F	G19	$#,##0.0
+V	H19	=SUM(H4:H18)
+F	H19	$#,##0.0
+V	A21	NPV
+V	B21	=NPV(Assumptions!B14,F4:F18)
+F	B21	$#,##0.0
+V	C21	=NPV(Assumptions!C14,G4:G18)
+F	C21	$#,##0.0
+V	D21	=NPV(Assumptions!D14,H4:H18)
+F	D21	$#,##0.0
+V	A22	rNPV
+V	B22	=B21*Assumptions!B21-NPV(Assumptions!B14,E4:E18)*(1-Assumptions!B21)*0.4
+F	B22	$#,##0.0
+V	C22	=C21*Assumptions!C21-NPV(Assumptions!C14,E4:E18)*(1-Assumptions!C21)*0.4
+F	C22	$#,##0.0
+V	D22	=D21*Assumptions!D21-NPV(Assumptions!D14,E4:E18)*(1-Assumptions!D21)*0.4
+F	D22	$#,##0.0
+S	Sensitivity
+W	0	1500
+W	1	800
+W	2	800
+W	3	800
+W	4	800
+W	5	800
+V	A1	Base case peak revenue ($M): lease against robots
+M	A1:F1
+V	A3	Lease / robots
+V	B3	300
+F	B3	#,##0
+V	C3	600
+F	C3	#,##0
+V	D3	900
+F	D3	#,##0
+V	E3	1400
+F	E3	#,##0
+V	F3	2000
+F	F3	#,##0
+V	A4	12000
+F	A4	$#,##0
+V	B4	=$A4*(1-Assumptions!$C$8)*B$3/1000000
+F	B4	$#,##0.0
+V	C4	=$A4*(1-Assumptions!$C$8)*C$3/1000000
+F	C4	$#,##0.0
+V	D4	=$A4*(1-Assumptions!$C$8)*D$3/1000000
+F	D4	$#,##0.0
+V	E4	=$A4*(1-Assumptions!$C$8)*E$3/1000000
+F	E4	$#,##0.0
+V	F4	=$A4*(1-Assumptions!$C$8)*F$3/1000000
+F	F4	$#,##0.0
+V	A5	15000
+F	A5	$#,##0
+V	B5	=$A5*(1-Assumptions!$C$8)*B$3/1000000
+F	B5	$#,##0.0
+V	C5	=$A5*(1-Assumptions!$C$8)*C$3/1000000
+F	C5	$#,##0.0
+V	D5	=$A5*(1-Assumptions!$C$8)*D$3/1000000
+F	D5	$#,##0.0
+V	E5	=$A5*(1-Assumptions!$C$8)*E$3/1000000
+F	E5	$#,##0.0
+V	F5	=$A5*(1-Assumptions!$C$8)*F$3/1000000
+F	F5	$#,##0.0
+V	A6	18000
+F	A6	$#,##0
+V	B6	=$A6*(1-Assumptions!$C$8)*B$3/1000000
+F	B6	$#,##0.0
+V	C6	=$A6*(1-Assumptions!$C$8)*C$3/1000000
+F	C6	$#,##0.0
+V	D6	=$A6*(1-Assumptions!$C$8)*D$3/1000000
+F	D6	$#,##0.0
+V	E6	=$A6*(1-Assumptions!$C$8)*E$3/1000000
+F	E6	$#,##0.0
+V	F6	=$A6*(1-Assumptions!$C$8)*F$3/1000000
+F	F6	$#,##0.0
+V	A7	21000
+F	A7	$#,##0
+V	B7	=$A7*(1-Assumptions!$C$8)*B$3/1000000
+F	B7	$#,##0.0
+V	C7	=$A7*(1-Assumptions!$C$8)*C$3/1000000
+F	C7	$#,##0.0
+V	D7	=$A7*(1-Assumptions!$C$8)*D$3/1000000
+F	D7	$#,##0.0
+V	E7	=$A7*(1-Assumptions!$C$8)*E$3/1000000
+F	E7	$#,##0.0
+V	F7	=$A7*(1-Assumptions!$C$8)*F$3/1000000
+F	F7	$#,##0.0
+V	A8	24000
+F	A8	$#,##0
+V	B8	=$A8*(1-Assumptions!$C$8)*B$3/1000000
+F	B8	$#,##0.0
+V	C8	=$A8*(1-Assumptions!$C$8)*C$3/1000000
+F	C8	$#,##0.0
+V	D8	=$A8*(1-Assumptions!$C$8)*D$3/1000000
+F	D8	$#,##0.0
+V	E8	=$A8*(1-Assumptions!$C$8)*E$3/1000000
+F	E8	$#,##0.0
+V	F8	=$A8*(1-Assumptions!$C$8)*F$3/1000000
+F	F8	$#,##0.0
+R	B4:F8	0		$00B0	20		20	
+R	B4:F8	1		$0FBB	5		5	
+S	SeedBudget
+W	0	1900
+W	1	800
+W	2	800
+W	3	800
+V	A1	Use of the seed round, $ millions
+M	A1:D1
+V	A3	Use of funds
+V	B3	Amount
+V	C3	Share
+V	D3	Months
+V	A4	Seed raise
+V	B4	6
+F	B4	$#,##0.0
+V	A5	Gripper and vision prototype
+V	B5	=$B$4*C5
+F	B5	$#,##0.0
+V	C5	0.4
+F	C5	0.0%
+V	D5	12
+V	A6	Two-season orchard pilot
+V	B6	=$B$4*C6
+F	B6	$#,##0.0
+V	C6	0.3
+F	C6	0.0%
+V	D6	18
+V	A7	Safety and certification
+V	B7	=$B$4*C7
+F	B7	$#,##0.0
+V	C7	0.12
+F	C7	0.0%
+V	D7	9
+V	A8	People and operations
+V	B8	=$B$4*C8
+F	B8	$#,##0.0
+V	C8	0.18
+F	C8	0.0%
+V	D8	24
+V	A10	Total
+V	B10	=SUM(B5:B8)
+F	B10	$#,##0.0
+V	C10	=SUM(C5:C8)
+F	C10	0.0%
+S	Capital
+W	0	1300
+W	1	800
+W	2	800
+W	3	2800
+V	A1	Capital plan, $ millions
+M	A1:D1
+V	A3	Stage
+V	B3	Low
+V	C3	High
+V	D3	Source
+V	A4	Start
+V	B4	0.3
+F	B4	$#,##0.0
+V	C4	0.6
+F	C4	$#,##0.0
+V	D4	Founding team and grants
+V	A5	Seed
+V	B5	5
+F	B5	$#,##0.0
+V	C5	7
+F	C5	$#,##0.0
+V	D5	Agricultural technology funds
+V	A6	Equipment line
+V	B6	3
+F	B6	$#,##0.0
+V	C6	8
+F	C6	$#,##0.0
+V	D6	Lender against leases
+V	A7	Series A
+V	B7	18
+F	B7	$#,##0.0
+V	C7	26
+F	C7	$#,##0.0
+V	D7	After two clean pilot seasons
+V	A8	Total
+V	B8	=SUM(B4:B7)
+F	B8	$#,##0.0
+V	C8	=SUM(C4:C7)
+F	C8	$#,##0.0
+S	Risks
+W	0	3000
+W	1	600
+W	2	600
+W	3	600
+V	A1	Risk register (likelihood and impact 1 to 5)
+M	A1:D1
+V	A3	Risk
+V	B3	Likelihood
+V	C3	Impact
+V	D3	Score
+V	A4	Gripper bruises fruit
+V	B4	3
+V	C4	5
+V	D4	=B4*C4
+V	A5	Vision fails in low sun
+V	B5	4
+V	C5	3
+V	D5	=B5*C5
+V	A6	Season too short to test
+V	B6	3
+V	C6	4
+V	D6	=B6*C6
+V	A7	Battery life under a full shift
+V	B7	3
+V	C7	3
+V	D7	=B7*C7
+V	A8	Larger maker copies the arm
+V	B8	2
+V	C8	4
+V	D8	=B8*C8
+V	A9	Farm cash cycle delays leases
+V	B9	4
+V	C9	3
+V	D9	=B9*C9
+V	A10	Safety rules for work near people
+V	B10	2
+V	C10	5
+V	D10	=B10*C10
+V	A11	Single supplier for motors
+V	B11	3
+V	C11	3
+V	D11	=B11*C11
+V	A12	Winter service capacity
+V	B12	2
+V	C12	2
+V	D12	=B12*C12
+V	A13	Cash runs out before pilot ends
+V	B13	3
+V	C13	5
+V	D13	=B13*C13
+V	A14	Average
+V	B14	=AVERAGE(B4:B13)
+F	B14	0.0
+V	C14	=AVERAGE(C4:C13)
+F	C14	0.0
+V	D14	=AVERAGE(D4:D13)
+F	D14	0.0
+R	D4:D13	0	$0FFF	$0D00	14		14	
+R	D4:D13	2		$0FF0	9	14	9	14
+S	Summary
+W	0	1900
+W	1	700
+W	2	700
+W	3	700
+V	A1	Kestrelune KL-7: summary
+M	A1:D1
+V	A2	Fictional sample data.
+V	A4	Measure
+V	B4	Cautious
+V	C4	Base
+V	D4	Strong
+V	A5	Robots working at peak
+V	B5	=Scenarios!B5
+F	B5	#,##0
+V	C5	=Scenarios!C5
+F	C5	#,##0
+V	D5	=Scenarios!D5
+F	D5	#,##0
+V	A6	Peak yearly revenue ($M)
+V	B6	=Scenarios!B6
+F	B6	$#,##0.0
+V	C6	=Scenarios!C6
+F	C6	$#,##0.0
+V	D6	=Scenarios!D6
+F	D6	$#,##0.0
+V	A7	Gross margin
+V	B7	=Scenarios!B8
+F	B7	0.0%
+V	C7	=Scenarios!C8
+F	C7	0.0%
+V	D7	=Scenarios!D8
+F	D7	0.0%
+V	A8	NPV ($M)
+V	B8	=CashFlow!B21
+F	B8	$#,##0.0
+V	C8	=CashFlow!C21
+F	C8	$#,##0.0
+V	D8	=CashFlow!D21
+F	D8	$#,##0.0
+V	A9	Risk-adjusted NPV ($M)
+V	B9	=CashFlow!B22
+F	B9	$#,##0.0
+V	C9	=CashFlow!C22
+F	C9	$#,##0.0
+V	D9	=CashFlow!D22
+F	D9	$#,##0.0
+V	A10	Chance of clearing all gates
+V	B10	=Assumptions!B21
+F	B10	0.0%
+V	C10	=Assumptions!C21
+F	C10	0.0%
+V	D10	=Assumptions!D21
+F	D10	0.0%
+V	A12	Verdict
+V	B12	=IF(C9<0,"Do not fund yet",IF(C9<SeedBudget!B4*3,"Fund the pilot only","Fund the seed round"))
+M	B12:D12
+R	B9:D9	1	$0FFF	$0D00	0		0	

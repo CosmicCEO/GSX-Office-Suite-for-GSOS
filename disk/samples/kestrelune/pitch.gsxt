@@ -1,0 +1,58 @@
+GSXT	1
+family	deck
+SLIDE	0	2	500	0
+TITLE	Kestrelune Robotics
+SUB	The KL-7 orchard thinning robot\nFictional sample deck
+NOTES	A sample made for GSX Office.
+SLIDE	1	4	500	0
+TITLE	The problem
+BODY	Trees set more fruit than they can ripen\nThinning has a window of a few weeks\nCrews are harder to hire every year\nLate thinning lowers the whole harvest
+NOTES	Start with the window, not the robot.
+SLIDE	1	3	500	1
+TITLE	The product
+BODY	Small electric tracked robot\nCameras find and count each cluster\nSoft rotary finger removes the surplus\nOne supervisor, one tablet
+NOTES	Show a video here when one exists.
+SLIDE	1	4	500	2
+TITLE	Why lease
+BODY	No large first purchase\nService and spares included\nStop after any season\nWe carry the risk that it works
+SLIDE	1	8	500	0
+TITLE	Market
+BODY	42,000 tree-fruit farms\n11,000 over 40 hectares\n5,200 planted on trellis\n2,600 short of labor and able to lease
+NOTES	Plan around the last number.
+SLIDE	1	2	500	0
+TITLE	Competition
+BODY	Hand crews: skilled, scarce\nChemicals: cheap, unpredictable\nString thinners: fast, crude\nKL-7: selective, unproven
+NOTES	The crew is the real competitor.
+SLIDE	1	7	500	0
+TITLE	Unit economics
+BODY	Lease about $18,000 a year\nBuild cost about $39,000\nSix-year working life\nPayback in about 3.1 years
+NOTES	Robot life matters most.
+SLIDE	1	5	500	0
+TITLE	Three cases
+BODY	Cautious: 216 robots, $2.4 million a year\nBase: 936 robots, $14.3 million a year\nStrong: 2,720 robots, $50.3 million a year\nIllustrations, not forecasts
+SLIDE	1	2	500	0
+TITLE	Value today
+BODY	Cautious: -$10.1 million\nBase: -$11.3 million\nStrong: $13.5 million\nChance of clearing all gates, base: 42%
+NOTES	Model verdict: Do not fund yet
+SLIDE	1	6	500	3
+TITLE	Pilot plan
+BODY	Alternating rows, crew against robot\nGraded blind at harvest\nFive farms in the second season\nResults shared either way
+SLIDE	1	4	500	1
+TITLE	Milestones
+BODY	Bench gripper\nField prototype\nFive-farm pilot\nFirst paid leases
+NOTES	One per season.
+SLIDE	1	3	500	2
+TITLE	Capital plan
+BODY	Start: $0.3 to 0.6 million\nSeed: $5 to 7 million\nEquipment line: $3 to 8 million\nSeries A: $18 to 26 million
+NOTES	Each step needs the one before.
+SLIDE	1	2	500	0
+TITLE	Use of seed funds
+BODY	40% gripper and vision\n30% orchard pilot\n12% safety and certification\n18% people and operations
+SLIDE	1	5	500	1
+TITLE	Stop rules
+BODY	Bruising above the hand-crew rate\nUnder half a hectare an hour\nUnder half of pilots renewing\nA second person needed for safety
+NOTES	Say these out loud.
+SLIDE	1	2	500	0
+TITLE	The ask
+BODY	$6 million seed\nTwo seasons of evidence\nA clear stop or go at the end
+NOTES	Fictional. No money is being raised.

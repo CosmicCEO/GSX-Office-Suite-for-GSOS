@@ -4,3 +4,6 @@ file README.TXT                      /README        04 0000
 file ../build/samples/WELCOME.gsx    /SAMPLES/WELCOME  F1 0001
 file ../build/samples/BUDGET.gsx     /SAMPLES/BUDGET   F2 0002
 file ../build/samples/INTRO.gsx      /SAMPLES/INTRO    F3 0003
+file ../build/samples/PLAN.gsx      /SAMPLES/PLAN    F1 0001
+file ../build/samples/CASE.gsx      /SAMPLES/CASE    F2 0002
+file ../build/samples/PITCH.gsx      /SAMPLES/PITCH    F3 0003

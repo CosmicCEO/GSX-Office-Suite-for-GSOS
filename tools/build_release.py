@@ -33,7 +33,8 @@ def main():
     apps = a.apps.split(",")
     py = sys.executable
     # samples first (need the host converter)
-    subprocess.check_call(["make", "-C", ROOT, "build/samples/WELCOME.gsx", "build/samples/BUDGET.gsx", "build/samples/INTRO.gsx"])
+    subprocess.check_call(["make", "-C", ROOT, "build/samples/WELCOME.gsx", "build/samples/BUDGET.gsx", "build/samples/INTRO.gsx",
+                           "build/samples/PLAN.gsx", "build/samples/CASE.gsx", "build/samples/PITCH.gsx"])
     if not a.reuse_build:
         stage = os.path.join(work, "stage"); shutil.rmtree(stage, ignore_errors=True)
         img = os.path.join(work, "src.2mg")
@@ -71,7 +72,8 @@ def main():
         f.write("dir /SAMPLES\n")
         for app in apps: f.write("file %s /%s B3 0100\n" % (rel(os.path.join(exedir, app.upper())), app.upper()))
         f.write("file %s /README 04 0000\n" % rel(os.path.join(ROOT, "disk", "README.TXT")))
-        for n, t, x in (("WELCOME", "F1", "0001"), ("BUDGET", "F2", "0002"), ("INTRO", "F3", "0003")):
+        for n, t, x in (("WELCOME", "F1", "0001"), ("BUDGET", "F2", "0002"), ("INTRO", "F3", "0003"),
+                        ("PLAN", "F1", "0001"), ("CASE", "F2", "0002"), ("PITCH", "F3", "0003")):
             f.write("file %s /SAMPLES/%s %s %s\n" % (rel(os.path.join(ROOT, "build", "samples", n + ".gsx")), n, t, x))
     name = "GSX-OFFICE-%s" % a.version
     subprocess.check_call([py, os.path.join(ROOT, "tools", "mkprodos.py"), "--volume", "GSX.OFFICE", "--size", a.size, "--manifest", man,

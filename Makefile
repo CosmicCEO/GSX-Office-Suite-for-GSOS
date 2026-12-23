@@ -23,7 +23,14 @@ build/samples/BUDGET.gsx: disk/samples/budget.gsxt build/gsxconv
 build/samples/INTRO.gsx: disk/samples/intro.gsxt build/gsxconv
 	@mkdir -p build/samples && build/gsxconv import $< $@
 
-SAMPLES = build/samples/WELCOME.gsx build/samples/BUDGET.gsx build/samples/INTRO.gsx
+build/samples/PLAN.gsx: disk/samples/kestrelune/plan.gsxt build/gsxconv
+	@mkdir -p build/samples && build/gsxconv import $< $@
+build/samples/CASE.gsx: disk/samples/kestrelune/case.gsxt build/gsxconv
+	@mkdir -p build/samples && build/gsxconv import $< $@
+build/samples/PITCH.gsx: disk/samples/kestrelune/pitch.gsxt build/gsxconv
+	@mkdir -p build/samples && build/gsxconv import $< $@
+
+SAMPLES = build/samples/WELCOME.gsx build/samples/BUDGET.gsx build/samples/INTRO.gsx build/samples/PLAN.gsx build/samples/CASE.gsx build/samples/PITCH.gsx
 disk: $(SAMPLES) disk/manifest.txt
 	python3 tools/mkprodos.py --volume GSX.OFFICE --size 32M --manifest disk/manifest.txt --out build/gsx-office.po --2mg build/gsx-office.2mg
 	python3 tools/mkprodos.py --verify build/gsx-office.po --list

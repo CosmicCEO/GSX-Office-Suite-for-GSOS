@@ -1,0 +1,474 @@
+GSXT	1
+family	word
+P	Title	1	Kestrelune Robotics: Business Plan and Financial Case
+P	Normal	1	SAMPLE DOCUMENT. Kestrelune Robotics is fictional. Every figure here is invented to show what GSX Office can do.
+P	Normal		
+P	Heading 1		Contents
+P	Normal		1.  Executive summary
+P	Normal		2.  The problem
+P	Normal		3.  The product
+P	Normal		4.  People
+P	Normal		5.  Market
+P	Normal		6.  Competition
+P	Normal		7.  Business model
+P	Normal		8.  Customers and sales
+P	Normal		9.  Operations
+P	Normal		10.  Risk and reward
+P	Normal		11.  Financial case
+P	Normal		12.  Capital plan
+P	Normal		13.  Milestones
+P	Normal		14.  Appendix
+P	Heading 1		Executive summary
+P	Normal		Kestrelune Robotics plans to build and lease the KL-7, a small electric robot that thins young fruit in trellised orchards. Thinning decides the size and quality of the crop. It is done by hand in a window of a few weeks, by crews that growers find harder to hire each year. The KL-7 works along a row at walking pace, finds clusters with cameras and removes the surplus fruit with a soft rotary finger.
+P	Normal		The company will lease robots by the season instead of selling them. A grower pays a yearly fee that covers the machine, software and service, and can stop after any season. This keeps the first purchase decision small and leaves Kestrelune responsible for making the machine work.
+P	Normal		The plan asks for a seed round of six million dollars to answer one question: can the robot thin a commercial block for two seasons without damaging fruit or trees, at a cost per hectare a grower will pay. The later stages are funded only if it can.
+T	6	4
+C	Measure
+C	Cautious
+C	Base
+C	Strong
+C	Robots working at peak
+C	216
+C	936
+C	2,720
+C	Peak yearly revenue
+C	$2.4 million
+C	$14.3 million
+C	$50.3 million
+C	Gross margin
+C	-11%
+C	40%
+C	61%
+C	Net present value
+C	-$19.5 million
+C	-$16.3 million
+C	$29.5 million
+C	Risk-adjusted value
+C	-$10.1 million
+C	-$11.3 million
+C	$13.5 million
+P	Normal		Model verdict: Do not fund yet.
+P	Heading 1		The problem
+P	Heading 2		A short window
+P	Normal		An apple or pear tree sets far more fruit than it can ripen. If the surplus stays, the fruit is small, colors poorly and the tree crops badly the following year. Growers remove it by hand a few weeks after bloom. Weather can shorten the window without notice, and every day of delay lowers the value of the harvest.
+P	Heading 2		Labor
+P	Normal		Thinning needs a large crew for a short time. Growers compete for the same seasonal workers as their neighbors, pay more for them each year and still finish late. Chemical thinners help but respond to temperature in ways that are hard to predict, and a mistake cannot be undone until next season.
+P	Heading 2		What growers told us to assume
+P	Normal		For this sample, the plan assumes that a grower will pay for a machine only if it finishes a block on time, leaves marketable fruit undamaged and costs no more per hectare than a hired crew. It also assumes that the grower will not hire a technician to run it.
+P	Heading 1		The product
+P	Normal		The KL-7 is a tracked base about the width of a quad bike, carrying two arms, four cameras and a battery pack for one long shift. A supervisor on the farm sets the rows and the target number of fruit per cluster on a tablet. The robot stops if a person comes near and reports any row it could not finish.
+T	6	3
+C	Part
+C	What it does
+C	Main unknown
+C	Vision
+C	Finds clusters and counts fruit
+C	Low sun and heavy leaf cover
+C	Gripper
+C	Removes surplus fruit
+C	Bruising at speed
+C	Drive
+C	Follows the trellis
+C	Mud and slopes
+C	Power
+C	One shift per charge
+C	Cold mornings
+C	Software
+C	Plans rows and records results
+C	Poor farm connectivity
+P	Heading 2		What it does not do
+P	Normal		The KL-7 does not pick ripe fruit, spray or prune. Each of those is a larger market and a harder machine. A narrow job that pays for itself is a better first product than a general one that does several jobs poorly.
+P	Heading 1		People
+P	Normal		This sample names no individuals. The plan needs the following roles before the pilot season, listed with the question each one must answer.
+T	7	2
+C	Role
+C	Question to answer
+C	Chief executive
+C	Will growers sign a second season?
+C	Robotics lead
+C	Can the gripper work at walking pace?
+C	Vision lead
+C	Does detection hold across varieties?
+C	Orchard adviser
+C	Is the thinning result as good as a crew?
+C	Service lead
+C	Can a fault be fixed within a day?
+C	Finance lead
+C	Can leases be borrowed against?
+P	Normal		An advisory group of growers meets before and after each season. Members receive no shares for endorsements and may publish what they find.
+P	Heading 1		Market
+P	Normal		The first market is trellised tree-fruit farms large enough to run at least two robots. The funnel narrows quickly: most farms are too small, plant their trees in shapes a robot cannot follow, or still find enough workers.
+T	6	2
+C	Layer
+C	Farms
+C	Tree-fruit farms
+C	42,000
+C	Over 40 hectares
+C	11,000
+C	Trellised rows
+C	5,200
+C	Short of seasonal labor
+C	3,400
+C	Able to lease equipment
+C	2,600
+P	Normal		The number to plan around is the last line, not the first. New orchards are increasingly planted on trellises, so the reachable share should grow, but the plan does not count on it.
+P	Heading 2		How growers buy
+P	Normal		Growers talk to each other, watch a neighbor's block and buy after seeing a full season. Sales will be slow in the first two years and faster where a pilot farm is respected locally. Dealers can carry service in regions the company cannot reach, in return for part of the lease.
+P	Heading 1		Competition
+T	6	3
+C	Alternative
+C	Strength
+C	Weakness
+C	Hand crews
+C	Flexible and understood
+C	Cost and availability
+C	Chemical thinning
+C	Cheap per hectare
+C	Unpredictable
+C	Tractor string thinner
+C	Fast
+C	Crude, damages spurs
+C	Large harvest robots
+C	Well funded
+C	Built for a different job
+C	KL-7
+C	Selective and quiet
+C	Unproven
+P	Normal		The most serious competitor is the hired crew. It needs no new equipment, adapts to any tree and improves with a good foreman. The robot has to win on certainty of timing, because it is unlikely to win on skill.
+P	Heading 1		Business model
+P	Normal		Revenue is a seasonal lease per robot. In the base case it is eighteen thousand dollars before discounts. The company owns the fleet, so cash goes out when a robot is built and returns over its working life. A lender secured on signed leases can finance most of the fleet once two seasons of payments exist.
+P	Normal		•  One lease covers machine, software, service and spare parts.
+P	Normal		•  A grower may stop after any season.
+P	Normal		•  Unused robots move to another farm or the southern hemisphere.
+P	Normal		•  Data from each block belongs to the grower.
+P	Normal		•  Price is reviewed each winter, never during the season.
+P	Heading 2		Unit economics
+P	Normal		In the base case a robot costs thirty-nine thousand dollars to build, lasts six years and needs under three thousand dollars of service a year. It pays back its build cost in about 3.1 years. The figure depends heavily on life in the field: a machine that wears out in three seasons makes the whole model fail.
+P	Heading 1		Customers and sales
+P	Heading 2		Who decides
+P	Normal		On a family farm the owner decides, often after asking the foreman who runs the crews. On a larger operation an orchard manager recommends and a finance director signs. The sales approach differs: the first wants to see the machine work on a neighbor's trees, the second wants a cost per hectare and the terms for ending the lease.
+P	Heading 2		The sales year
+P	Normal		Conversations begin after harvest, when growers have time and remember what thinning cost them. Demonstrations use video and recorded block results, since there is nothing to thin in winter. Leases are signed by late winter so that robots can be built, tested and delivered before bloom. A lead that arrives in spring waits a year.
+T	6	3
+C	Stage
+C	When
+C	What the grower sees
+C	First talk
+C	Autumn
+C	Results from pilot blocks
+C	Farm visit
+C	Early winter
+C	Row survey and fit report
+C	Offer
+C	Mid winter
+C	Lease terms and service plan
+C	Delivery
+C	Before bloom
+C	Setup on the chosen block
+C	Review
+C	After thinning
+C	Damage, coverage and redo record
+P	Heading 2		Keeping customers
+P	Normal		A lease that can be ended each year keeps the company honest and makes revenue less certain. The plan assumes that some growers will leave after a poor season, a frost or a change of crop. It does not assume renewal without evidence: the base case should be revised as soon as two winters of renewal figures exist.
+P	Heading 2		Price
+P	Normal		The base lease is set below the cost of a hired crew for the area one robot can cover in a window. That comparison changes with wages and with the variety, so the company quotes a price per block after the row survey rather than a single list price. Discounts are given for multi-year commitments and never for publicity.
+P	Heading 1		Operations
+P	Normal		Frames, motors and cameras are bought. Assembly, final test and software stay in house. The first twenty robots are built by hand near the pilot orchards so that engineers see each failure. A contract assembler takes over once the design has passed a full season unchanged.
+P	Heading 2		Service in season
+P	Normal		A robot that stops in the thinning window is worse than no robot. Each cluster of farms gets a van, a stock of spare arms and a technician. A failed arm is swapped in the row and repaired later. The plan carries one spare unit for every twelve in service.
+P	Heading 2		Winter
+P	Normal		Robots return for inspection, battery testing and upgrades. The same period is used to label the season's images and to agree the next year's software, which is then frozen before bloom.
+P	Heading 1		Technology and development
+P	Heading 2		Seeing fruit
+P	Normal		Young fruit is small, green and hidden among green leaves. The cameras take several views of each cluster as the robot moves, and the software counts only what it has seen from more than one angle. Where it cannot count with confidence it leaves the cluster alone and marks the tree. A missed cluster costs a little fruit size; a wrongly stripped one costs the crop on that spur.
+P	Normal		Images from the first season are labeled by orchard workers, not by engineers, because they know which fruit a good thinner would keep. The model is tested each winter on blocks it has never seen, including a variety held back on purpose.
+P	Heading 2		Touching fruit
+P	Normal		The gripper is a soft finger that spins against the stem of the unwanted fruit. Its speed and pressure differ by variety and by the week after bloom. Settings are stored per block, so a grower who returns the following year does not start again. Fingers are cheap, replaced often and designed to fail before they can harm a branch.
+P	Heading 2		Moving safely
+P	Normal		The robot works where people work. It stops when a person enters the row, sounds a tone before it moves again and cannot exceed a walking pace. A large stop button sits on each corner. These rules cost speed, and the plan accepts the cost.
+P	Heading 2		Software releases
+P	Normal		No software changes are sent to a working robot during the thinning window unless the alternative is a stopped fleet. Every release is run first on the company test rows and on one volunteer block. A robot can always be returned to the previous version from the tablet, without a network connection.
+P	Heading 2		Data and privacy
+P	Normal		The robot records images of trees, its position and what it removed. It does not keep images of people; frames with a person in them are discarded on the machine. A grower can ask for a block's records to be deleted at any time, and records are never sold.
+P	Heading 1		A season on a pilot farm
+P	Normal		The season begins before bloom with a visit to measure row spacing, slopes and the height of the lowest wire. The grower chooses the pilot block and a matching block for comparison. The service van parks at the farm for the first week.
+P	Normal		In the thinning weeks the robot runs from first light until the battery is spent, charges over the middle of the day and runs again. The supervisor checks a sample of trees each morning and adjusts the target count. Faults are logged with a photograph, and the technician reviews them each evening.
+P	Normal		After the window closes, the grower and the company walk both blocks together. They agree what was missed, what was damaged and what a crew had to redo. That record, and the grading at harvest, decide whether the farm is asked to sign a lease. The answer is written down either way, so that a disappointing farm is not quietly left out of the results.
+P	Heading 1		Legal, safety and insurance
+P	Normal		The company carries product liability and fleet insurance before any robot leaves the workshop. Each market has its own rules for powered machines working near people, and the safety case is written for the strictest one the plan expects to enter. An outside assessor reviews it before the second pilot season.
+P	Normal		The name, the gripper design and the software belong to the company. A freedom-to-operate search on soft rotary thinning tools is budgeted in the seed round, because a patent found late would cost a season.
+P	Heading 1		What would change the plan
+P	Normal		Three findings would change the plan without ending it. If detection works but the gripper is slow, the robot could first be sold as a counting and crop-estimate tool while the finger is redesigned. If leasing proves hard to finance, a dealer could own the fleet and take a larger share. If apples prove harder than pears, the pear market is smaller but enough to support a modest company. Each would be a new plan with new numbers, put to investors as such and not presented as the original one going well.
+P	Heading 1		Risk and reward
+P	Normal		The risks below are ranked by likelihood times impact. Each has a test that would reveal it early and a point at which the company stops.
+T	11	4
+C	Risk
+C	Likelihood
+C	Impact
+C	Score
+C	Gripper bruises fruit
+C	3
+C	5
+C	15
+C	Vision fails in low sun
+C	4
+C	3
+C	12
+C	Season too short to test
+C	3
+C	4
+C	12
+C	Battery life under a full shift
+C	3
+C	3
+C	9
+C	Larger maker copies the arm
+C	2
+C	4
+C	8
+C	Farm cash cycle delays leases
+C	4
+C	3
+C	12
+C	Safety rules for work near people
+C	2
+C	5
+C	10
+C	Single supplier for motors
+C	3
+C	3
+C	9
+C	Winter service capacity
+C	2
+C	2
+C	4
+C	Cash runs out before pilot ends
+C	3
+C	5
+C	15
+P	Heading 2		Stop rules
+P	Normal		•  Stop if bruised fruit exceeds the hand-crew rate after the first pilot season.
+P	Normal		•  Stop if the robot covers less than half a hectare an hour.
+P	Normal		•  Stop if fewer than half the pilot farms ask to lease for a second season.
+P	Normal		•  Stop if safe operation requires a second person beside the robot.
+P	Heading 2		Who bears the risk
+P	Normal		The founding team carries time. Seed investors carry the question of whether the machine works. Lenders come in only against signed leases. Growers risk a season's fee and, during pilots, pay nothing for any block a crew has to redo.
+P	Heading 1		Financial case
+P	Normal		The companion spreadsheet builds peak revenue from the number of reachable farms, the share won, robots per farm and the net lease. Sales ramp over five years. Cash flow deducts the cost of each robot spread over its life, service, operating cost, tax and development spending, and is discounted at 13 to 18 percent.
+P	Normal		The risk-adjusted value weights commercial cash by the chance of passing three gates: a working prototype, two pilot seasons and a production line. In the base case that chance is 42 percent.
+T	16	6
+C	Year
+C	Cautious sales
+C	Base sales
+C	Strong sales
+C	Develop
+C	Base cash
+C	2027
+C	0.0
+C	0.0
+C	0.0
+C	2.0
+C	-2.0
+C	2028
+C	0.0
+C	0.0
+C	0.0
+C	4.0
+C	-4.0
+C	2029
+C	0.0
+C	0.0
+C	7.5
+C	7.0
+C	-7.0
+C	2030
+C	0.0
+C	2.1
+C	17.6
+C	9.0
+C	-8.8
+C	2031
+C	0.4
+C	5.0
+C	30.2
+C	6.0
+C	-5.5
+C	2032
+C	0.8
+C	8.6
+C	42.7
+C	4.0
+C	-3.2
+C	2033
+C	1.5
+C	12.2
+C	50.3
+C	0.0
+C	0.9
+C	2034
+C	2.1
+C	14.3
+C	50.3
+C	0.0
+C	1.1
+C	2035
+C	2.4
+C	14.3
+C	50.3
+C	0.0
+C	1.1
+C	2036
+C	2.4
+C	14.3
+C	50.3
+C	0.0
+C	1.1
+C	2037
+C	2.4
+C	14.3
+C	50.3
+C	0.0
+C	1.1
+C	2038
+C	2.4
+C	14.3
+C	50.3
+C	0.0
+C	1.1
+C	2039
+C	2.4
+C	14.3
+C	50.3
+C	0.0
+C	1.1
+C	2040
+C	2.4
+C	14.3
+C	50.3
+C	0.0
+C	1.1
+C	2041
+C	2.4
+C	14.3
+C	50.3
+C	0.0
+C	1.1
+P	Heading 2		Reading the result
+P	Normal		The spread between cases is wide, and it comes mostly from share won and robot life, both unknown before a pilot. The seed round should therefore be judged by what it teaches, not by the peak-year figure. The strong case needs growers to add robots faster than farm equipment usually spreads.
+P	Heading 2		Sensitivity
+T	6	6
+C	Lease
+C	300
+C	600
+C	900
+C	1,400
+C	2,000
+C	$12,000
+C	3.1
+C	6.1
+C	9.2
+C	14.3
+C	20.4
+C	$15,000
+C	3.8
+C	7.7
+C	11.5
+C	17.9
+C	25.5
+C	$18,000
+C	4.6
+C	9.2
+C	13.8
+C	21.4
+C	30.6
+C	$21,000
+C	5.4
+C	10.7
+C	16.1
+C	25.0
+C	35.7
+C	$24,000
+C	6.1
+C	12.2
+C	18.4
+C	28.6
+C	40.8
+P	Normal		Figures are peak yearly revenue in millions of dollars at the base-case discount.
+P	Heading 1		Capital plan
+T	5	4
+C	Stage
+C	Amount
+C	Source
+C	Condition
+C	Start
+C	$0.3 to 0.6 million
+C	Team and grants
+C	Bench prototype
+C	Seed
+C	$5 to 7 million
+C	Agricultural technology funds
+C	Field prototype
+C	Equipment line
+C	$3 to 8 million
+C	Lender against leases
+C	Signed leases
+C	Series A
+C	$18 to 26 million
+C	Venture and strategic
+C	Two clean seasons
+T	5	3
+C	Use of seed funds
+C	Share
+C	Months
+C	Gripper and vision prototype
+C	40%
+C	12
+C	Two-season orchard pilot
+C	30%
+C	18
+C	Safety and certification
+C	12%
+C	9
+C	People and operations
+C	18%
+C	24
+P	Normal		The company will not raise money against harvest robots, spraying or overseas expansion before the thinning product has paid for itself on real farms.
+P	Heading 1		Milestones
+T	7	3
+C	When
+C	Milestone
+C	Evidence
+C	Season 0
+C	Bench gripper
+C	Damage rate on stored fruit
+C	Season 1
+C	Field prototype
+C	One block, supervised
+C	Season 2
+C	Pilot
+C	Five farms, side by side with crews
+C	Season 3
+C	First paid leases
+C	Signed renewals
+C	Season 4
+C	Production line
+C	Build cost at target
+C	Season 5
+C	Second region
+C	Service without the founders
+P	Heading 1		Appendix
+P	Heading 2		Terms used here
+P	Normal		Thinning.  Removing surplus young fruit so the rest can size.
+P	Normal		Block.  A part of an orchard managed as one unit.
+P	Normal		Lease.  A yearly fee for use of a robot, with service.
+P	Normal		Payback.  Years of net lease income needed to recover the build cost.
+P	Normal		NPV.  Future cash flows expressed in today's money.
+P	Normal		rNPV.  NPV weighted by the chance of getting there.
+P	Heading 2		Open questions
+P	Normal		•  Which varieties can be thinned without a new gripper finger?
+P	Normal		•  How late in the day does detection remain reliable?
+P	Normal		•  Will lenders accept a lease that can be ended each year?
+P	Normal		•  Can dealers service the machine without sending it back?
+P	Normal		•  What happens to a lease after a frost destroys the crop?
+P	Heading 2		Pilot protocol
+P	Normal		Each pilot block is split into alternating rows. Crews thin half and the robot thins the rest, on the same day. At harvest both halves are weighed and graded by someone who does not know which was which. Results are shared with the grower whether they favor the robot or not.
