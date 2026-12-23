@@ -15,6 +15,7 @@ import argparse, os, subprocess, sys, shutil
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import mkprodos
+import check_omf
 
 SRC_VOL = "GSX.REL"
 
@@ -62,6 +63,7 @@ def main():
             t, x, d = have[p]
             print("%-12s type $%02X aux $%04X %7d bytes" % (app, t, x, len(d)))
             if t != 0xB3: sys.exit("%s is type $%02X, not S16 ($B3)" % (app, t))
+            if check_omf.bad_refs(d): sys.exit("%s refers to missing load segments and will not load (L-060)" % app)
             open(os.path.join(exedir, app.upper()), "wb").write(d)
     man = os.path.join(work, "manifest.txt")
     rel = lambda p: os.path.relpath(p, work)          # manifests split on spaces, so use relative paths

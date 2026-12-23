@@ -133,3 +133,6 @@ Edit frames and the caret were invisible on a dark slide. Draw them with a white
 
 **L-059 · `[emu]` · TaskMaster gave no click count with `wmTaskMask = 0x1FFF`.**
 `wmClickCount` stayed below 2, so double-click did nothing. Each program counts clicks itself from `when`, `where` and `GetDblTime()`.
+
+**L-060 · `[emu]` · The ORCA linker can write references to load segments that do not exist.**
+`execute buildview` reported success, but GSX-Write stopped at launch with system error `$1101`. From some segment on, references to the static data segment (6) named segment 46. Relinking gave the same bytes, and changing the link order did not cure it. Replacing six small functions with macros and inline code did, so the trigger appears to be the number or size of symbols (cause not confirmed). `tools/check_omf.py` detects it and `tools/build_release.py` now fails on it.

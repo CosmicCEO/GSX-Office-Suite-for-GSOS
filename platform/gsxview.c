@@ -141,7 +141,6 @@ static void LoadDocument(const char *path) {
 }
 
 /* superscript and subscript use a smaller size */
-/* shortcut: zoom scales type, lines and table columns but not indents; scale them in the core if that is missed. */
 static int FacePt(gx_u16 size8, gx_u8 face) { int pt = zoom == 100 ? (int)(size8 >> 3) : (int)((long)size8 * zoom / 800);   /* runs per character: no long math at 100% */
   return (face & (GF_SUPER | GF_SUB)) ? (pt * 2 + 2) / 3 : pt; }
 
@@ -171,6 +170,7 @@ static int Notes(int draw, int y);
 static void DrawPageBorder(gx_u32 k);
 static void DrawRuler(void);
 static int CellBox(const gx_table *t, gx_u32 idx, Rect *box);
+#define RulerX(eighths) ((int)((long)(eighths) * zoom / 800))   /* signed Px */
 
 /* StartDrawing leaves the document's port origin at the scroll position. The Window Manager must find it at
  * (0,0): otherwise it computes visRgn and scrolls in the wrong place and the document stops drawing. */
@@ -321,13 +321,12 @@ static int GapExtra(const gx_line *ln, gx_u32 off) {
   return slack / gaps + (before < slack % gaps);
 }
 
-/* tab stops every half inch from the start of the line's text, as in the core layout (36 pixels) */
-#define TAB_PX 36
-static int TabW(const gx_story *s, gx_u32 off, int fromLineStart) {
-  if (fromLineStart < 0) fromLineStart = 0;
-  if (!EffAt(s, off)->tabn) return TAB_PX - fromLineStart % TAB_PX;
-  return (int)(gx_tab_advance(&doc->c, s, off, (gx_u32)fromLineStart * 8, Measure, NULL) / 8);
+/* width in pixels of the tab at off; fromMargin is the pen's distance from the margin in pixels */
+static int TabW(const gx_story *s, gx_u32 off, int fromMargin) {
+  if (fromMargin < 0) fromMargin = 0;
+  return (int)(gx_tab_advance(&doc->c, s, off, (gx_u32)fromMargin * 8, Measure, NULL) / 8);
 }
+#define TabOrg(s, ln) ((int)(gx_line_tab_origin(&doc->c, (s), (ln)) / 8))
 
 /* A formatting mark drawn over the text; the pen does not move. */
 static void FmtMark(unsigned char c, int width) {
@@ -345,16 +344,16 @@ static void FmtMark(unsigned char c, int width) {
 }
 
 static void FieldText(const gx_story *s, gx_u32 off, char *buf);
-static void DrawStoryBytes(const gx_story *s, gx_u32 start, gx_u32 len, const gx_line *just) {
+static void DrawStoryBytes(const gx_story *s, const gx_line *ln, const gx_line *just) {
   char buf[96]; int n = 0; gx_u32 i; gx_u8 face = 0; Word fam = 0; int pt = 0, fg = 0, bg = 15;
-  Point p0, p1;
+  gx_u32 start = ln->start, len = ln->len; Point p0, p1;
   GetPen(&p0);
   for (i = start; i < start + len && i < s->tlen; i++) {
     unsigned char c = s->text[i]; const gx_eff *e; Word f; int ef, eb, ept;
     if (c == 9) {
       if (n > 0) { UseFont(fam, pt); DrawRun(buf, n, face, fg, bg); n = 0; }
       GetPen(&p1);
-      { int w = TabW(s, i, p1.h - p0.h); if (showMarks) FmtMark(9, w); Move(w, 0); }
+      { int w = TabW(s, i, TabOrg(s, ln) + p1.h - p0.h); if (showMarks) FmtMark(9, w); Move(w, 0); }
       continue;
     }
     if (c == GM_FOOTREF) {                               /* the note's number, raised */
@@ -461,7 +460,7 @@ static int LayCell(const gx_story *cs, const Rect *box, gx_layout *out) {
 static void DrawLineAt(const gx_story *st, const gx_line *ln, int ox, int oy, const gx_line *just) {
   int h = (int)(ln->height / 8), bot = oy + (int)(ln->y / 8) + h + 1;
   MoveTo(ox + ln->x / 8, bot - (h / 5 > 3 ? h / 5 : 3));
-  DrawStoryBytes(st, ln->start, ln->len, just);
+  DrawStoryBytes(st, ln, just);
 }
 
 static void DrawCell(const gx_story *cs, const Rect *box) {
@@ -635,7 +634,7 @@ static int FindLine(gx_u32 off) { int ox, oy; const gx_layout *l = Active(&ox, &
 static int XAt(const gx_line *ln, gx_u32 off, int ox) {
   int x = ln->x / 8 + ox; gx_u32 i;
   for (i = ln->start; i < off && i < ln->start + ln->len; i++)
-    x += ES()->text[i] == 9 ? TabW(ES(), i, x - ox - ln->x / 8) : CharW(i) + (cellStory ? 0 : GapExtra(ln, i));
+    x += ES()->text[i] == 9 ? TabW(ES(), i, TabOrg(ES(), ln) + x - ox - ln->x / 8) : CharW(i) + (cellStory ? 0 : GapExtra(ln, i));
   return x;
 }
 
@@ -656,7 +655,7 @@ static gx_u32 ColAt(const gx_line *ln, int x, int ox) {     /* offset in line ln
   gx_u32 i; int acc = ln->x / 8 + ox, w;
   for (i = ln->start; i < ln->start + ln->len; i++) {
     if (ES()->text[i] == GM_CR || ES()->text[i] == 0x0B || ES()->text[i] == 0x0C) break;
-    w = ES()->text[i] == 9 ? TabW(ES(), i, acc - ox - ln->x / 8) : CharW(i) + (cellStory ? 0 : GapExtra(ln, i));
+    w = ES()->text[i] == 9 ? TabW(ES(), i, TabOrg(ES(), ln) + acc - ox - ln->x / 8) : CharW(i) + (cellStory ? 0 : GapExtra(ln, i));
     if (x < acc + w / 2) break;
     acc += w;
   }
@@ -734,7 +733,7 @@ static gx_u32 PointOffset(int x, int y) {   /* document coordinates -> offset in
   for (i = ln->start; i < ln->start + ln->len; i++) {
     int w;
     if (ES()->text[i] == GM_CR || ES()->text[i] == 0x0B) break;
-    w = ES()->text[i] == 9 ? TabW(ES(), i, acc - ox - ln->x / 8) : CharW(i) + (cellStory ? 0 : GapExtra(ln, i));
+    w = ES()->text[i] == 9 ? TabW(ES(), i, TabOrg(ES(), ln) + acc - ox - ln->x / 8) : CharW(i) + (cellStory ? 0 : GapExtra(ln, i));
     if (x < acc + w / 2) return i;
     acc += w;
   }
@@ -1277,7 +1276,7 @@ static void DrawLine(const gx_line *ln) {
   if (ln->start == 0 || b->text[ln->start - 1] == GM_CR) {
     e = EffAt(b, ln->start);
     if (e->list) {                      /* bullet or number in the room the list indent leaves */
-      static char m[40]; int n, w = 0, k, x = ln->x / 8 + 4 - GX_LIST_INDENT / 8 + 8, h = (int)(ln->height / 8);
+      static char m[40]; int n, w = 0, k, x = ln->x / 8 + 4 - RulerX(GX_LIST_INDENT) + 8, h = (int)(ln->height / 8);
       int outline = e->list == GL_OUTLINE;
       gx_list_marker(&doc->c, b, ln->start, m); n = (int)strlen(m);
       UseFont(0, 0);
@@ -1336,9 +1335,17 @@ static void DrawRuler(void) {
   }
   e = EffAt(ES(), caret);
   if (!cellStory) {
-    Tri(tl + (e->indent_l + e->indent_first) / 8, orgY + 1);
-    Tri(tl + e->indent_l / 8, orgY + RULER_H - 5);
-    Tri(tr - e->indent_r / 8, orgY + RULER_H - 5);
+    for (k = 0; k < (int)e->tabn; k++) {
+      int x = tl + RulerX((int)(e->tabs[k * 3] | (e->tabs[k * 3 + 1] << 8)));
+      int v = orgY + RULER_H - 7, kind = e->tabs[k * 3 + 2];       /* the foot points the way the text runs; a dot marks decimal */
+      if (x > tr) continue;
+      MoveTo(x, v); LineTo(x, v + 5);
+      MoveTo(kind == GTAB_LEFT ? x : x - 4, v + 5); LineTo(kind == GTAB_RIGHT ? x : x + 4, v + 5);
+      if (kind == GTAB_DECIMAL) { MoveTo(x + 3, v + 2); LineTo(x + 4, v + 2); }
+    }
+    Tri(tl + RulerX(e->indent_l + e->indent_first), orgY + 1);
+    Tri(tl + RulerX(e->indent_l), orgY + RULER_H - 5);
+    Tri(tr - RulerX(e->indent_r), orgY + RULER_H - 5);
   }
 }
 
@@ -1485,7 +1492,7 @@ static void InitMenus(void) {
   InsertMenu(NewMenu(">> Paragraph\\N6\r"
                      "--Align Left\\N274*Ll\r"
                      "--Align Center\\N275*Ee\r"
-                     "--Align Right\\N276\r"
+                     "--Align Right\\N276*Rr\r"
                      "--Justify\\N277V*Jj\r"
                      "--Increase Indent\\N300*]}\r"
                      "--Decrease Indent\\N301*[{\r"
@@ -1545,7 +1552,7 @@ static void InitMenus(void) {
                      "--Multilevel List...\\N703\r"
                      ".\r"), 0);
   InsertMenu(NewMenu(">> View\\N11\r"
-                     "--Ruler\\N380*Rr\r" "--Full Screen\\N381V\r"
+                     "--Ruler\\N380\r" "--Full Screen\\N381V\r"
                      "--100%\\N382\r" "--150%\\N383\r" "--200%\\N384\r" "--Page Width\\N385V\r"
                      "--Page Up\\N628\r" "--Page Down\\N629V\r" "--Extend Selection\\N631*Kk\r" "--Column Selection\\N632V\r" "--Formatting Marks\\N700\r"
                      ".\r"), 0);
@@ -1727,11 +1734,11 @@ static void RulerClick(int x, unsigned mods) {
   const gx_eff *e; long eighths;
   if (cellStory) { SysBeep(); return; }
   e = EffAt(ES(), caret);
-  { int tl, tr; CaretColumn(&tl, &tr); eighths = (long)((x - tl) / 9) * 72; }                        /* to the nearest mark: nine points */
+  { int tl, tr; CaretColumn(&tl, &tr); eighths = (long)(x - tl) * 100 / zoom / 9 * 72; }                        /* to the nearest mark: nine points */
   if (eighths < 0) eighths = 0;
   if (mods & 0x0200) {                                       /* shift: right indent, measured from the right */
     int tl, tr; long right;
-    CaretColumn(&tl, &tr); right = (long)((tr - x) / 9) * 72;
+    CaretColumn(&tl, &tr); right = (long)(tr - x) * 100 / zoom / 9 * 72;
     ParWord(GP_INDENT_R, right > 0 ? (int)right : 0);
   } else if (mods & 0x0800) ParWord(GP_INDENT_FIRST, (int)(eighths - e->indent_l));
   else ParWord(GP_INDENT_L, (int)eighths);
