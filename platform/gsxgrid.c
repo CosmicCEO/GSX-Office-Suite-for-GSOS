@@ -834,12 +834,12 @@ static void Shift(int columns, long sign) {
   Changed();
 }
 
-static void Resize(int columns, int delta) {
+static void Resize(int columns, int delta, int exact) {
   int i, px;
   if (!grid) return;
   if (columns) {
     for (i = C1(); i <= C2(); i++) {
-      px = RawColW(i) + delta; if (px < 16) px = 16; if (px > 240) px = 240;
+      px = exact ? exact : RawColW(i) + delta; if (px < 16) px = 16; if (px > 240) px = 240;
       sheet->colw[i] = (gx_u16)(px * 8);
     }
   } else {
@@ -851,11 +851,24 @@ static void Resize(int columns, int delta) {
       sheet->rowh = np; sheet->nrowh = (gx_u32)(last + 1);
     }
     for (i = (int)R1(); i <= last; i++) {
-      px = RawRowH(i) + delta; if (px < 12) px = 12; if (px > 40) px = 40;
+      px = RawRowH(i) + delta; if (!exact) { if (px < 12) px = 12; if (px > 40) px = 40; }
       sheet->rowh[i] = (gx_u16)(px * 8);
     }
   }
   Changed();
+}
+static int AskText(const char *prompt, char *buf);
+/* Column Width or Row Height as a number of pixels, for every selected column or row. */
+static void SetSize(int columns) {
+  static char text[8]; long v; char *end;
+  if (!grid) return;
+  if (editing) Commit();
+  sprintf(text, "%d", columns ? RawColW(C1()) : RawRowH((int)R1()));
+  if (!AskText(columns ? "Column width in pixels (16-240):" : "Row height in pixels (8-120):", text)) return;
+  v = strtol(text, &end, 10);
+  if (end == text || *end || v < (columns ? 16 : 8) || v > (columns ? 240 : 120)) { SysBeep(); return; }
+  Mark();
+  Resize(columns, (int)v - (columns ? RawColW(C1()) : RawRowH((int)R1())), (int)v);
 }
 
 /* =SUM over the numbers directly above the active cell, else to its left. */
@@ -997,13 +1010,38 @@ static void FindNext(void) {
 
 static void DoFind(void) { if (grid && AskText("Find:", findText)) FindNext(); }
 
+static int AskSave(void);
+/* Stop at each match from the top of the sheet: Replace, Skip or Cancel. */
+static void ReplaceEach(void) {
+  gx_u32 r; gx_u16 c; int i, marked = 0, seen = 0; char buf[ENTRY_MAX + 2];
+  for (r = 0; r < NROWS; r++) for (c = 0; c < NCOLS; c++) {
+    if (!gx_sheet_cell(sheet, r, c) || !EditText(r, c, buf, ENTRY_MAX) || !Holds(buf, findText)) continue;
+    seen = 1;
+    SelectCell(r, c);
+    askMsg = "Replace this one?"; askLabel[0] = "Replace"; askLabel[1] = "Skip";
+    i = AskSave();
+    askMsg = "Save changes to this sheet?"; askLabel[0] = "Save"; askLabel[1] = "Don't Save";
+    if (i == 0) return;
+    if (i != 1) continue;
+    if (!marked) { Mark(); marked = 1; }
+    if (gx_grid_replace_at(grid, sheet, r, c, findText, replText)) { dirty = 1; Changed(); }
+  }
+  if (!seen) SysBeep();
+}
+
 static void DoReplace(void) {
+  int k;
   if (!grid) return;
   if (editing) Commit();
-  if (!AskText("Replace every:", findText) || !findText[0] || !AskText("With:", replText)) return;
-  Mark();
-  if (gx_grid_replace(grid, sheet, findText, replText) > 0) { dirty = 1; Changed(); }
-  else SysBeep();
+  if (!AskText("Replace:", findText) || !findText[0] || !AskText("With:", replText)) return;
+  pickItem[0] = (char *)"One at a time"; pickItem[1] = (char *)"Every match";
+  k = Pick("Replace", 2);
+  if (k == 0) ReplaceEach();
+  else if (k == 1) {
+    Mark();
+    if (gx_grid_replace(grid, sheet, findText, replText) > 0) { dirty = 1; Changed(); }
+    else SysBeep();
+  }
 }
 
 static void DoGoTo(void) {
@@ -1077,6 +1115,13 @@ static void SheetCommand(int item) {
       Mark();
       if (gx_grid_rename_sheet(grid, cur, nameText) != 0) { SysBeep(); return; }
       break;
+    case 487: {
+      int rc;
+      Mark(); selShown = 0;
+      rc = gx_grid_copy_sheet(grid, cur);
+      if (rc) { Notice("The sheet could not be copied."); return; }
+      dirty = 1; Recalc(); ShowSheet(cur + 1);
+      return; }
     case 485: Mark(); if (cur == 0 || gx_grid_move_sheet(grid, cur, cur - 1) != 0) { SysBeep(); return; } cur--; break;
     case 486: Mark(); if (cur + 1 >= grid->nsheets || gx_grid_move_sheet(grid, cur, cur + 1) != 0) { SysBeep(); return; } cur++; break;
     default: return;
@@ -2125,6 +2170,7 @@ static void InitMenus(void) {
                      "--Rename Sheet...\\N484V\r"
                      "--Move Left\\N485\r"
                      "--Move Right\\N486\r"
+                     "--Copy Sheet\\N487\r"
                      ".\r"), 0);
   InsertMenu(NewMenu(">> Table\\N13\r"
                      "--Insert Table...\\N550V\r"
@@ -2176,6 +2222,8 @@ static void InitMenus(void) {
                      "--Hide Columns\\N310\r"
                      "--Unhide Rows\\N311\r"
                      "--Unhide Columns\\N312V\r"
+                     "--Column Width...\\N315\r"
+                     "--Row Height...\\N316V\r"
                      "--AutoFit Row Height\\N313\r"
                      "--AutoFit Column Width\\N314\r"
                      ".\r"), 0);
@@ -2266,7 +2314,7 @@ static void InitMenus(void) {
                      "--Fill Right\\N264*Rr\r"
                      "--Find...\\N410*Ff\r"
                      "--Find Next\\N411*Gg\r"
-                     "--Replace All...\\N413*Hh\r"
+                     "--Replace...\\N413*Hh\r"
                      "--Go To...\\N412\r"
                      ".\r"), 0);
   InsertMenu(NewMenu(">>File\\N2\r"
@@ -2388,6 +2436,10 @@ static void HandleMenu(int item) {
     if (grid && !message) NumberFormat();
     HiliteMenu(0, menu); return;
   }
+  if (item == 315 || item == 316) {
+    if (grid && !message) SetSize(item == 315);
+    HiliteMenu(0, menu); return;
+  }
   if (item >= 611 && item <= 614) {
     if (grid && !message) { if (item == 613) CellBorders(); else if (item == 614) CellVAlign(); else CellColor(item == 611 ? GX_XF_FG : GX_XF_BG); }
     HiliteMenu(0, menu); return;
@@ -2443,10 +2495,10 @@ static void HandleMenu(int item) {
     case 301: Shift(1, 1L); break;
     case 302: Shift(0, -1L); break;
     case 303: Shift(1, -1L); break;
-    case 304: Resize(1, 16); break;
-    case 305: Resize(1, -16); break;
-    case 306: Resize(0, 2); break;
-    case 307: Resize(0, -2); break;
+    case 304: Resize(1, 16, 0); break;
+    case 305: Resize(1, -16, 0); break;
+    case 306: Resize(0, 2, 0); break;
+    case 307: Resize(0, -2, 0); break;
     case 308: AutoSum(); break;
     case 400: Sort(0); break;
     case 401: Sort(1); break;
@@ -2465,7 +2517,7 @@ static void HandleMenu(int item) {
     case 312: Unhide(1); break;
     case 313: AutoFit(0); break;
     case 314: AutoFit(1); break;
-    case 480: case 481: case 482: case 483: case 484: case 485: case 486: SheetCommand(item); break;
+    case 480: case 481: case 482: case 483: case 484: case 485: case 486: case 487: SheetCommand(item); break;
     case 490: Freeze(selR, selC); break;
     case 491: Freeze(1, 0); break;
     case 492: Freeze(0, 1); break;

@@ -95,6 +95,8 @@ int  gx_grid_copy_cell(gx_grid *g, gx_sheet *sh, gx_u32 sr, gx_u16 sc, gx_u32 dr
 int  gx_grid_restyle(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2, int what, gx_u32 value);
 void gx_numfmt_decimals(const char *code, int delta, char *out, size_t cap);    /* one decimal more (1) or fewer (-1) */
 long gx_grid_replace(gx_grid *g, gx_sheet *sh, const char *what, const char *with);   /* in typed text and formulas; cells changed */
+int  gx_grid_replace_at(gx_grid *g, gx_sheet *sh, gx_u32 row, gx_u16 col, const char *what, const char *with);   /* one cell; 1 if changed */
+int  gx_grid_copy_sheet(gx_grid *g, gx_u32 index);                      /* the copy follows the original */
 gx_merge *gx_sheet_merge_at(const gx_sheet *sh, gx_u32 row, gx_u16 col);        /* NULL if the cell is not merged */
 int  gx_grid_unmerge(gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2);   /* every merge touching the block; count */
 /* Insert or delete a block of cells, shifting the cells below (down) or to the right of it. References follow. */

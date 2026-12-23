@@ -553,4 +553,15 @@ static void test_cell_styles(void) {
   gx_grid_free(G);
 }
 
-int main(void) { RUN(test_cell_styles); RUN(test_format_choices); RUN(test_typed); RUN(test_func_set_c); RUN(test_071); RUN(test_library); RUN(test_names_tables); RUN(test_cells_merge_series); RUN(test_history); RUN(test_sheet_ops); RUN(test_replace); RUN(test_arith); RUN(test_func_set_a); RUN(test_func_set_b); RUN(test_edit_ops); RUN(test_decimals); RUN(test_chain); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }
+static void test_copy_replace(void) {
+  G = gx_grid_new(); IN("A1", "cat"); IN("A2", "cat"); F("B1", "A1&\"s\""); 
+  CHECK_EQ(gx_grid_replace_at(G, S(), 1, 0, "cat", "dog"), 1); CHECK(!strcmp(disp("A1"), "cat")); CHECK(!strcmp(disp("A2"), "dog"));
+  CHECK_EQ(gx_grid_replace_at(G, S(), 4, 4, "cat", "dog"), 0);
+  CHECK_EQ(gx_grid_copy_sheet(G, 0), 0); CHECK_EQ((int)G->nsheets, 2); CHECK(strstr(G->sheets[1]->name, "(2)") != NULL);
+  gx_grid_recalc(G);
+  { gx_wbuf w; gx_gcell *c = gx_sheet_cell(G->sheets[1], 0, 1); gx_wb_init(&w); gx_grid_display(G, G->sheets[1], c, &w); CHECK(w.len == 4 && !memcmp(w.p, "cats", 4)); gx_wb_free(&w); }
+  CHECK_EQ(gx_grid_set_input(G, G->sheets[1], 0, 0, "ox"), 0); CHECK(!strcmp(disp("A1"), "cat"));
+  gx_grid_free(G);
+}
+
+int main(void) { RUN(test_copy_replace); RUN(test_cell_styles); RUN(test_format_choices); RUN(test_typed); RUN(test_func_set_c); RUN(test_071); RUN(test_library); RUN(test_names_tables); RUN(test_cells_merge_series); RUN(test_history); RUN(test_sheet_ops); RUN(test_replace); RUN(test_arith); RUN(test_func_set_a); RUN(test_func_set_b); RUN(test_edit_ops); RUN(test_decimals); RUN(test_chain); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }
