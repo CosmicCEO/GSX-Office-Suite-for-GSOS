@@ -300,8 +300,13 @@ static int WrapEnd(const char *s, int n, int i, int room) {
   return n;
 }
 
-static void WrapCell(const Rect *b, const char *s, int n, int lh) {
-  int i = 0, y = b->v1 + lh - 1, end;
+static void WrapCell(const Rect *b, const char *s, int n, int lh, int va) {
+  int i = 0, y = b->v1 + lh - 1, end, lines = 0, room;
+  if (va == GX_VA_MIDDLE || va == GX_VA_BOTTOM) {               /* wrapped text starts at the top unless asked otherwise */
+    for (end = 0; end < n; lines++) end = WrapEnd(s, n, end, b->h2 - b->h1 - 6);
+    room = b->v2 - b->v1 - 2 - lines * lh;
+    if (room > 0) y += va == GX_VA_MIDDLE ? room / 2 : room;
+  }
   while (i < n && y < b->v2) {
     end = WrapEnd(s, n, i, b->h2 - b->h1 - 6);
     MoveTo(b->h1 + 3, y); DrawText((Pointer)(s + i), end - i);
@@ -309,10 +314,15 @@ static void WrapCell(const Rect *b, const char *s, int n, int lh) {
   }
 }
 
-static void Borders(const Rect *b, int kind) {          /* 1: all round, 2: heavy bottom */
+static void Borders(const Rect *b, int kind) {          /* GX_BD_* */
   Rect in = *b;
-  if (kind == 1) { InsetRect(&in, 1, 1); FrameRect(&in); }
-  else { MoveTo(b->h1, b->v2 - 2); LineTo(b->h2 - 1, b->v2 - 2); }
+  InsetRect(&in, 1, 1);
+  if (kind & GX_BD_ALL) FrameRect(&in);
+  if (kind & GX_BD_HEAVY_BOTTOM) { MoveTo(b->h1, b->v2 - 2); LineTo(b->h2 - 1, b->v2 - 2); }
+  if (kind & GX_BD_TOP) { MoveTo(b->h1, in.v1); LineTo(b->h2 - 1, in.v1); }
+  if (kind & GX_BD_BOTTOM) { MoveTo(b->h1, in.v2 - 1); LineTo(b->h2 - 1, in.v2 - 1); }
+  if (kind & GX_BD_LEFT) { MoveTo(in.h1, b->v1); LineTo(in.h1, b->v2 - 1); }
+  if (kind & GX_BD_RIGHT) { MoveTo(in.h2 - 1, b->v1); LineTo(in.h2 - 1, b->v2 - 1); }
 }
 
 /* The cell's background: the white inside it takes the colour. */
@@ -324,7 +334,7 @@ static void Fill(const Rect *b, int bg) {
 }
 
 static void DrawCell(gx_u32 r, gx_u16 c) {
-  Rect b; char buf[ENTRY_MAX + 2]; int n, w, i, x, face, align = 0, bg = 15, border; const gx_gcell *cell; const gx_xf *xf; const gx_tbl *t;
+  Rect b; char buf[ENTRY_MAX + 2]; int n, w, i, x, y, skip = 0, red = 0, face, align = 0, bg = 15, border; const gx_gcell *cell; const gx_xf *xf; const gx_tbl *t;
   if (!ColW((int)c) || !RowH((int)r) || Covered(r, c)) return;
   CellRect(r, c, &b);
   EraseRect(&b);
@@ -343,9 +353,9 @@ static void DrawCell(gx_u32 r, gx_u16 c) {
   if (!align) align = xf->halign;
   if (!align) align = IsNumeric(cell) ? 3 : 1;
   CellFont(cell && cell->xf < grid->nxfs ? &grid->xfs[cell->xf] : NULL);
-  SetTextFace(face & ~GF_UNDERLINE);
+  SetTextFace(face & ~(GF_UNDERLINE | GF_STRIKE));
   if (cell && cell->xf < grid->nxfs && (grid->xfs[cell->xf].valign & GX_WRAP) && !IsNumeric(cell)) {
-    WrapCell(&b, buf, n, LineH(cell));
+    WrapCell(&b, buf, n, LineH(cell), xf->valign & GX_VALIGN_MASK);
     SetTextFace(0); UseFont(0, 0);
     Fill(&b, bg);
     return;
@@ -368,13 +378,26 @@ static void DrawCell(gx_u32 r, gx_u16 c) {
     int in = 8 * (int)((grid->xfs[cell->xf].valign & GX_INDENT_MASK) >> GX_INDENT_SHIFT);
     if (in && w + in < b.h2 - b.h1 - 4) x += align == 3 ? -in : in;
   }
-  MoveTo(x, b.v2 - 3);
-  DrawText((Pointer)buf, i);
+  y = b.v2 - 3;
+  if (cell) {
+    int va = xf->valign & GX_VALIGN_MASK, room = b.v2 - b.v1 - LineH(cell);
+    if (room > 0 && va == GX_VA_TOP) y -= room; else if (room > 1 && va == GX_VA_MIDDLE) y -= room / 2;
+    if (cell->type != GC_STR && xf->numfmt < grid->nfmts) {
+      const char *f = grid->fmts[xf->numfmt];
+      if (cell->type == GC_NUM && cell->num < 0 && strstr(f, "[Red]")) red = 1;
+      if (align == 3 && buf[0] == ' ' && buf[1] == '$' && strstr(f, "* ")) {     /* accounting: the sign stays at the left edge */
+        MoveTo(b.h1 + 4, y); DrawChar('$'); skip = 2; w -= CharWidth(' ') + CharWidth('$'); x = b.h2 - 3 - w;
+      }
+    }
+  }
+  MoveTo(x, y);
+  DrawText((Pointer)(buf + skip), i - skip);
   SetTextFace(0);
-  if (face & GF_UNDERLINE) { MoveTo(x, b.v2 - 2); LineTo(x + w, b.v2 - 2); }
+  if (face & GF_UNDERLINE) { MoveTo(x, y + 1); LineTo(x + w, y + 1); }
+  if (face & GF_STRIKE) { MoveTo(x, y - 3); LineTo(x + w, y - 3); }
   UseFont(0, 0);
-  if (cell && cell->xf < grid->nxfs && grid->xfs[cell->xf].fg != GX_NOCOLOR) {   /* black pixels take the text colour */
-    int fg = QDColorIn(&grid->c, grid->xfs[cell->xf].fg, 0);
+  if (red || (cell && cell->xf < grid->nxfs && grid->xfs[cell->xf].fg != GX_NOCOLOR)) {   /* black pixels take the text colour */
+    int fg = red ? 4 : QDColorIn(&grid->c, grid->xfs[cell->xf].fg, 0);
     if (fg) { Rect t; SetRect(&t, x, b.v1 + 1, x + w, b.v2 - 1); SetPenMode(modeOR); Dither(fg); PaintRect(&t); SetPenMode(modeCopy); SetSolidPenPat(0); }
   }
   Fill(&b, bg);
@@ -2161,7 +2184,10 @@ static void InitMenus(void) {
                      "--18 Point\\N454\r"
                      "--24 Point\\N455V\r"
                      "--Larger\\N456\r"
-                     "--Smaller\\N457\r"
+                     "--Smaller\\N457V\r"
+                     "--Strikethrough\\N610\r"
+                     "--Text Color...\\N611\r"
+                     "--Fill Color...\\N612\r"
                      ".\r"), 0);
   InsertMenu(NewMenu(">> Format\\N4\r"
                      "--Bold\\N270*Bb\r"
@@ -2171,6 +2197,8 @@ static void InitMenus(void) {
                      "--Align Left\\N274\r"
                      "--Align Center\\N275\r"
                      "--Align Right\\N276\r"
+                     "--Vertical Align...\\N614\r"
+                     "--Borders...\\N613\r"
                      "--Wrap Text\\N277V\r"
                      "--Number Format...\\N600\r"
                      "--More Decimals\\N285\r"
@@ -2246,7 +2274,52 @@ static void CloseDoc(void) {
 static int Changes(int item) {
   return item == 253 || item == 260 || item == 264 || item == 265 || (item >= 270 && item <= 286) || (item >= 300 && item <= 314)
       || item == 400 || item == 401 || (item >= 440 && item <= 457) || (item >= 490 && item <= 493)
-      || (item >= 500 && item <= 516) || (item >= 530 && item <= 537);
+      || (item >= 500 && item <= 516) || (item >= 530 && item <= 537) || item == 610;
+}
+
+/* One of the sixteen screen colours, or none, for the text or the fill. */
+static void CellColor(int what) {
+  static const char *const name[17] = { "Automatic", "Black", "Navy", "Olive", "Gray", "Maroon", "Purple", "Orange", "Pink", "Green", "Teal", "Lime", "Aqua", "Silver", "Sky", "Cream", "White" };
+  int i, k, v = GX_NOCOLOR;
+  if (editing) Commit();
+  for (i = 0; i < 17; i++) pickItem[i] = (char *)name[i];
+  k = Pick(what == GX_XF_FG ? "Text Color" : "Fill Color", 17);
+  if (k < 0) return;
+  Mark();
+  if (k && !(what == GX_XF_FG && k == 1)) {
+    gx_common_add_color(&grid->c, 0x000);                       /* entry 0 means "none", so it must be black */
+    v = gx_common_add_color(&grid->c, k == 1 ? 0x001 : qdRgb[k - 1]);
+    if (v < 0) { SysBeep(); return; }
+  }
+  Restyle(what, (gx_u32)v);
+}
+
+/* Borders and vertical alignment are picked the same way. */
+static void CellBorders(void) {
+  static const char *const name[8] = { "No border", "All borders", "Outside", "Bottom", "Top", "Left", "Right", "Thick bottom" };
+  int i, k; gx_u32 r1 = R1(), r2 = R2(); gx_u16 c1 = C1(), c2 = C2();
+  if (editing) Commit();
+  for (i = 0; i < 8; i++) pickItem[i] = (char *)name[i];
+  k = Pick("Borders", 8);
+  if (k < 0) return;
+  Mark();
+  if (k < 2 || k == 7) { Restyle(GX_XF_BORDERS, k == 7 ? GX_BD_HEAVY_BOTTOM : k == 1 ? GX_BD_ALL : 0); return; }
+  if (k == 2 || k == 4) gx_grid_restyle(grid, sheet, r1, c1, r1, c2, GX_XF_EDGE, GX_BD_TOP);
+  if (k == 2 || k == 3) gx_grid_restyle(grid, sheet, r2, c1, r2, c2, GX_XF_EDGE, GX_BD_BOTTOM);
+  if (k == 2 || k == 5) gx_grid_restyle(grid, sheet, r1, c1, r2, c1, GX_XF_EDGE, GX_BD_LEFT);
+  if (k == 2 || k == 6) gx_grid_restyle(grid, sheet, r1, c2, r2, c2, GX_XF_EDGE, GX_BD_RIGHT);
+  Changed();
+}
+
+static void CellVAlign(void) {
+  static const char *const name[3] = { "Top", "Middle", "Bottom" };
+  int i, k;
+  if (editing) Commit();
+  for (i = 0; i < 3; i++) pickItem[i] = (char *)name[i];
+  k = Pick("Vertical Alignment", 3);
+  if (k < 0) return;
+  Mark();
+  Restyle(GX_XF_VALIGN, (gx_u32)(k + GX_VA_TOP));
 }
 
 /* Each line shows what the format looks like. The last one asks for a format code. */
@@ -2280,8 +2353,13 @@ static void HandleMenu(int item) {
     if (grid && !message) NumberFormat();
     HiliteMenu(0, menu); return;
   }
+  if (item >= 611 && item <= 614) {
+    if (grid && !message) { if (item == 613) CellBorders(); else if (item == 614) CellVAlign(); else CellColor(item == 611 ? GX_XF_FG : GX_XF_BG); }
+    HiliteMenu(0, menu); return;
+  }
   if (Changes(item) && grid && !message) { if (editing) Commit(); Mark(); }
   switch (item) {
+    case 610: Restyle(GX_XF_FACE, GF_STRIKE); break;
     case 250: Undo(0); break;
     case 500: Restyle(GX_XF_INDENT, 1); break;
     case 501: Restyle(GX_XF_INDENT, 0); break;

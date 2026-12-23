@@ -542,4 +542,15 @@ static void test_format_choices(void) {
   CHECK(!strcmp(numf("m/d/yyyy h:mm", 45688.25), "1/31/2025 6:00"));
 }
 
-int main(void) { RUN(test_format_choices); RUN(test_typed); RUN(test_func_set_c); RUN(test_071); RUN(test_library); RUN(test_names_tables); RUN(test_cells_merge_series); RUN(test_history); RUN(test_sheet_ops); RUN(test_replace); RUN(test_arith); RUN(test_func_set_a); RUN(test_func_set_b); RUN(test_edit_ops); RUN(test_decimals); RUN(test_chain); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }
+static void test_cell_styles(void) {
+  gx_gcell *c;
+  G = gx_grid_new(); IN("B2", "x");
+  CHECK_EQ(gx_grid_restyle(G, S(), 1, 1, 1, 1, GX_XF_VALIGN, GX_VA_MIDDLE), 0);
+  CHECK_EQ(gx_grid_restyle(G, S(), 1, 1, 1, 1, GX_XF_EDGE, GX_BD_TOP), 0);
+  CHECK_EQ(gx_grid_restyle(G, S(), 1, 1, 1, 1, GX_XF_EDGE, GX_BD_LEFT), 0);
+  c = gx_sheet_cell(S(), 1, 1);
+  CHECK_EQ(G->xfs[c->xf].borders, GX_BD_TOP | GX_BD_LEFT); CHECK_EQ(G->xfs[c->xf].valign & GX_VALIGN_MASK, GX_VA_MIDDLE);
+  gx_grid_free(G);
+}
+
+int main(void) { RUN(test_cell_styles); RUN(test_format_choices); RUN(test_typed); RUN(test_func_set_c); RUN(test_071); RUN(test_library); RUN(test_names_tables); RUN(test_cells_merge_series); RUN(test_history); RUN(test_sheet_ops); RUN(test_replace); RUN(test_arith); RUN(test_func_set_a); RUN(test_func_set_b); RUN(test_edit_ops); RUN(test_decimals); RUN(test_chain); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }

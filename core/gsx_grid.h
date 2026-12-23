@@ -75,9 +75,13 @@ int  gx_grid_parse_ref(const char *s, gx_u32 *row, gx_u16 *col);                
 int  gx_grid_sort(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2, gx_u16 keycol, int descending);
 /* editing (gsx_edit.c) */
 enum { GX_XF_FACE = 0, GX_XF_HALIGN = 1, GX_XF_NUMFMT = 2, GX_XF_FONT = 3, GX_XF_SIZE = 4, GX_XF_WRAP = 5,
-       GX_XF_INDENT = 6 /* value 1: one level in, 0: one out */, GX_XF_FG = 7, GX_XF_BG = 8, GX_XF_BORDERS = 9 };   /* fg, bg: palette index, 0 = the default */
+       GX_XF_INDENT = 6 /* value 1: one level in, 0: one out */, GX_XF_FG = 7, GX_XF_BG = 8, GX_XF_BORDERS = 9,
+       GX_XF_VALIGN = 10 /* GX_VA_* */, GX_XF_EDGE = 11 /* add GX_BD_* edges to what is there */ };   /* fg, bg: palette index, 0 = the default */
 #define GX_INDENT_SHIFT 4
 #define GX_INDENT_MASK  0x70u                 /* in gx_xf.valign: indent level 0..7 */
+#define GX_VALIGN_MASK 0x0Fu                  /* in gx_xf.valign */
+enum { GX_VA_DEFAULT = 0, GX_VA_TOP = 1, GX_VA_MIDDLE = 2, GX_VA_BOTTOM = 3 };
+enum { GX_BD_ALL = 1, GX_BD_HEAVY_BOTTOM = 2, GX_BD_TOP = 4, GX_BD_LEFT = 8, GX_BD_BOTTOM = 16, GX_BD_RIGHT = 32 };   /* gx_xf.borders */
 #define GX_NOCOLOR 0u                         /* so palette entry 0 of a sheet file is always black */
 #define GX_WRAP   0x80u                       /* in gx_xf.valign */
 #define GX_HIDDEN 0x8000u                     /* in a column width or row height; the size is kept for unhiding */

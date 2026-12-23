@@ -240,6 +240,8 @@ int gx_grid_restyle(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, g
     } else if (what == GX_XF_FG) xf.fg = (gx_u8)value;
     else if (what == GX_XF_BG) xf.bg = (gx_u8)value;
     else if (what == GX_XF_BORDERS) xf.borders = (gx_u8)value;
+    else if (what == GX_XF_VALIGN) xf.valign = (gx_u8)((xf.valign & ~GX_VALIGN_MASK) | (value & GX_VALIGN_MASK));
+    else if (what == GX_XF_EDGE) xf.borders = (gx_u8)(xf.borders | value);
     else xf.numfmt = value;
     id = gx_grid_xf_add(g, &xf);
     if (id < 0) return GX_E_NOMEM;
