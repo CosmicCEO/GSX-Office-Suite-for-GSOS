@@ -12,7 +12,7 @@ void gx_sheet_free(gx_sheet *sh) {
   gx_u32 i;
   if (!sh) return;
   for (i = 0; i < sh->ncells; i++) gx_free(sh->cells[i].tok);
-  gx_free(sh->cells); gx_free(sh->rowh); gx_free(sh->merges); gx_free(sh->tables); gx_free(sh->dvals); gx_node_free_list(sh->extras); gx_free(sh);
+  gx_free(sh->cells); gx_free(sh->rowh); gx_free(sh->merges); gx_free(sh->tables); gx_free(sh->dvals); gx_free(sh->cond.v); gx_free(sh->filt.v); gx_node_free_list(sh->extras); gx_free(sh);
 }
 gx_sheet *gx_grid_add_sheet(gx_grid *g, const char *name) {
   gx_sheet *sh, **np; gx_u32 i;
@@ -229,6 +229,51 @@ void gx_grid_edit_number(const gx_grid *g, const gx_gcell *c, char *out, size_t 
 int gx_grid_reads_as_number(const char *text) {
   double d; const char *fmt; char when[32];
   return typed_number(text, &d, &fmt) || typed_when(text, &d, when);
+}
+static int ci_holds(const char *hay, const char *needle) {
+  int i, j;
+  for (i = 0; hay[i]; i++) {
+    for (j = 0; needle[j] && toupper((unsigned char)hay[i + j]) == toupper((unsigned char)needle[j]); j++) ;
+    if (!needle[j]) return 1;
+  }
+  return 0;
+}
+/* The number a rule's text means: 12, $1,200, 50%, a date or a time. */
+static int rule_number(const char *s, double *out) {
+  const char *fmt; char when[32];
+  return typed_number(s, out, &fmt) || typed_when(s, out, when);
+}
+int gx_grid_test(const gx_grid *g, const gx_sheet *sh, gx_u32 row, gx_u16 col, int op, const char *a, const char *b) {
+  const gx_gcell *x = gx_sheet_cell(sh, row, col); static char text[128]; double v = 0, p, q; int num = 0; size_t n = 0; gx_wbuf w;
+  text[0] = 0;
+  if (x && x->type != GC_BLANK) {
+    if (x->type == GC_NUM) v = x->num, num = 1;
+    else if (x->type == GC_FORMULA && x->ctype == GC_NUM) v = x->cnum, num = 1;
+    gx_wb_init(&w);
+    if (!gx_grid_display(g, sh, x, &w) && !w.err) { n = w.len < sizeof text - 1 ? (size_t)w.len : sizeof text - 1; memcpy(text, w.p, n); }
+    text[n] = 0; gx_wb_free(&w);
+  }
+  if (op == GX_OP_NOT) { if (strlen(a) == GX_RULE_TEXT - 1) text[GX_RULE_TEXT - 1] = 0; return !(ci_holds(text, a) && strlen(text) == strlen(a)); }
+  if (!text[0]) return 0;
+  if (op == GX_OP_CONTAINS) return ci_holds(text, a);
+  if (op == GX_OP_EQ) {
+    if (num && rule_number(a, &p)) return v == p;
+    return ci_holds(text, a) && strlen(text) == strlen(a);
+  }
+  if (!num || !rule_number(a, &p)) return 0;
+  if (op == GX_OP_GT) return v > p;
+  if (op == GX_OP_LT) return v < p;
+  if (op != GX_OP_BETWEEN || !rule_number(b, &q)) return 0;
+  return p <= q ? v >= p && v <= q : v >= q && v <= p;
+}
+void gx_grid_cond_look(const gx_grid *g, const gx_sheet *sh, gx_u32 row, gx_u16 col, int *fg, int *bg) {
+  gx_u32 i;
+  for (i = 0; i < sh->cond.n; i++) {
+    const gx_crule *c = &sh->cond.v[i];
+    if (row < c->r1 || row > c->r2 || col < c->c1 || col > c->c2 || !gx_grid_test(g, sh, row, col, c->op, c->a, c->b)) continue;
+    if (c->fg) *fg = c->fg;
+    if (c->bg) *bg = c->bg;
+  }
 }
 int gx_grid_recalc(gx_grid *g) { return gx_formula_eval_all(g); }
 int gx_grid_formula_text(const gx_grid *g, const gx_gcell *c, gx_wbuf *w) {
@@ -632,6 +677,11 @@ static int addk(gx_node *g, const char *tag, gx_wbuf *w) {
   if (rc) { gx_node_free_list(k); return rc; }
   gx_node_add_kid(g, k); return GX_OK;
 }
+static void put_rules(gx_wbuf *w, const gx_rules *l) {
+  gx_u32 i;
+  gx_wb_vu(w, l->n);
+  for (i = 0; i < l->n; i++) { const gx_crule *c = &l->v[i]; gx_wb_vu(w, c->r1); gx_wb_vu(w, c->c1); gx_wb_vu(w, c->r2); gx_wb_vu(w, c->c2); gx_wb_u8(w, c->op); gx_wb_u8(w, c->fg); gx_wb_u8(w, c->bg); gx_wb_pstr(w, c->a); gx_wb_pstr(w, c->b); }
+}
 int gx_grid_save(const gx_grid *g, gx_wbuf *out) {
   gx_node *list = NULL, *grp = NULL; gx_wbuf w; gx_u32 i, s, k; int rc;
   if ((rc = gx_common_emit(&g->c, grid_features(g), &list))) goto done;
@@ -716,6 +766,14 @@ int gx_grid_save(const gx_grid *g, gx_wbuf *out) {
       for (i = 0; i < sh->ndvals; i++) { const gx_dval *v = &sh->dvals[i]; gx_wb_vu(&w, v->r1); gx_wb_vu(&w, v->c1); gx_wb_vu(&w, v->r2); gx_wb_vu(&w, v->c2); gx_wb_pstr(&w, v->rule); }
       if ((rc = addk(sg, "dval", &w))) { gx_node_free_list(sg); goto done; }
     }
+    if (sh->cond.n) {
+      gx_wb_init(&w); put_rules(&w, &sh->cond);
+      if ((rc = addk(sg, "cfmt", &w))) { gx_node_free_list(sg); goto done; }
+    }
+    if (sh->filt.n) {
+      gx_wb_init(&w); put_rules(&w, &sh->filt);
+      if ((rc = addk(sg, "filt", &w))) { gx_node_free_list(sg); goto done; }
+    }
     if (sh->header[0] || sh->footer[0]) {
       gx_wb_init(&w); gx_wb_pstr(&w, sh->header); gx_wb_pstr(&w, sh->footer);
       if ((rc = addk(sg, "hdft", &w))) { gx_node_free_list(sg); goto done; }
@@ -730,6 +788,21 @@ done:
   gx_node_free_list(grp); gx_node_free_list(list); return rc;
 }
 
+static int get_rules(const gx_node *k, gx_rules *l) {
+  gx_rbuf r; gx_u32 i, n; static gx_crule c;
+  gx_rb_init(&r, k->data, k->len); n = gx_rb_vu(&r);
+  if (r.err || n > GX_MAX_RULES) return GX_E_FORMAT;
+  for (i = 0; i < n; i++) {
+    gx_u32 b, d;
+    memset(&c, 0, sizeof c);
+    c.r1 = gx_rb_vu(&r); b = gx_rb_vu(&r); c.r2 = gx_rb_vu(&r); d = gx_rb_vu(&r);
+    c.op = gx_rb_u8(&r); c.fg = gx_rb_u8(&r); c.bg = gx_rb_u8(&r);
+    if (gx_rb_pstr(&r, c.a, sizeof c.a) || gx_rb_pstr(&r, c.b, sizeof c.b) || r.err || c.op > GX_OP_NOT || c.r1 > c.r2 || c.r2 >= GX_MAX_ROWS || b > d || d >= GX_MAX_COLS) return GX_E_FORMAT;
+    c.c1 = (gx_u16)b; c.c2 = (gx_u16)d;
+    if (gx_rules_add(l, &c)) return GX_E_NOMEM;
+  }
+  return GX_OK;
+}
 static int load_sheet(gx_grid *g, const gx_node *sg) {
   const gx_node *k; gx_sheet *sh = NULL; gx_rbuf r; gx_u32 i, j, prevrow = 0; int havehdr = 0, rc = GX_OK; char name[64];
   for (k = sg->kids; k; k = k->next) {
@@ -817,6 +890,10 @@ static int load_sheet(gx_grid *g, const gx_node *sg) {
         if (gx_rb_pstr(&r, v->rule, sizeof v->rule) || r.err || v->r1 > v->r2 || v->r2 >= GX_MAX_ROWS || b > d || d >= GX_MAX_COLS) return GX_E_FORMAT;
         v->c1 = (gx_u16)b; v->c2 = (gx_u16)d; sh->ndvals = i + 1;
       }
+    } else if (!memcmp(k->tag, "cfmt", 4) && !sh->cond.n) {
+      if ((rc = get_rules(k, &sh->cond))) return rc;
+    } else if (!memcmp(k->tag, "filt", 4) && !sh->filt.n) {
+      if ((rc = get_rules(k, &sh->filt))) return rc;
     } else if (!memcmp(k->tag, "hdft", 4)) {
       gx_rb_init(&r, k->data, k->len);
       if (gx_rb_pstr(&r, sh->header, sizeof sh->header) || gx_rb_pstr(&r, sh->footer, sizeof sh->footer)) return GX_E_FORMAT;

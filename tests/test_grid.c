@@ -564,4 +564,58 @@ static void test_copy_replace(void) {
   gx_grid_free(G);
 }
 
-int main(void) { RUN(test_copy_replace); RUN(test_cell_styles); RUN(test_format_choices); RUN(test_typed); RUN(test_func_set_c); RUN(test_071); RUN(test_library); RUN(test_names_tables); RUN(test_cells_merge_series); RUN(test_history); RUN(test_sheet_ops); RUN(test_replace); RUN(test_arith); RUN(test_func_set_a); RUN(test_func_set_b); RUN(test_edit_ops); RUN(test_decimals); RUN(test_chain); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }
+static int hidden(gx_u32 r) { return r < S()->nrowh && (S()->rowh[r] & GX_FILTERED) != 0; }
+static gx_crule rule(int op, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2, const char *a, const char *b) {
+  gx_crule c; memset(&c, 0, sizeof c); c.op = (gx_u8)op; c.r1 = r1; c.c1 = c1; c.r2 = r2; c.c2 = c2; strcpy(c.a, a); strcpy(c.b, b); return c;
+}
+static void test_rules_filter_paint(void) {
+  gx_crule c; int fg = 0, bg = 0; gx_wbuf w; gx_grid *g2 = NULL; gx_u32 xf[2];
+  G = gx_grid_new();
+  IN("A1", "Item"); IN("A2", "apple"); IN("A3", "Banana"); IN("A4", "cherry"); IN("B1", "Cost"); IN("B2", "$5"); IN("B3", "12"); F("B4", "B3*2"); gx_grid_recalc(G);
+  CHECK(gx_grid_test(G, S(), 1, 1, GX_OP_EQ, "5", "")); CHECK(gx_grid_test(G, S(), 1, 1, GX_OP_EQ, "$5", "")); CHECK(!gx_grid_test(G, S(), 2, 1, GX_OP_EQ, "1", ""));
+  CHECK(gx_grid_test(G, S(), 3, 1, GX_OP_GT, "20", "")); CHECK(!gx_grid_test(G, S(), 1, 1, GX_OP_GT, "5", "")); CHECK(gx_grid_test(G, S(), 1, 1, GX_OP_LT, "$6", ""));
+  CHECK(gx_grid_test(G, S(), 2, 1, GX_OP_BETWEEN, "20", "12")); CHECK(!gx_grid_test(G, S(), 3, 1, GX_OP_BETWEEN, "1", "12"));
+  CHECK(gx_grid_test(G, S(), 2, 0, GX_OP_CONTAINS, "NAN", "")); CHECK(gx_grid_test(G, S(), 2, 0, GX_OP_EQ, "banana", ""));
+  CHECK(!gx_grid_test(G, S(), 2, 0, GX_OP_GT, "1", "")); CHECK(!gx_grid_test(G, S(), 8, 1, GX_OP_LT, "1", ""));
+
+  c = rule(GX_OP_GT, 1, 1, 3, 1, "10", ""); c.bg = 3; CHECK_EQ(gx_rules_add(&S()->cond, &c), 0);
+  c = rule(GX_OP_LT, 1, 1, 3, 1, "15", ""); c.fg = 4; CHECK_EQ(gx_rules_add(&S()->cond, &c), 0);
+  gx_grid_cond_look(G, S(), 2, 1, &fg, &bg); CHECK(fg == 4 && bg == 3);
+  fg = bg = 0; gx_grid_cond_look(G, S(), 2, 0, &fg, &bg); CHECK(!fg && !bg);
+
+  c = rule(GX_OP_NOT, 0, 0, 3, 0, "BANANA", ""); CHECK_EQ(gx_rules_add(&S()->filt, &c), 0);
+  CHECK_EQ(gx_grid_apply_filters(G, S()), 0); CHECK(!hidden(0) && !hidden(1) && hidden(2) && !hidden(3));
+  c = rule(GX_OP_GT, 0, 1, 3, 1, "10", ""); CHECK_EQ(gx_rules_add(&S()->filt, &c), 0);
+  CHECK_EQ(gx_grid_apply_filters(G, S()), 0); CHECK(!hidden(0) && hidden(1) && hidden(2) && !hidden(3));
+
+  gx_wb_init(&w); CHECK(gx_grid_save(G, &w) == 0); CHECK(gx_grid_load(w.p, w.len, &g2) == 0); gx_wb_free(&w);
+  CHECK(g2 && g2->sheets[0]->cond.n == 2 && g2->sheets[0]->filt.n == 2 && g2->sheets[0]->cond.v[0].bg == 3 && !strcmp(g2->sheets[0]->cond.v[0].a, "10"));
+  gx_grid_free(g2);
+  CHECK_EQ(gx_grid_shift(G, S(), 0, 0, 1), 0); CHECK(S()->cond.v[0].r1 == 2 && S()->filt.v[0].r1 == 1);
+  CHECK_EQ(gx_grid_shift(G, S(), 0, 0, -1), 0);
+  gx_grid_clear_filters(S()); CHECK(!hidden(1) && !hidden(2) && !S()->filt.n);
+  CHECK_EQ(gx_rules_remove(&S()->cond, 3, 1, 3, 1), 2); CHECK_EQ((int)S()->cond.n, 0);
+
+  CHECK_EQ(gx_grid_restyle(G, S(), 0, 0, 0, 0, GX_XF_FACE, 1), 0);
+  xf[0] = gx_sheet_cell(S(), 0, 0)->xf; xf[1] = 0;
+  CHECK_EQ(gx_grid_paint(G, S(), xf, 1, 2, 5, 0, 6, 3), 0);
+  CHECK(gx_sheet_cell(S(), 5, 0)->xf == xf[0] && gx_sheet_cell(S(), 6, 2)->xf == xf[0] && !gx_sheet_cell(S(), 5, 1));
+  CHECK_EQ(gx_grid_paint(G, S(), xf, 1, 2, 0, 1, 0, 1), 0); CHECK_EQ(gx_grid_paint(G, S(), xf + 1, 1, 1, 0, 0, 0, 0), 0); CHECK_EQ((int)gx_sheet_cell(S(), 0, 0)->xf, 0);
+  gx_grid_free(G);
+}
+static void test_copy_sheet_refs(void) {
+  gx_sheet *b; gx_wbuf w; gx_gcell *c;
+  G = gx_grid_new(); CHECK(gx_grid_add_sheet(G, "Other") != NULL);
+  IN("A1", "n"); IN("A2", "2"); IN("A3", "3"); CHECK(gx_grid_add_table(G, S(), 0, 0, 2, 0, 1) != NULL);
+  F("C1", "SUM(Sheet1!A2:A3)"); F("C2", "SUM(Table1)"); F("C3", "A2*10"); CHECK_EQ(gx_grid_set_formula(G, G->sheets[1], 0, 0, "Sheet1!A2", NULL), 0);
+  CHECK_EQ(gx_grid_copy_sheet(G, 0), 0); b = G->sheets[1];
+  CHECK_EQ((int)b->ntables, 1); CHECK(!strcmp(b->tables[0].name, "Table1_2") && b->tables[0].r1 == 0 && b->tables[0].r2 == 2);
+  CHECK(gx_sheet_cell(b, 1, 0) && gx_sheet_cell(b, 1, 0)->num == 2);
+  CHECK_EQ(gx_grid_set_number(G, b, 1, 0, 100), 0); gx_grid_recalc(G);
+  CHECK(gx_sheet_cell(b, 0, 2)->cnum == 103 && gx_sheet_cell(b, 1, 2)->cnum == 103 && gx_sheet_cell(b, 2, 2)->cnum == 1000);
+  CHECK(numat("C1") == 5 && numat("C2") == 5);
+  c = gx_sheet_cell(G->sheets[2], 0, 0); CHECK(c && c->cnum == 2);          /* another sheet still reads the original */
+  gx_wb_init(&w); CHECK(gx_grid_formula_text(G, gx_sheet_cell(b, 1, 2), &w) == 0 && w.len == 13 && !memcmp(w.p, "SUM(Table1_2)", 13)); gx_wb_free(&w);
+  gx_grid_free(G);
+}
+int main(void) { RUN(test_rules_filter_paint); RUN(test_copy_sheet_refs); RUN(test_copy_replace); RUN(test_cell_styles); RUN(test_format_choices); RUN(test_typed); RUN(test_func_set_c); RUN(test_071); RUN(test_library); RUN(test_names_tables); RUN(test_cells_merge_series); RUN(test_history); RUN(test_sheet_ops); RUN(test_replace); RUN(test_arith); RUN(test_func_set_a); RUN(test_func_set_b); RUN(test_edit_ops); RUN(test_decimals); RUN(test_chain); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }
