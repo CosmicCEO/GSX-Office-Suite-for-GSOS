@@ -80,7 +80,7 @@ static int slide_add_box(gx_deck *d, gx_slide *s, gx_u8 kind, gx_s16 x, gx_s16 y
   s->boxes = b; b += s->nboxes; memset(b, 0, sizeof *b);
   b->oid = gx_common_new_oid(&d->c); b->kind = kind; b->role = role; b->x = x; b->y = y; b->w = w; b->h = h;
   b->fill = GX_NOCOLOR; b->line = GX_NOCOLOR; b->linew = 0; b->ref = st ? st->oid : 0;
-  if (!GX_BOX_HAS_STORY(kind) && kind != GB_IMAGE) { b->line = 0; b->linew = 1; }
+  if (!GX_BOX_HAS_STORY(kind) && kind != GB_IMAGE) { b->line = 0; b->linew = 1; gx_box_set_linew(b, gx_box_linew(b, d->sh), d->sh); }
   s->nboxes++; if (out) *out = b; return GX_OK;
 }
 int gx_deck_add_box(gx_deck *d, gx_slide *s, gx_u8 kind, gx_s16 x, gx_s16 y, gx_u16 w, gx_u16 h, gx_box **out) { return slide_add_box(d, s, kind, x, y, w, h, 0, out); }
@@ -399,6 +399,9 @@ int gx_deck_rboxes(gx_rbuf *r, gx_box **out, gx_u32 *n) {
 static int check_boxes(const gx_deck *d, const gx_box *b, gx_u32 n) {
   gx_u32 i; for (i = 0; i < n; i++) if (GX_BOX_HAS_STORY(b[i].kind) && b[i].ref && !gx_common_find_story(&d->c, b[i].ref)) return GX_E_FORMAT; return GX_OK;
 }
+static void in_points(gx_box *b, gx_u32 n, gx_u16 sh) {
+  gx_u32 i; for (i = 0; i < n; i++) if (b[i].linew) gx_box_set_linew(&b[i], gx_box_linew(&b[i], sh), sh);
+}
 static int load_deck(gx_deck *d, const gx_node *g) {
   const gx_node *k, *s; int rc, seen = 0; gx_rbuf r;
   for (k = g->kids; k; k = k->next) {
@@ -474,6 +477,11 @@ int gx_deck_load(const void *data, gx_u32 len, gx_deck **out) {
     if (!gx_deck_find_layout(d, s->layout_oid) || check_boxes(d, s->boxes, s->nboxes) || (s->notes_oid && !gx_common_find_story(&d->c, s->notes_oid))) { rc = GX_E_FORMAT; goto bad; }
     for (j = i + 1; j < d->nslides; j++) if (d->slides[j].oid == s->oid) { rc = GX_E_FORMAT; goto bad; }
   }
+  /* pixel widths from older files become points */
+  for (i = 0; i < d->nmasters; i++) in_points(d->masters[i].boxes, d->masters[i].nboxes, d->sh);
+  for (i = 0; i < d->nlayouts; i++) in_points(d->layouts[i].boxes, d->layouts[i].nboxes, d->sh);
+  for (i = 0; i < d->nslides; i++) in_points(d->slides[i].boxes, d->slides[i].nboxes, d->sh);
+  in_points(d->nm.boxes, d->nm.nboxes, d->sh); in_points(d->hm.boxes, d->hm.nboxes, d->sh);
   gx_node_free_list(list); *out = d; return GX_OK;
 bad:
   gx_node_free_list(list); gx_deck_free(d); return rc;

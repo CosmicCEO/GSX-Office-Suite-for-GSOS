@@ -67,8 +67,9 @@ int  gx_deck_save(const gx_deck *d, gx_wbuf *out);
 int  gx_deck_load(const void *data, gx_u32 len, gx_deck **out);
 
 /* ---- 0.7: properties, layouts, masters, themes, arranging, sizes (gsx_deckx.c) ---- */
-enum { BX_VALIGN = 1, BX_ML, BX_MT, BX_MR, BX_MB, BX_NOWRAP, BX_AUTOFIT, BX_COLS, BX_LINK, BX_TABLE, BX_EFFECT, BX_DASH, BX_CAP, BX_JOIN, BX_ALPHA };
-/* Line style: the width is gx_box.linew; the others are one-byte properties, absent = 0. BX_ALPHA: see-through quarters, 0..3. */
+enum { BX_VALIGN = 1, BX_ML, BX_MT, BX_MR, BX_MB, BX_NOWRAP, BX_AUTOFIT, BX_COLS, BX_LINK, BX_TABLE, BX_EFFECT, BX_DASH, BX_CAP, BX_JOIN, BX_ALPHA, BX_LINEPT };
+/* Line style: the width is BX_LINEPT (u16, hundredths of a point); gx_box.linew is the pre-0.7.3 width in pixels of a
+ * 150-row slide, kept near it for older readers. The others are one-byte properties, absent = 0. BX_ALPHA: see-through quarters, 0..3. */
 enum { GLD_SOLID, GLD_DASH, GLD_DOT, GLD_DASHDOT, GLD_LONGDASH, GLD_N };
 enum { GLC_FLAT, GLC_SQUARE, GLC_ROUND };
 enum { GLJ_MITER, GLJ_BEVEL, GLJ_ROUND };
@@ -84,6 +85,10 @@ enum { GR_TEXT = 7, GR_TABLEPH = 8, GR_THEMEART = 9 };  /* extra placeholder rol
 
 void gx_free_boxes(gx_box *b, gx_u32 n);
 int  gx_copy_box(gx_box *to, const gx_box *from);      /* plain copy plus its own props */
+/* line width in hundredths of a point; sh is the deck's slide height (576 to the inch) */
+gx_u16 gx_box_linew(const gx_box *b, gx_u16 sh);
+void gx_box_set_linew(gx_box *b, gx_u16 pt100, gx_u16 sh);
+int  gx_line_px(gx_u16 pt100, int page_h, gx_u16 sh);    /* rows on a slide drawn page_h tall, at least 1 */
 const char *gx_deck_layout_name(const gx_deck *d, gx_u32 i);
 int  gx_deck_layout_index(const gx_deck *d, gx_u32 oid);
 int  gx_deck_insert_layout(gx_deck *d, const char *name);             /* a title-and-content layout at the end; its index */
@@ -129,7 +134,9 @@ void gx_deck_drop_box_story(gx_deck *d, gx_u32 oid);
 /* ---- 0.7.2 ---- */
 /* copy box i on top of its own slide, moved by (dx, dy) */
 int  gx_deck_dup_box(gx_deck *d, gx_slide *s, gx_u32 i, int dx, int dy, gx_u32 *idx);
-/* every use of the font called `from` shows `to`; the number of font entries changed */
+/* every use of the font called `from` shows `to`; the number of font entries and table runs changed.
+ * Table text with no font or size of its own shows in Shaston, so it counts as Shaston. */
+int  gx_deck_plain_table_text(const gx_deck *d);
 int  gx_deck_replace_font(gx_deck *d, const char *from, const char *to);
 /* The date on every slide: a field in the format `fmt`, or the fixed text; fmt < 0 removes it. */
 int  gx_deck_master_date(gx_deck *d, int fmt, const char *fixed);
