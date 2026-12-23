@@ -2,15 +2,15 @@
 
 A native office suite for the Apple IIgs (65816, GS/OS 6): a word processor, a spreadsheet and a presentation app on the stock Toolbox. They share one document core and one compact file format, and a host-side bridge converts to and from `.docx`, `.xlsx` and `.pptx`.
 
-> **Status: 0.7.2 (pre-release). All three apps run in an emulator (CiderGS/KEGS, ROM 03, System 6.0.1). Nothing has been tested on real IIgs hardware.** Real hardware and printing gate 1.0.
+> **Status: 0.7.3 (pre-release). All three apps run in an emulator (CiderGS/KEGS, ROM 03, System 6.0.1). Nothing has been tested on real IIgs hardware.** Real hardware and printing gate 1.0.
 
 ## Download
 
-Get `GSX-OFFICE-0.7.2.2mg` (or `.po`, or the `.zip`) from [Releases](https://github.com/CosmicCEO/GSX-Office-Suite-for-GSOS/releases). Mount it next to your GS/OS 6.0.x system, or copy the files to a hard disk, and run `GSXOFFICE`. Keep the volume name `GSX.OFFICE` so the samples open at start-up. The volume holds the apps only, not System software.
+Get `GSX-OFFICE-0.7.3.2mg` (or `.po`, or the `.zip`) from [Releases](https://github.com/CosmicCEO/GSX-Office-Suite-for-GSOS/releases). Mount it next to your GS/OS 6.0.x system, or copy the files to a hard disk, and run `GSXOFFICE`. Keep the volume name `GSX.OFFICE` so the samples open at start-up. The volume holds the apps only, not System software.
 
 ## What the apps do
 
-| App | In 0.7.2 |
+| App | In 0.7.3 |
 |---|---|
 | **GSX-Write** | Styled text, named and custom styles, colour and highlight, paragraph layout, bullets and numbering, tables with styles, sort and formulas, headers, footers, page numbers, page setup, sections and columns, footnotes, ruler, zoom, symbols, borders and shading, tab stops, multilevel lists, formatting marks, page borders, insert date, find and replace, templates, document properties, undo and redo |
 | **GSX-Grids** | Formulas with more than 100 functions, defined names, number formats, fonts, merge and cell styles, tables, data validation, filter, remove duplicates, text to columns, fill series, custom sort, multiple sheets, freeze panes, zoom, header and footer, properties, typed money and dates, date, custom and accounting formats, colours and borders, conditional formatting, column filter, format painter, copy sheet, undo and redo |
@@ -35,7 +35,7 @@ Get `GSX-OFFICE-0.7.2.2mg` (or `.po`, or the `.zip`) from [Releases](https://git
 | Piece | Where | Check |
 |---|---|---|
 | Portable C core: container, text engine, layout, tables, formulas, deck | `core/` | `make check`: host suites under ASan/UBSan with random and mutated-input fuzzing |
-| The same core on the device (ORCA/C 2.3.0 B1) | `ondevice/`, `tools/mkorca_src.py` | In the emulator: smoke 37, Word 559, Grid 1700, Deck 288, Layout 2385, Section 115 checks, 0 failed |
+| The same core on the device (ORCA/C 2.3.0 B1) | `ondevice/`, `tools/mkorca_src.py` | In the emulator: smoke 37, Word 572, Grid 2124, Deck 311, Layout 2385, Section 115 checks, 0 failed |
 | Apps | `platform/` | Release volume boots and starts each app from the start screen; many new 0.7 features driven by script in the emulator; [`docs/0.7-scope.md`](docs/0.7-scope.md) says which. Not every menu item has been driven |
 | Bridge | `bridge/gsxbridge.py` (Python, standard library only), `tools/gsxconv.c` | `make check-host`; tests that need missing Python packages are skipped |
 | Optional Rust bridge on the Craft libraries | `bridge-rs/` | `tests/test_craft_bridge.py` (see `bridge-rs/README.md`) |
