@@ -187,6 +187,8 @@ GRID (GROUP)
          SORT  last sort key, optional
          tabl  vu n, then n x {pstr name, vu r1, vu c1, vu r2, vu c2, u8 flags, u8 style}   ; flags: 1 header row, 2 total row (r2), 4 banded rows, 8 first column, 16 last column, 32 banded columns
          dval  vu n, then n x {vu r1, vu c1, vu r2, vu c2, pstr rule}   ; rule "whole 1..10 ? prompt ! message"; types whole decimal list date time length custom
+         cfmt  highlight rules (0.7.2): vu n, then n x {vu r1, vu c1, vu r2, vu c2, u8 op, u8 fg, u8 bg, pstr a, pstr b}   ; op: 0 greater than a, 1 less than a, 2 between a and b, 3 equals a, 4 text contains a; fg, bg palette index, 0 = unchanged; a later rule wins; n <= 128, a and b <= 31 bytes
+         filt  column filters (0.7.2): same record; r1..r2 is the filtered list, c1 = c2 the column, fg 1 = the list has no heading row, bg unused; op as above or 5 = hide this shown text. Hidden rows are also marked in ROWS. Both chunks are ancillary: older readers keep them unchanged
          hdft  pstr header, pstr footer   ; each "left|center|right"
   name   (in GRID) defined names: vu n, then n x {pstr name, u8 sheet, vu r1, vu c1, vu r2, vu c2}
 ```

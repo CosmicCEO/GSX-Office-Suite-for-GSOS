@@ -1966,6 +1966,32 @@ static void Options(void) {
   }
 }
 
+static void StopPainting(void) { brushR = brushC = 0; CheckMItem(0, 615); }
+/* Pick up the formats of the selection; the next click, or Return, puts them down. */
+static void FormatPainter(void) {
+  int r, c, n = 0, rows, cols;
+  if (!grid || message) return;
+  if (editing) Commit();
+  if (brushR) { StopPainting(); RedrawAll(); return; }
+  rows = (int)(R2() - R1()) + 1; cols = C2() - C1() + 1;
+  if ((long)rows * cols > CLIP_XF) { Notice("Select 512 cells or fewer to copy from."); return; }
+  for (r = 0; r < rows; r++) for (c = 0; c < cols; c++) { const gx_gcell *x = gx_sheet_cell(sheet, R1() + r, (gx_u16)(C1() + c)); brush[n++] = x ? x->xf : 0; }
+  brushR = rows; brushC = cols; CheckMItem(1, 615);
+  RedrawAll();
+}
+/* Over the selection, and at least as large as what was picked up. */
+static void Paint(void) {
+  gx_u32 r2 = R2(); gx_u16 c2 = C2(); int rows = brushR, cols = brushC;
+  if (r2 < R1() + rows - 1) r2 = R1() + rows - 1;
+  if (c2 < C1() + cols - 1) c2 = (gx_u16)(C1() + cols - 1);
+  if (r2 >= NROWS) r2 = NROWS - 1;
+  if (c2 >= NCOLS) c2 = NCOLS - 1;
+  StopPainting();
+  Mark();
+  if (gx_grid_paint(grid, sheet, brush, (gx_u32)rows, (gx_u32)cols, R1(), C1(), r2, c2)) SysBeep();
+  dirty = 1; Changed();
+}
+
 static void TypeKey(int c, unsigned mods) {
   int ext = (mods & 0x0200) != 0;                  /* Shift */
   if (!grid || message) return;
@@ -2011,32 +2037,6 @@ static int DoubleClick(void) {
   int twice = lastWhen >= 0 && now - lastWhen <= (long)GetDblTime() && abs(h - lh) <= 4 && abs(v - lv) <= 4;
   lastWhen = twice ? -1L : now; lh = h; lv = v;
   return twice;
-}
-
-static void StopPainting(void) { brushR = brushC = 0; CheckMItem(0, 615); }
-/* Pick up the formats of the selection; the next click, or Return, puts them down. */
-static void FormatPainter(void) {
-  int r, c, n = 0, rows, cols;
-  if (!grid || message) return;
-  if (editing) Commit();
-  if (brushR) { StopPainting(); RedrawAll(); return; }
-  rows = (int)(R2() - R1()) + 1; cols = C2() - C1() + 1;
-  if ((long)rows * cols > CLIP_XF) { Notice("Select 512 cells or fewer to copy from."); return; }
-  for (r = 0; r < rows; r++) for (c = 0; c < cols; c++) { const gx_gcell *x = gx_sheet_cell(sheet, R1() + r, (gx_u16)(C1() + c)); brush[n++] = x ? x->xf : 0; }
-  brushR = rows; brushC = cols; CheckMItem(1, 615);
-  RedrawAll();
-}
-/* Over the selection, and at least as large as what was picked up. */
-static void Paint(void) {
-  gx_u32 r2 = R2(); gx_u16 c2 = C2(); int rows = brushR, cols = brushC;
-  if (r2 < R1() + rows - 1) r2 = R1() + rows - 1;
-  if (c2 < C1() + cols - 1) c2 = (gx_u16)(C1() + cols - 1);
-  if (r2 >= NROWS) r2 = NROWS - 1;
-  if (c2 >= NCOLS) c2 = NCOLS - 1;
-  StopPainting();
-  Mark();
-  if (gx_grid_paint(grid, sheet, brush, (gx_u32)rows, (gx_u32)cols, R1(), C1(), r2, c2)) SysBeep();
-  dirty = 1; Changed();
 }
 
 static void ClickInContent(void) {
