@@ -908,7 +908,7 @@ static void DoSize(int pt) {
   int i;
   if (!grid) return;
   Layout();
-  for (i = (int)R1(); i <= (int)R2(); i++) if (RawRowH(i) < pt + 3) Resize(0, pt + 3 - RawRowH(i));   /* make room */
+  for (i = (int)R1(); i <= (int)R2(); i++) if (RawRowH(i) < pt + 3) Resize(0, pt + 3 - RawRowH(i), 0);   /* make room */
   Restyle(GX_XF_SIZE, (gx_u32)(pt * 8));
 }
 
@@ -1010,39 +1010,6 @@ static void FindNext(void) {
 
 static void DoFind(void) { if (grid && AskText("Find:", findText)) FindNext(); }
 
-static int AskSave(void);
-/* Stop at each match from the top of the sheet: Replace, Skip or Cancel. */
-static void ReplaceEach(void) {
-  gx_u32 r; gx_u16 c; int i, marked = 0, seen = 0; char buf[ENTRY_MAX + 2];
-  for (r = 0; r < NROWS; r++) for (c = 0; c < NCOLS; c++) {
-    if (!gx_sheet_cell(sheet, r, c) || !EditText(r, c, buf, ENTRY_MAX) || !Holds(buf, findText)) continue;
-    seen = 1;
-    SelectCell(r, c);
-    askMsg = "Replace this one?"; askLabel[0] = "Replace"; askLabel[1] = "Skip";
-    i = AskSave();
-    askMsg = "Save changes to this sheet?"; askLabel[0] = "Save"; askLabel[1] = "Don't Save";
-    if (i == 0) return;
-    if (i != 1) continue;
-    if (!marked) { Mark(); marked = 1; }
-    if (gx_grid_replace_at(grid, sheet, r, c, findText, replText)) { dirty = 1; Changed(); }
-  }
-  if (!seen) SysBeep();
-}
-
-static void DoReplace(void) {
-  int k;
-  if (!grid) return;
-  if (editing) Commit();
-  if (!AskText("Replace:", findText) || !findText[0] || !AskText("With:", replText)) return;
-  pickItem[0] = (char *)"One at a time"; pickItem[1] = (char *)"Every match";
-  k = Pick("Replace", 2);
-  if (k == 0) ReplaceEach();
-  else if (k == 1) {
-    Mark();
-    if (gx_grid_replace(grid, sheet, findText, replText) > 0) { dirty = 1; Changed(); }
-    else SysBeep();
-  }
-}
 
 static void DoGoTo(void) {
   gx_u32 r; gx_u16 c;
@@ -1442,6 +1409,40 @@ static int Pick(const char *title, int n) {
   CloseWindow(win);
   if (docWindow) StartDrawing(docWindow);
   return result;
+}
+
+static int AskSave(void);
+/* Stop at each match from the top of the sheet: Replace, Skip or Cancel. */
+static void ReplaceEach(void) {
+  gx_u32 r; gx_u16 c; int i, marked = 0, seen = 0; char buf[ENTRY_MAX + 2];
+  for (r = 0; r < NROWS; r++) for (c = 0; c < NCOLS; c++) {
+    if (!gx_sheet_cell(sheet, r, c) || !EditText(r, c, buf, ENTRY_MAX) || !Holds(buf, findText)) continue;
+    seen = 1;
+    SelectCell(r, c);
+    askMsg = "Replace this one?"; askLabel[0] = "Replace"; askLabel[1] = "Skip";
+    i = AskSave();
+    askMsg = "Save changes to this sheet?"; askLabel[0] = "Save"; askLabel[1] = "Don't Save";
+    if (i == 0) return;
+    if (i != 1) continue;
+    if (!marked) { Mark(); marked = 1; }
+    if (gx_grid_replace_at(grid, sheet, r, c, findText, replText)) { dirty = 1; Changed(); }
+  }
+  if (!seen) SysBeep();
+}
+
+static void DoReplace(void) {
+  int k;
+  if (!grid) return;
+  if (editing) Commit();
+  if (!AskText("Replace:", findText) || !findText[0] || !AskText("With:", replText)) return;
+  pickItem[0] = (char *)"One at a time"; pickItem[1] = (char *)"Every match";
+  k = Pick("Replace", 2);
+  if (k == 0) ReplaceEach();
+  else if (k == 1) {
+    Mark();
+    if (gx_grid_replace(grid, sheet, findText, replText) > 0) { dirty = 1; Changed(); }
+    else SysBeep();
+  }
 }
 static int Notice(const char *msg) {
   static char fine[] = "OK";

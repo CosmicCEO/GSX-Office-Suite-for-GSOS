@@ -273,6 +273,16 @@ int gx_deck_paste_box(gx_deck *d, gx_slide *s, gx_deck *clip, gx_u32 *idx) {
   return rc;
 }
 
+int gx_deck_dup_box(gx_deck *d, gx_slide *s, gx_u32 i, int dx, int dy, gx_u32 *idx) {
+  gx_box src; int rc;
+  if (i >= s->nboxes) return GX_E_FORMAT;
+  src = s->boxes[i];                       /* bring_box may move the list */
+  if ((rc = bring_box(d, s, d, &src))) return rc;
+  s->boxes[s->nboxes - 1].x = (gx_s16)(src.x + dx); s->boxes[s->nboxes - 1].y = (gx_s16)(src.y + dy);
+  if (idx) *idx = s->nboxes - 1;
+  return GX_OK;
+}
+
 /* ---------- outline / text ---------- */
 static gx_box *role_box(gx_slide *s, gx_u8 role) { gx_u32 i; for (i = 0; i < s->nboxes; i++) if (s->boxes[i].role == role) return &s->boxes[i]; return NULL; }
 static int set_box_text(gx_deck *d, gx_box *b, const char *u, gx_u32 n) { gx_story *st = gx_deck_box_story(d, b); return st ? gx_story_set_utf8(st, u, n) : GX_E_FORMAT; }
@@ -332,6 +342,7 @@ void gx_deck_wboxes(gx_wbuf *w, const gx_box *b, gx_u32 n) { gx_u32 i; gx_wb_u16
 
 static gx_u32 deck_features(const gx_deck *d) {
   gx_u32 f = GFT_MASTERS, i, j;
+  for (i = 0; i < d->c.nstories; i++) if (memchr(d->c.stories[i]->text, GM_FIELD, (size_t)d->c.stories[i]->tlen)) f |= GFT_FIELDS;
   for (i = 0; i < d->nslides; i++) {
     if (d->slides[i].tran.kind) f |= GFT_TRANSITIONS;
     if (d->slides[i].notes_oid) f |= GFT_NOTES;

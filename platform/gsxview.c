@@ -3159,15 +3159,16 @@ static void DoTabs(void) {
   if (n < 0) { Ask("Inches up to 22, then c, r or d.", "OK", NULL); return; }
   ForPars(GP_TABS, n ? v : NULL, (gx_u32)n * 3, -1);
 }
-static void DoDate(void) {
-  static char text[GX_DATE_FORMATS][40]; time_t now; struct tm *tm; int i, k;
+static void DoDate(void) {               /* plain text, in the date formats Slides' date field uses */
+  time_t now; struct tm *tm; int i, k;
   if (!Editable()) return;
   now = time(NULL); tm = localtime(&now);
   if (!tm) { SysBeep(); return; }
+  gx_set_now(tm->tm_year + 1900, tm->tm_mon + 1, tm->tm_mday, tm->tm_hour, tm->tm_min);
   PickClear("Insert Date");
-  for (i = 0; i < GX_DATE_FORMATS; i++) { gx_date_text(tm->tm_year + 1900, tm->tm_mon + 1, tm->tm_mday, tm->tm_wday, i, text[i]); PickAdd(text[i], -1); }
+  for (i = 0; i < GX_NDATEFMT; i++) PickAdd(gx_date_text(i), -1);
   k = Pick();
-  if (k >= 0 && k < GX_DATE_FORMATS) InsertBytes((const gx_u8 *)text[k], (gx_u32)strlen(text[k]));
+  if (k >= 0 && k < GX_NDATEFMT) InsertBytes((const gx_u8 *)gx_date_text(k), (gx_u32)strlen(gx_date_text(k)));
   CaretOn();
 }
 static void DoListStyle(void) {

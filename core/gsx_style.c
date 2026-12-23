@@ -255,17 +255,3 @@ void gx_tabs_format(const gx_u8 *v, int n, char *out, int cap) {
     strcpy(out + len, one); len += (int)strlen(one);
   }
 }
-
-void gx_date_text(int year, int month, int day, int wday, int fmt, char *out) {
-  static const char *const mon[] = { "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" };
-  static const char *const dow[] = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };
-  const char *m = mon[(month + 11) % 12];
-  switch (fmt) {
-    case 0: sprintf(out, "%d/%d/%d", month, day, year); break;
-    case 1: sprintf(out, "%s %d, %d", m, day, year); break;
-    case 2: sprintf(out, "%d %s %d", day, m, year); break;
-    case 3: sprintf(out, "%s, %s %d, %d", dow[wday % 7], m, day, year); break;
-    case 4: sprintf(out, "%.3s %d, %d", m, day, year); break;
-    default: sprintf(out, "%d-%02d-%02d", year, month, day); break;
-  }
-}

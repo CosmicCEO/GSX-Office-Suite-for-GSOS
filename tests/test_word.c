@@ -359,9 +359,7 @@ static void test_write_072(void) {
   CHECK_EQ(gx_story_clear_format(b, 0, b->tlen), 0); gx_eff_par(&d->c, b, 0, &ef); CHECK_EQ(ef.tabn, 0);
   { gx_u8 sb[64]; gx_wbuf sw; gx_wb_init(&sw); x = d->sect; gx_sect_encode(&x, &sw); CHECK_EQ(sw.len, 48); memcpy(sb, sw.p, 47);
     CHECK(gx_sect_decode(sb, 47, &x) == 0 && x.border == 0); gx_wb_free(&sw); }       /* a 0.7.1 section still loads */
-  gx_date_text(2026, 12, 22, 2, 3, out); CHECK(!strcmp(out, "Tuesday, December 22, 2026"));
-  gx_date_text(2026, 1, 5, 1, 0, out); CHECK(!strcmp(out, "1/5/2026"));
-  gx_date_text(2026, 1, 5, 1, 5, out); CHECK(!strcmp(out, "2026-01-05"));
+  gx_set_now(2026, 12, 22, 9, 5); CHECK(!strcmp(gx_date_text(1), "Tuesday, December 22, 2026") && !strcmp(gx_date_text(0), "12/22/2026"));
   gx_wdoc_free(e); gx_wb_free(&w); gx_wdoc_free(d);
 }
 int main(void) { RUN(test_write_072); RUN(test_styles_templates); RUN(test_table_tools); RUN(test_cell_shading_and_notes); RUN(test_change_case); RUN(test_table_edit); RUN(test_lists_and_counts); RUN(test_container); RUN(test_worked_example); RUN(test_edit); RUN(test_undo_join); RUN(test_find); RUN(test_justify_slack); RUN(test_serialize_story); RUN(test_utf8); RUN(test_tables_and_text); RUN(test_layout); DONE(); }

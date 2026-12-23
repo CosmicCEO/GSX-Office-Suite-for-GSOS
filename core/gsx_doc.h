@@ -158,7 +158,12 @@ enum { GSF_FIRST_DIFFERENT = 1, GSF_ODD_EVEN = 2 };              /* gx_sect.flag
 enum { GN_ARABIC = 0, GN_LOWER = 1, GN_UPPER = 2, GN_ROMAN_LOWER = 3, GN_ROMAN_UPPER = 4 };
 enum { GPB_NONE = 0, GPB_SINGLE = 1, GPB_DOUBLE = 2, GPB_THICK = 3, GPB_SHADOW = 4 };
 enum { GH_MAIN = 0, GH_FIRST = 1, GH_EVEN = 2 };
-enum { GFD_PAGE = 1, GFD_PAGES = 2 };                            /* GM_FIELD type byte */
+enum { GFD_PAGE = 1, GFD_PAGES = 2, GFD_DATE = 3 };              /* GM_FIELD type byte; a date's second byte is its format */
+/* Date and time fields show the time last given here (month 1..12, hour 0..23). */
+#define GX_NDATEFMT 8
+void gx_set_now(int year, int month, int day, int hour, int minute);
+const char *gx_date_text(int fmt);
+const char *gx_date_field(const gx_story *s, gx_u32 off);           /* NULL if the marker at off is not a date */
 typedef struct {
   gx_common c;
   gx_story *body;
@@ -216,8 +221,6 @@ int  gx_read_num(const char **p, long unit, long *out);
 /* "1 3c 4.5d" (inches; l c r d) to GP_TABS bytes in rising order: the number of stops, or -1 if not understood. */
 int  gx_tabs_parse(const char *s, gx_u8 *v, int max);
 void gx_tabs_format(const gx_u8 *v, int n, char *out, int cap);
-#define GX_DATE_FORMATS 6
-void gx_date_text(int year, int month, int day, int wday, int fmt, char *out);   /* month 1..12, wday 0 = Sunday; out: 40 bytes */
 void gx_wdoc_counts(const gx_wdoc *d, gx_u32 *words, gx_u32 *chars, gx_u32 *pars);
 
 /* ---------- named styles, templates (gsx_style.c) ---------- */
