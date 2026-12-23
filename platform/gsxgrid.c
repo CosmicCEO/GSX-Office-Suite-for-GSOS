@@ -333,8 +333,33 @@ static void Fill(const Rect *b, int bg) {
   SetPenMode(modeBIC); Dither(15 - bg); PaintRect(&in); SetPenMode(modeCopy); SetSolidPenPat(0);
 }
 
+/* Colour a cell drawn black on white. Inside t the black pixels become fg and the white ones bg (OR then XOR, exact for
+ * every pair); the rest of the cell takes bg with BIC, so grid lines and borders stay black. */
+static void ColorCell(const Rect *b, const Rect *t, int fg, int bg) {
+  Rect in = *b, a, s;
+  if (!fg) { Fill(b, bg); return; }
+  InsetRect(&in, 1, 1);
+  a = *t;
+  if (a.v1 < in.v1 + 1) a.v1 = in.v1 + 1;                /* a pixel further in, so a border line keeps its own colour */
+  if (a.v2 > in.v2 - 1) a.v2 = in.v2 - 1;
+  if (a.h1 < in.h1) a.h1 = in.h1;
+  if (a.h2 > in.h2) a.h2 = in.h2;
+  if (a.h1 >= a.h2 || a.v1 >= a.v2) { Fill(b, bg); return; }
+  SetPenMode(modeOR); Dither(fg ^ (15 - bg)); PaintRect(&a);
+  if (bg != 15) {
+    Dither(15 - bg);
+    SetPenMode(modeXOR); PaintRect(&a);
+    SetPenMode(modeBIC);
+    SetRect(&s, in.h1, in.v1, in.h2, a.v1); PaintRect(&s);
+    SetRect(&s, in.h1, a.v2, in.h2, in.v2); PaintRect(&s);
+    SetRect(&s, in.h1, a.v1, a.h1, a.v2); PaintRect(&s);
+    SetRect(&s, a.h2, a.v1, in.h2, a.v2); PaintRect(&s);
+  }
+  SetPenMode(modeCopy); SetSolidPenPat(0);
+}
+
 static void DrawCell(gx_u32 r, gx_u16 c) {
-  Rect b; char buf[ENTRY_MAX + 2]; int n, w, i, x, y, skip = 0, red = 0, face, align = 0, bg = 15, border; const gx_gcell *cell; const gx_xf *xf; const gx_tbl *t;
+  Rect b; char buf[ENTRY_MAX + 2]; int n, w, i, x, y, skip = 0, red = 0, fg = 0, face, align = 0, bg = 15, border; const gx_gcell *cell; const gx_xf *xf; const gx_tbl *t;
   if (!ColW((int)c) || !RowH((int)r) || Covered(r, c)) return;
   CellRect(r, c, &b);
   EraseRect(&b);
@@ -353,11 +378,12 @@ static void DrawCell(gx_u32 r, gx_u16 c) {
   if (!align) align = xf->halign;
   if (!align) align = IsNumeric(cell) ? 3 : 1;
   CellFont(cell && cell->xf < grid->nxfs ? &grid->xfs[cell->xf] : NULL);
+  if (cell && xf->fg != GX_NOCOLOR) fg = QDColorIn(&grid->c, xf->fg, 0);
   SetTextFace(face & ~(GF_UNDERLINE | GF_STRIKE));
   if (cell && cell->xf < grid->nxfs && (grid->xfs[cell->xf].valign & GX_WRAP) && !IsNumeric(cell)) {
     WrapCell(&b, buf, n, LineH(cell), xf->valign & GX_VALIGN_MASK);
     SetTextFace(0); UseFont(0, 0);
-    Fill(&b, bg);
+    { Rect t = b; InsetRect(&t, 3, 2); ColorCell(&b, &t, fg, bg); }
     return;
   }
   w = 0;
@@ -396,11 +422,8 @@ static void DrawCell(gx_u32 r, gx_u16 c) {
   if (face & GF_UNDERLINE) { MoveTo(x, y + 1); LineTo(x + w, y + 1); }
   if (face & GF_STRIKE) { MoveTo(x, y - 3); LineTo(x + w, y - 3); }
   UseFont(0, 0);
-  if (red || (cell && cell->xf < grid->nxfs && grid->xfs[cell->xf].fg != GX_NOCOLOR)) {   /* black pixels take the text colour */
-    int fg = red ? 4 : QDColorIn(&grid->c, grid->xfs[cell->xf].fg, 0);
-    if (fg) { Rect t; SetRect(&t, x, b.v1 + 1, x + w, b.v2 - 1); SetPenMode(modeOR); Dither(fg); PaintRect(&t); SetPenMode(modeCopy); SetSolidPenPat(0); }
-  }
-  Fill(&b, bg);
+  if (red) fg = 4;
+  { Rect t; SetRect(&t, x, b.v1 + 1, x + w, b.v2 - 1); ColorCell(&b, &t, fg, bg); }
 }
 
 static void DrawHeaders(void) {
@@ -658,12 +681,24 @@ static void NoteUsed(const char *s) {
 }
 static int Notice(const char *msg);
 static int refused = 0;                            /* the last entry broke a validation rule */
+/* A typed amount or date that does not fit would show as ####: widen its column to hold it. */
+static void FitTyped(void) {
+  const gx_gcell *x = gx_sheet_cell(sheet, selR, selC); char buf[ENTRY_MAX + 2]; int n, k, w = 8;
+  if (!x || x->type != GC_NUM || x->xf >= grid->nxfs || !grid->xfs[x->xf].numfmt || !(n = CellText(selR, selC, buf, ENTRY_MAX))) return;
+  StartDrawing(docWindow);
+  CellFont(&grid->xfs[x->xf]);
+  for (k = 0; k < n; k++) w += CharWidth((int)(unsigned char)buf[k]);
+  w = (int)((long)w * 100 / gzoom);
+  if (RawColW((int)selC) && w > RawColW((int)selC) && w <= 400)
+    sheet->colw[selC] = (gx_u16)(w * 8);
+  UseFont(0, 0);
+}
 static void Commit(void) {
   const gx_dval *v; int good = 1;
   refused = 0;
   Mark();
   entry[entryLen] = 0;
-  if (gx_grid_set_input(grid, sheet, selR, selC, entry) == 0) { dirty = 1; NoteUsed(entry); }
+  if (gx_grid_set_input(grid, sheet, selR, selC, entry) == 0) { dirty = 1; NoteUsed(entry); Recalc(); FitTyped(); Layout(); }
   else SysBeep();
   Recalc();
   v = sheet->ndvals ? gx_sheet_dval_at(sheet, selR, selC) : NULL;
@@ -2169,7 +2204,10 @@ static void InitMenus(void) {
                      "--Neutral\\N535\r"
                      "--Input\\N536\r"
                      "--Total\\N537V\r"
-                     "--Format as Table\\N505\r"
+                     "--Format as Table\\N505V\r"
+                     "--Strikethrough\\N610\r"
+                     "--Text Color...\\N611\r"
+                     "--Fill Color...\\N612\r"
                      ".\r"), 0);
   InsertMenu(NewMenu(">> Font\\N7\r"
                      "--Default\\N440\r"
@@ -2184,10 +2222,7 @@ static void InitMenus(void) {
                      "--18 Point\\N454\r"
                      "--24 Point\\N455V\r"
                      "--Larger\\N456\r"
-                     "--Smaller\\N457V\r"
-                     "--Strikethrough\\N610\r"
-                     "--Text Color...\\N611\r"
-                     "--Fill Color...\\N612\r"
+                     "--Smaller\\N457\r"
                      ".\r"), 0);
   InsertMenu(NewMenu(">> Format\\N4\r"
                      "--Bold\\N270*Bb\r"
