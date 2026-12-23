@@ -35,7 +35,7 @@ Get `GSX-OFFICE-0.7.2.2mg` (or `.po`, or the `.zip`) from [Releases](https://git
 | Piece | Where | Check |
 |---|---|---|
 | Portable C core: container, text engine, layout, tables, formulas, deck | `core/` | `make check`: host suites under ASan/UBSan with random and mutated-input fuzzing |
-| The same core on the device (ORCA/C 2.3.0 B1) | `ondevice/`, `tools/mkorca_src.py` | In the emulator: smoke 37, Word 514, Grid 1469, Deck 238, Layout 2385, Section 110 checks, 0 failed |
+| The same core on the device (ORCA/C 2.3.0 B1) | `ondevice/`, `tools/mkorca_src.py` | In the emulator: smoke 37, Word 559, Grid 1700, Deck 288, Layout 2385, Section 115 checks, 0 failed |
 | Apps | `platform/` | Release volume boots and starts each app from the start screen; many new 0.7 features driven by script in the emulator; [`docs/0.7-scope.md`](docs/0.7-scope.md) says which. Not every menu item has been driven |
 | Bridge | `bridge/gsxbridge.py` (Python, standard library only), `tools/gsxconv.c` | `make check-host`; tests that need missing Python packages are skipped |
 | Optional Rust bridge on the Craft libraries | `bridge-rs/` | `tests/test_craft_bridge.py` (see `bridge-rs/README.md`) |
