@@ -10,24 +10,29 @@
 typedef struct { int has_font, has_size, has_face, has_caps, has_spacing; gx_u8 font, face, caps; signed char spacing; gx_u16 size; } gx_ovr;
 
 static void apply_props(const gx_props *p, gx_eff *e, gx_ovr *o) {
-  gx_u32 n; const gx_u8 *v;
-  if ((v = gx_props_get(p, GP_FONT, &n)) && n >= 1) { e->font = v[0]; if (o) { o->has_font = 1; o->font = v[0]; } }
-  if ((v = gx_props_get(p, GP_SIZE, &n)) && n >= 2) { e->size8 = (gx_u16)(v[0] | (v[1] << 8)); if (o) { o->has_size = 1; o->size = e->size8; } }
-  if ((v = gx_props_get(p, GP_FACE, &n)) && n >= 1) { e->face = v[0]; if (o) { o->has_face = 1; o->face = v[0]; } }
-  if ((v = gx_props_get(p, GP_COLOR, &n)) && n >= 1) e->color = v[0];
-  if ((v = gx_props_get(p, GP_BG, &n)) && n >= 1) e->back = v[0];
-  if ((v = gx_props_get(p, GP_CAPS, &n)) && n >= 1) { e->caps = v[0]; if (o) { o->has_caps = 1; o->caps = v[0]; } }
-  if ((v = gx_props_get(p, GP_SPACING, &n)) && n >= 1) { e->spacing = (signed char)v[0]; if (o) { o->has_spacing = 1; o->spacing = (signed char)v[0]; } }
-  if (!o) {
-    if ((v = gx_props_get(p, GP_TABS, &n)) && n >= 3) { e->tabs = v; e->tabn = (gx_u16)(n / 3); }
-    if ((v = gx_props_get(p, GP_ALIGN, &n)) && n >= 1) e->align = v[0];
-    if ((v = gx_props_get(p, GP_LIST, &n)) && n >= 2) { e->list = v[0]; e->level = v[1] > 8 ? 8 : v[1]; }
-    if ((v = gx_props_get(p, GP_INDENT_L, &n)) && n >= 2) e->indent_l = (gx_s16)(v[0] | (v[1] << 8));
-    if ((v = gx_props_get(p, GP_INDENT_R, &n)) && n >= 2) e->indent_r = (gx_s16)(v[0] | (v[1] << 8));
-    if ((v = gx_props_get(p, GP_INDENT_FIRST, &n)) && n >= 2) e->indent_first = (gx_s16)(v[0] | (v[1] << 8));
-    if ((v = gx_props_get(p, GP_SPACE_BEFORE, &n)) && n >= 2) e->space_before = (gx_u16)(v[0] | (v[1] << 8));
-    if ((v = gx_props_get(p, GP_SPACE_AFTER, &n)) && n >= 2) e->space_after = (gx_u16)(v[0] | (v[1] << 8));
-    if ((v = gx_props_get(p, GP_LINE_SPACING, &n)) && n >= 2) e->line_pct = (gx_u16)(v[0] | (v[1] << 8));
+  const gx_u8 *q = p->p, *end, *v; gx_u8 id; gx_u32 n;
+  if (!p->len) return;
+  end = q + p->len;
+  while ((v = gx_props_next(&q, end, &id, &n)) != NULL) {
+    if (n < 1) continue;
+    switch (id) {
+      case GP_FONT: e->font = v[0]; if (o) { o->has_font = 1; o->font = v[0]; } break;
+      case GP_SIZE: if (n >= 2) { e->size8 = (gx_u16)(v[0] | (v[1] << 8)); if (o) { o->has_size = 1; o->size = e->size8; } } break;
+      case GP_FACE: e->face = v[0]; if (o) { o->has_face = 1; o->face = v[0]; } break;
+      case GP_COLOR: e->color = v[0]; break;
+      case GP_BG: e->back = v[0]; break;
+      case GP_CAPS: e->caps = v[0]; if (o) { o->has_caps = 1; o->caps = v[0]; } break;
+      case GP_SPACING: e->spacing = (signed char)v[0]; if (o) { o->has_spacing = 1; o->spacing = (signed char)v[0]; } break;
+      case GP_TABS: if (!o && n >= 3) { e->tabs = v; e->tabn = (gx_u16)(n / 3); } break;
+      case GP_ALIGN: if (!o) e->align = v[0]; break;
+      case GP_LIST: if (!o && n >= 2) { e->list = v[0]; e->level = v[1] > 8 ? 8 : v[1]; } break;
+      case GP_INDENT_L: if (!o && n >= 2) e->indent_l = (gx_s16)(v[0] | (v[1] << 8)); break;
+      case GP_INDENT_R: if (!o && n >= 2) e->indent_r = (gx_s16)(v[0] | (v[1] << 8)); break;
+      case GP_INDENT_FIRST: if (!o && n >= 2) e->indent_first = (gx_s16)(v[0] | (v[1] << 8)); break;
+      case GP_SPACE_BEFORE: if (!o && n >= 2) e->space_before = (gx_u16)(v[0] | (v[1] << 8)); break;
+      case GP_SPACE_AFTER: if (!o && n >= 2) e->space_after = (gx_u16)(v[0] | (v[1] << 8)); break;
+      case GP_LINE_SPACING: if (!o && n >= 2) e->line_pct = (gx_u16)(v[0] | (v[1] << 8)); break;
+    }
   }
 }
 static void apply_style_chain(const gx_common *c, gx_u8 id, gx_eff *e, gx_ovr *o) {
@@ -255,10 +260,11 @@ static int layout_range(const gx_common *c, const gx_wdoc *d, const gx_story *s,
       avail = (gx_s32)width - (gx_s32)xoff - (pe->indent_r > 0 ? zoomed(pe->indent_r) : 0);
       if (avail < 16) avail = 16;
       lend = pend;
+      const gx_run *rp = s->runs + rr; const gx_ovr *ov = L.ovr + rr; gx_u32 rend = rrs + rp->len;   /* walk pointers: indexing is a 32-bit multiply per character */
       for (k = lstart; k < pend; k++) {
         gx_u8 ch = s->text[k]; gx_u16 cw;
-        while (rr + 1 < s->nruns && k >= rrs + s->runs[rr].len) { rrs += s->runs[rr].len; rr++; }
-        cw = ch == 0x09 && pe->tabn ? gx_tab_advance(c, s, k, org + w, m, ctx) : adv_at(&L, pe, &L.ovr[rr], k, org + w);
+        while (k >= rend && rr + 1 < s->nruns) { rrs = rend; rr++; rp++; ov++; rend += rp->len; }
+        cw = ch == 0x09 && pe->tabn ? gx_tab_advance(c, s, k, org + w, m, ctx) : adv_at(&L, pe, ov, k, org + w);
         if (ch == GM_CR) { lend = k + 1; forced = 1; break; }
         if (ch == 0x0B || ch == GM_COLBREAK) { lend = k + 1; forced = 1; break; }
         if (ch == 0x0C) { lend = k + 1; forced = 1; pagebreak = 1; break; }
@@ -273,11 +279,12 @@ static int layout_range(const gx_common *c, const gx_wdoc *d, const gx_story *s,
       /* content width without trailing spaces and the paragraph end */
       lw = 0; maxsize = 0;
       { gx_u32 q, tw = 0, rq = run, rqs = rs, widthsofar = 0; gx_u32 last_nonspace_w = 0;
+        const gx_run *qp = s->runs + rq; const gx_ovr *qv = L.ovr + rq; gx_u32 qend = rqs + qp->len;
         for (q = lstart; q < lend; q++) {
           gx_u8 ch = s->text[q]; gx_u16 cw; gx_u16 sz;
-          while (rq + 1 < s->nruns && q >= rqs + s->runs[rq].len) { rqs += s->runs[rq].len; rq++; }
-          cw = ch == 0x09 && pe->tabn ? gx_tab_advance(c, s, q, org + widthsofar, m, ctx) : adv_at(&L, pe, &L.ovr[rq], q, org + widthsofar);
-          sz = L.ovr[rq].has_size ? L.ovr[rq].size : pe->size8;
+          while (q >= qend && rq + 1 < s->nruns) { rqs = qend; rq++; qp++; qv++; qend += qp->len; }
+          cw = ch == 0x09 && pe->tabn ? gx_tab_advance(c, s, q, org + widthsofar, m, ctx) : adv_at(&L, pe, qv, q, org + widthsofar);
+          sz = qv->has_size ? qv->size : pe->size8;
           if (sz > maxsize) maxsize = sz;
           widthsofar += cw;
           if (ch != ' ' && ch != GM_CR && ch != 0x0B && ch != 0x0C && ch != GM_COLBREAK) last_nonspace_w = widthsofar;

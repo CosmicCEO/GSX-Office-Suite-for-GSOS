@@ -93,6 +93,7 @@ typedef struct { gx_u8 *p; gx_u32 len; } gx_props;
 void gx_props_free(gx_props *pr);
 int  gx_props_set(gx_props *pr, gx_u8 id, const void *val, gx_u32 vlen);   /* replace or add */
 void gx_props_del(gx_props *pr, gx_u8 id);
+const gx_u8 *gx_props_next(const gx_u8 **q, const gx_u8 *end, gx_u8 *id, gx_u32 *n);
 const gx_u8 *gx_props_get(const gx_props *pr, gx_u8 id, gx_u32 *vlen);     /* NULL if absent */
 int  gx_props_copy(gx_props *dst, const gx_props *src);
 int  gx_props_equal(const gx_props *a, const gx_props *b);

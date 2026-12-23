@@ -69,7 +69,18 @@ void gx_wb_lstr(gx_wbuf *w, const void *d, gx_u32 n) { gx_wb_vu(w, n); gx_wb_byt
  * passes doubles in the wider SANE extended form, so the bytes at &v are not IEEE (seen on a real run: 1.0 came
  * out as 00 00 00 00 00 00 00 80). frexp/ldexp/floor work on the value, whatever its in-memory layout.
  * Negative zero is written as positive zero. NaN is written as a quiet NaN and read back as 0. */
+#ifdef __ORCAC__
+/* A double in a variable (not a parameter) is stored as IEEE binary64, so no SANE arithmetic is needed. */
+static union { double d; gx_u8 b[8]; } f64u;
+static int f64_frac(const gx_u8 *q) { return (q[6] & 15) | q[5] | q[4] | q[3] | q[2] | q[1] | q[0]; }
+#endif
 void gx_wb_f64(gx_wbuf *w, double v0) {
+#ifdef __ORCAC__
+  f64u.d = v0;
+  if ((f64u.b[7] & 0x7F) == 0x7F && (f64u.b[6] & 0xF0) == 0xF0 && f64_frac(f64u.b)) { memset(f64u.b, 0, 8); f64u.b[7] = 0x7F; f64u.b[6] = 0xF8; }
+  else if (!(f64u.b[7] & 0x7F) && !f64u.b[6] && !f64_frac(f64u.b)) f64u.b[7] = 0;     /* -0.0 is written as 0.0 */
+  gx_wb_bytes(w, f64u.b, 8);
+#else
   gx_u8 b[8]; int i, neg = 0, be = 0, e = 0; double f = 0.0, m, q;
   double v = v0;          /* assignment rounds an extended-precision argument to a true double */
   for (i = 0; i < 8; i++) b[i] = 0;
@@ -84,6 +95,7 @@ void gx_wb_f64(gx_wbuf *w, double v0) {
   b[6] = (gx_u8)(((int)f & 15) | ((be & 15) << 4));
   b[7] = (gx_u8)((neg ? 0x80 : 0) | (be >> 4));
   gx_wb_bytes(w, b, 8);
+#endif
 }
 
 /* ---------- read buffer ---------- */
@@ -114,6 +126,11 @@ gx_u32 gx_rb_vu(gx_rbuf *r) {
   r->err = GX_E_FORMAT; return 0;
 }
 double gx_rb_f64(gx_rbuf *r) {
+#ifdef __ORCAC__
+  const gx_u8 *q = gx_rb_take(r, 8);
+  if (!q || ((q[7] & 0x7F) == 0x7F && (q[6] & 0xF0) == 0xF0 && f64_frac(q))) return 0;
+  memcpy(f64u.b, q, 8); return f64u.d;
+#else
   const gx_u8 *q = gx_rb_take(r, 8); double f = 0.0, v; int i, be, neg;
   if (!q) return 0;
   neg = q[7] >> 7; be = ((q[7] & 0x7F) << 4) | (q[6] >> 4);
@@ -123,6 +140,7 @@ double gx_rb_f64(gx_rbuf *r) {
   else if (be == 0) v = ldexp(f, -1074);
   else v = ldexp(f + 4503599627370496.0, be - 1075);
   return neg ? -v : v;
+#endif
 }
 int gx_rb_pstr(gx_rbuf *r, char *out, gx_u32 outcap) {
   gx_u8 n = gx_rb_u8(r); const gx_u8 *q = gx_rb_take(r, n);
@@ -247,12 +265,22 @@ int gx_props_valid(const gx_u8 *p, gx_u32 len) {
   while (!gx_rb_eof(&r)) { gx_u32 n; gx_rb_u8(&r); n = gx_rb_vu(&r); gx_rb_take(&r, n); if (r.err) return 0; }
   return 1;
 }
+/* One record (id, length, bytes) from *q. NULL at the end or on damage. No reader object: this runs for every
+ * run and paragraph of every redraw. */
+const gx_u8 *gx_props_next(const gx_u8 **q, const gx_u8 *end, gx_u8 *id, gx_u32 *n) {
+  const gx_u8 *p = *q; gx_u32 len;
+  if (p >= end || p + 1 >= end) return NULL;
+  *id = *p++; len = *p++;
+  if (len & 0x80) { gx_rbuf r; gx_rb_init(&r, p - 1, (gx_u32)(end - p + 1)); len = gx_rb_vu(&r); if (r.err) return NULL; p += r.pos - 1; }
+  if (len > (gx_u32)(end - p)) return NULL;
+  *n = len; *q = p + len; return p;
+}
 const gx_u8 *gx_props_get(const gx_props *pr, gx_u8 id, gx_u32 *vlen) {
-  gx_rbuf r; gx_rb_init(&r, pr->p, pr->len);
-  while (!gx_rb_eof(&r)) {
-    gx_u8 i = gx_rb_u8(&r); gx_u32 n = gx_rb_vu(&r); const gx_u8 *v = gx_rb_take(&r, n);
-    if (r.err) return NULL;
-    if (i == id) { if (vlen) *vlen = n; return v ? v : (const gx_u8 *)""; }
+  const gx_u8 *q = pr->p, *end, *v; gx_u8 i; gx_u32 n;
+  if (!pr->len) return NULL;
+  end = q + pr->len;
+  while ((v = gx_props_next(&q, end, &i, &n)) != NULL) {
+    if (i == id) { if (vlen) *vlen = n; return v; }
     if (i > id) break;
   }
   return NULL;

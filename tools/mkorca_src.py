@@ -44,6 +44,8 @@ def add_segments(stem, text):
     # first segment statement goes after the leading #include lines so the headers stay plain
     last_inc = max((i for i, l in enumerate(out[:40]) if l.startswith("#include")), default=-1)
     out.insert(last_inc + 1, 'segment "%s";' % name)
+    # 1 peephole + 4 registers + 16 common subexpressions. Not -1: bit 32 miscompiles gsx_edit.c, bit 8 hangs the Grid suite.
+    out.insert(last_inc + 2, "#pragma optimize 21")
     return "\n".join(out)
 
 
