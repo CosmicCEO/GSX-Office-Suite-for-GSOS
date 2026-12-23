@@ -863,15 +863,52 @@ static void ClipTo(int h1, int v1, int h2, int v2) { Rect c; c.h1 = h1; c.v1 = v
 
 static void Wait(int ticks) { LongWord from = GetTick(); while (GetTick() - from < (LongWord)ticks) ; }
 
+/* A slide is put into a spare screen-sized picture once (same coordinates as the port, so the same dithers), then
+ * copied piece by piece: drawing it anew for every step took seconds a step. A NULL picture (no memory) is drawn. */
+static LocInfo off;                             /* the show window's mapping, pointed at a picture */
+static Handle Spare(void) {
+  Handle h = NewHandle(0x8000L, userid(), 0xC014, NULL);   /* locked, fixed, page aligned, in one bank */
+  return toolerror() ? NULL : h;
+}
+static Handle Render(gx_u32 i, const Rect *full) {
+  Handle h = Spare(); LocInfo screen;
+  if (!h) return NULL;
+  GetPortLoc(&screen);
+  off = screen; off.ptrToPixImage = (Pointer)*h;
+  SetPortLoc(&off);
+  ClipRect((Rect *)full);
+  DrawSlide(i, full, 0, 0);
+  SetPortLoc(&screen);
+  return h;
+}
+static Handle Grab(void) {                      /* the picture on the screen now: the outgoing slide */
+  Handle h = Spare();
+  if (!h) return NULL;
+  GetPortLoc(&off);
+  HideCursor();                                 /* links keep the pointer up: leave it out of the copy */
+  memcpy(*h, off.ptrToPixImage, 32000);
+  ShowCursor();
+  return h;
+}
+static void Put(Handle h, gx_u32 i, const Rect *full, int dx, int dy) {   /* slide i, within the clip */
+  if (!h) { DrawSlide(i, full, dx, dy); return; }
+  off.ptrToPixImage = (Pointer)*h;
+  PPToPort(&off, (Rect *)full, full->h1 + dx, full->v1 + dy, modeCopy);
+}
+
 /* Movement (dir: left, right, up, down) of the incoming picture; the strip is the part of the screen it has reached. */
 static void Transition(gx_u32 from, gx_u32 to, const Rect *at, int kind, int dir, int ms) {
-  Rect full = *at, strip, rest; int i, W, H, steps, pause;
+  Rect full = *at, strip, rest; int i, W, H, steps, pause; Handle in, out = NULL;
   W = full.h2 - full.h1; H = full.v2 - full.v1;
   if (!ms) ms = 500;
+  in = Render(to, &full);                              /* before anything changes on screen */
+  if (kind == GT_PUSH || kind == GT_UNCOVER) out = Grab();
+  ClipRect(&full);
   if ((kind == GT_CUT || kind == GT_FADE) && dir == 1) { SetSolidPenPat(0); PaintRect(&full); Wait((int)((long)ms * 30 / 1000)); }
-  if (kind == GT_NONE || kind == GT_CUT) { DrawSlide(to, &full, 0, 0); return; }
-  steps = ms / 60; if (steps < 2) steps = 2; if (steps > 24) steps = 24;
-  pause = (int)((long)ms * 60 / 1000 / steps);
+  if (kind == GT_NONE || kind == GT_CUT) steps = 0;                       /* straight to the last picture */
+  else {
+    steps = ms / 60; if (steps < 2) steps = 2; if (steps > 24) steps = 24; }
+  pause = steps ? (int)((long)ms * 60 / 1000 / steps) : 0;
   for (i = 1; i <= steps; i++) {
     LongWord began = GetTick();
     int f = (int)((long)W * i / steps), g = (int)((long)H * i / steps);
@@ -884,24 +921,24 @@ static void Transition(gx_u32 from, gx_u32 to, const Rect *at, int kind, int dir
     else { strip.v2 = full.v1 + g; rest.v1 = strip.v2; }
     switch (kind) {
       case GT_WIPE:
-        ClipRect(&strip); DrawSlide(to, &full, 0, 0); break;
+        ClipRect(&strip); Put(in, to, &full, 0, 0); break;
       case GT_PUSH:
-        ClipRect(&rest); DrawSlide(from, &full, mx, my); ClipRect(&strip); DrawSlide(to, &full, ix, iy); break;
+        ClipRect(&rest); Put(out, from, &full, mx, my); ClipRect(&strip); Put(in, to, &full, ix, iy); break;
       case GT_COVER:
-        ClipRect(&strip); DrawSlide(to, &full, ix, iy); break;
+        ClipRect(&strip); Put(in, to, &full, ix, iy); break;
       case GT_UNCOVER:
-        ClipRect(&rest); DrawSlide(from, &full, mx, my); ClipRect(&strip); DrawSlide(to, &full, 0, 0); break;
+        ClipRect(&rest); Put(out, from, &full, mx, my); ClipRect(&strip); Put(in, to, &full, 0, 0); break;
       case GT_SPLIT:                /* dir: vertical out, vertical in, horizontal out, horizontal in */
         if (!(dir & 1)) {
           if (dir >= 2) ClipTo(full.h1, full.v1 + (H - g) / 2, full.h2, full.v1 + (H + g) / 2);
           else ClipTo(full.h1 + (W - f) / 2, full.v1, full.h1 + (W + f) / 2, full.v2);
-          DrawSlide(to, &full, 0, 0);
+          Put(in, to, &full, 0, 0);
         } else if (dir >= 2) {
-          ClipTo(full.h1, full.v1, full.h2, full.v1 + g / 2); DrawSlide(to, &full, 0, 0);
-          ClipTo(full.h1, full.v2 - g / 2, full.h2, full.v2); DrawSlide(to, &full, 0, 0);
+          ClipTo(full.h1, full.v1, full.h2, full.v1 + g / 2); Put(in, to, &full, 0, 0);
+          ClipTo(full.h1, full.v2 - g / 2, full.h2, full.v2); Put(in, to, &full, 0, 0);
         } else {
-          ClipTo(full.h1, full.v1, full.h1 + f / 2, full.v2); DrawSlide(to, &full, 0, 0);
-          ClipTo(full.h2 - f / 2, full.v1, full.h2, full.v2); DrawSlide(to, &full, 0, 0);
+          ClipTo(full.h1, full.v1, full.h1 + f / 2, full.v2); Put(in, to, &full, 0, 0);
+          ClipTo(full.h2 - f / 2, full.v1, full.h2, full.v2); Put(in, to, &full, 0, 0);
         }
         break;
       case GT_BLINDS: case GT_FADE: default: {
@@ -909,14 +946,16 @@ static void Transition(gx_u32 from, gx_u32 to, const Rect *at, int kind, int dir
         for (band = 0; band < 8; band++) {      /* growing strips from each band's edge (fade is the same, finer) */
           if (kind == GT_BLINDS && dir == 1) { int hl = full.h1 + band * bw; ClipTo(hl, full.v1, hl + (int)((long)bw * i / steps) + 1, full.v2); }
           else { int vt = full.v1 + band * bh; ClipTo(full.h1, vt, full.h2, vt + (int)((long)bh * i / steps) + 1); }
-          DrawSlide(to, &full, 0, 0);
+          Put(in, to, &full, 0, 0);
         }
         break; }
     }
     while (GetTick() - began < (LongWord)pause) ;
   }
   ClipRect(&full);
-  DrawSlide(to, &full, 0, 0);
+  Put(in, to, &full, 0, 0);
+  if (in) DisposeHandle(in);
+  if (out) DisposeHandle(out);
 }
 
 /* ---- the show ---------------------------------------------------------------------------------- */
