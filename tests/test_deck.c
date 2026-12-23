@@ -270,7 +270,7 @@ static void test_072(void) {
   CHECK(!strcmp(gx_date_text(0), "12/22/2026")); CHECK(!strcmp(gx_date_text(1), "Tuesday, December 22, 2026")); CHECK(!strcmp(gx_date_text(7), "2:05 PM"));
   gx_deck_add_slide(d, d->layouts[3].oid, 0, NULL); s = &d->slides[0];
   /* line style and transparency are saved */
-  gx_deck_add_box(d, s, GB_RECT, 100, 200, 1000, 500, &b); b->linew = 6;
+  gx_deck_add_box(d, s, GB_RECT, 100, 200, 1000, 500, &b); gx_box_set_linew(b, 2160, d->sh);
   gx_props_set(&b->p, BX_DASH, &v, 1); gx_props_set(&b->p, BX_CAP, &v, 1); gx_props_set(&b->p, BX_JOIN, &v, 1); gx_props_set(&b->p, BX_ALPHA, &v, 1);
   e = reload(d); CHECK(e != NULL);
   if (e) { const gx_box *x = &e->slides[0].boxes[0]; CHECK(x->linew == 6 && gx_props_u8(&x->p, BX_DASH, 0) == 2 && gx_props_u8(&x->p, BX_CAP, 0) == 2 && gx_props_u8(&x->p, BX_JOIN, 0) == 2 && gx_props_u8(&x->p, BX_ALPHA, 0) == 2); gx_deck_free(e); }
@@ -302,4 +302,39 @@ static void test_072(void) {
   gx_deck_free(d);
 }
 
-int main(void) { RUN(test_line_geometry); RUN(test_072); RUN(test_dtable); RUN(test_layouts_reset_align_size); RUN(test_master_view); RUN(test_themes); RUN(test_text_extras); RUN(test_tabs); RUN(test_objects); RUN(test_history); RUN(test_tables_master_layouts); RUN(test_duplicate); RUN(test_build); RUN(test_roundtrip); RUN(test_outline); RUN(test_hostile); DONE(); }
+static void test_073(void) {
+  gx_deck *d = gx_deck_new(), *e; gx_box *b = NULL; gx_slide *s; gx_story *st; gx_u32 n; int px;
+  gx_deck_add_slide(d, d->layouts[3].oid, 0, NULL); s = &d->slides[0];
+  /* widths are points; a new shape is one old pixel, 3.6 pt on the standard slide */
+  gx_deck_add_box(d, s, GB_RECT, 100, 200, 1000, 500, &b);
+  CHECK_EQ(gx_box_linew(b, d->sh), 360); CHECK(gx_props_get(&b->p, BX_LINEPT, &n) && n == 2);
+  gx_box_set_linew(b, 100, d->sh); CHECK_EQ(gx_box_linew(b, d->sh), 100); CHECK_EQ(b->linew, 1);
+  CHECK_EQ(gx_line_px(100, 150, d->sh), 1); CHECK_EQ(gx_line_px(2160, 150, d->sh), 6);
+  e = reload(d); CHECK(e && gx_box_linew(&e->slides[0].boxes[0], e->sh) == 100); gx_deck_free(e);
+  /* a file with only the pixel width: stored as points, drawn as before at every size */
+  gx_props_del(&b->p, BX_LINEPT); b->linew = 8;
+  e = reload(d); CHECK(e != NULL);
+  if (e) { CHECK(gx_props_get(&e->slides[0].boxes[0].p, BX_LINEPT, &n) != NULL); gx_deck_free(e); }
+  { static const int ph[] = { 36, 60, 75, 150, 170, 190, 200 }; static const unsigned sh[] = { 4320, 3240, 5760, 16128, 1000 };
+    int i, j, w, bad = 0;
+    for (j = 0; j < 5; j++) for (w = 1; w <= 8; w++) for (i = 0; i < 7; i++) {
+      b->linew = (gx_u8)w;
+      px = (int)(((long)w * ph[i] + 75) / 150); if (px < 1) px = 1;
+      if (gx_line_px(gx_box_linew(b, (gx_u16)sh[j]), ph[i], (gx_u16)sh[j]) != px) bad++;
+    }
+    CHECK_EQ(bad, 0); }
+  /* Replace Fonts reaches table text with no font of its own */
+  gx_deck_add_box(d, s, GB_TABLE, 500, 600, 3000, 900, &b); gx_story_set_utf8(gx_deck_box_story(d, b), "a\tb\nc\td", 7);
+  CHECK(gx_deck_plain_table_text(d)); CHECK(gx_deck_replace_font(d, "Shaston", "Courier") > 0);
+  CHECK(!gx_deck_plain_table_text(d));
+  e = reload(d); CHECK(e != NULL);
+  if (e) {
+    gx_eff ef; st = gx_deck_box_story(e, &e->slides[0].boxes[1]); CHECK(st && !gx_story_check(st));
+    gx_eff_par(&e->c, st, 4, &ef); gx_eff_char(&e->c, st, 4, &ef);
+    CHECK(!strcmp(e->c.fonts[ef.font].name, "Courier")); gx_deck_free(e);
+  }
+  CHECK_EQ(gx_deck_replace_font(d, "Shaston", "Venice"), 0);
+  gx_deck_free(d);
+}
+
+int main(void) { RUN(test_073); RUN(test_line_geometry); RUN(test_072); RUN(test_dtable); RUN(test_layouts_reset_align_size); RUN(test_master_view); RUN(test_themes); RUN(test_text_extras); RUN(test_tabs); RUN(test_objects); RUN(test_history); RUN(test_tables_master_layouts); RUN(test_duplicate); RUN(test_build); RUN(test_roundtrip); RUN(test_outline); RUN(test_hostile); DONE(); }

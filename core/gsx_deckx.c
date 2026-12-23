@@ -27,7 +27,7 @@ static int text_box(gx_deck *d, gx_box **list, gx_u32 *n, gx_u8 kind, gx_u8 role
     if (!(st = gx_common_new_story(&d->c, 0))) return GX_E_NOMEM;
     if (gx_story_set_utf8(st, text, (gx_u32)strlen(text))) return GX_E_NOMEM;
     b.ref = st->oid;
-  } else { b.line = 0; b.linew = 1; }
+  } else { b.line = 0; b.linew = 1; gx_box_set_linew(&b, gx_box_linew(&b, d->sh), d->sh); }
   return push_box(list, n, &b) ? GX_OK : GX_E_NOMEM;
 }
 
@@ -565,9 +565,39 @@ int gx_deckx_take(gx_deck *d, const gx_node *k) {
 }
 
 /* ---------- 0.7.2: fonts, date, line geometry ---------- */
+/* runs of a table's text with no font or size of their own: with font >= 0 they get it. The number of such runs. */
+static int plain_runs(const gx_deck *d, const gx_box *list, gx_u32 nb, int font) {
+  gx_u32 i; int n = 0;
+  for (i = 0; i < nb; i++) {
+    gx_story *st = list[i].kind == GB_TABLE ? gx_deck_box_story(d, &list[i]) : NULL; gx_u32 pos = 0;
+    while (st && pos < st->tlen) {
+      gx_u32 rs = 0, len, k, ln; const gx_run *run = &st->runs[gx_story_run_index(st, pos, &rs)];
+      len = run->len;
+      if (!gx_props_get(&run->props, GP_FONT, &ln) && !gx_props_get(&run->props, GP_SIZE, &ln)) {
+        for (k = rs; k < rs + len && st->text[k] < 32 && st->text[k] != GM_FIELD; k++) ;
+        if (font >= 0) { gx_u8 v = (gx_u8)font; if (gx_story_format(st, rs, len, GP_FONT, &v, 1) == GX_OK) n++; }
+        else if (k < rs + len) n++;                  /* only text the user can see counts */
+      }
+      pos = rs + len;
+    }
+  }
+  return n;
+}
+static int plain_tables(const gx_deck *d, int font) {
+  gx_u32 i; int n = plain_runs(d, d->nm.boxes, d->nm.nboxes, font) + plain_runs(d, d->hm.boxes, d->hm.nboxes, font);
+  for (i = 0; i < d->nslides; i++) n += plain_runs(d, d->slides[i].boxes, d->slides[i].nboxes, font);
+  for (i = 0; i < d->nmasters; i++) n += plain_runs(d, d->masters[i].boxes, d->masters[i].nboxes, font);
+  for (i = 0; i < d->nlayouts; i++) n += plain_runs(d, d->layouts[i].boxes, d->layouts[i].nboxes, font);
+  return n;
+}
+int gx_deck_plain_table_text(const gx_deck *d) { return plain_tables(d, -1) != 0; }
 int gx_deck_replace_font(gx_deck *d, const char *from, const char *to) {
   gx_u32 i; int n = 0;
   if (!strcmp(from, to)) return 0;
+  if (!strcmp(from, "Shaston") && gx_deck_plain_table_text(d)) {   /* give that text the font, then rename it with the rest */
+    int f = gx_common_add_font(&d->c, from);
+    if (f >= 0) n = plain_tables(d, f);
+  }
   for (i = 0; i < d->c.nfonts; i++) if (!strcmp(d->c.fonts[i].name, from)) {
     memset(d->c.fonts[i].name, 0, sizeof d->c.fonts[i].name); strncpy(d->c.fonts[i].name, to, sizeof d->c.fonts[i].name - 1);
     d->c.fonts[i].nsubs = 0; n++;                  /* every reference is by place in this list */
@@ -585,6 +615,23 @@ int gx_deck_master_date(gx_deck *d, int fmt, const char *fixed) {
   if (fixed) return GX_OK;
   st = gx_deck_box_story(d, b); rec[0] = GFD_DATE; rec[1] = (gx_u8)fmt; rec[2] = 0;
   return gx_story_insert_marker(st, 0, GM_FIELD, rec, 3);
+}
+
+gx_u16 gx_box_linew(const gx_box *b, gx_u16 sh) {
+  gx_u32 n; const gx_u8 *v = gx_props_get(&b->p, BX_LINEPT, &n); long u;
+  if (v && n >= 2) return (gx_u16)(v[0] | (v[1] << 8));
+  u = ((long)b->linew * sh + 11) / 12;              /* a pixel is sh / 150 deck units; rounded up so it draws as before */
+  return (gx_u16)(u > 65535L ? 65535L : u);
+}
+void gx_box_set_linew(gx_box *b, gx_u16 pt100, gx_u16 sh) {
+  gx_u8 v[2]; long px = ((long)pt100 * 12 + sh / 2) / sh;
+  b->linew = (gx_u8)(px > 255 ? 255 : pt100 && !px ? 1 : px);
+  v[0] = (gx_u8)pt100; v[1] = (gx_u8)(pt100 >> 8);
+  if (pt100) gx_props_set(&b->p, BX_LINEPT, v, 2); else gx_props_del(&b->p, BX_LINEPT);
+}
+int gx_line_px(gx_u16 pt100, int page_h, gx_u16 sh) {
+  long w = ((long)pt100 * 8 * page_h + (long)sh * 50) / ((long)sh * 100);
+  return w < 1 ? 1 : (int)w;
 }
 
 /* Lines are worked out in a space with square units: X = 4 * column, Y = 8 * row. */
