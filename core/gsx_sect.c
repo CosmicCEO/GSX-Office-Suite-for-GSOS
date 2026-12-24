@@ -27,13 +27,16 @@ int gx_sect_decode(const gx_u8 *p, gx_u32 n, gx_sect *s) {
 }
 
 static int par_sect(const gx_story *b, gx_u32 p, gx_sect *out) {
-  gx_u32 n; const gx_u8 *v = gx_props_get(&b->pars[p].props, GP_SECT, &n);
+  gx_u32 n; const gx_u8 *v; const gx_props *pr = &b->pars[p].props;
+  if (!pr->len) return 0;
+  v = gx_props_get(pr, GP_SECT, &n);
   return p > 0 && v && !gx_sect_decode(v, n, out);
 }
 
 gx_u32 gx_sect_of_par(const gx_wdoc *d, gx_u32 par) {
-  gx_u32 p, k = 0; gx_sect x;
-  for (p = 1; p <= par && p < d->body->npars; p++) if (par_sect(d->body, p, &x)) k++;
+  gx_u32 p, k = 0; gx_sect x; const gx_par *q = d->body->pars;
+  unsigned n = (unsigned)(par < d->body->npars ? par : d->body->npars - 1);   /* runs on every edit: walk, call only for props */
+  for (p = 1; n; n--, p++) if ((++q)->props.len && par_sect(d->body, p, &x)) k++;
   return k;
 }
 gx_u32 gx_sect_count(const gx_wdoc *d) { return gx_sect_of_par(d, d->body->npars - 1) + 1; }
@@ -158,7 +161,7 @@ int gx_page_variant(const gx_sect *s, const gx_page *pg) {
   return GH_MAIN;
 }
 
-static gx_u32 sc(gx_u32 v) { return v * gx_layout_zoom / 100u; }
+static gx_u32 sc(gx_u32 v) { return gx_layout_zoom == 100 ? v : v * gx_layout_zoom / 100u; }
 
 typedef struct { gx_sect s; gx_u32 sect, used, col, gap; gx_pages *pg; } Flow;
 
@@ -178,30 +181,36 @@ static int new_page(Flow *f, int first) {
 }
 
 int gx_paginate(const gx_wdoc *d, const gx_layout *g, gx_u32 gap, gx_layout *out, gx_pages *pg) {
-  Flow f; gx_u32 i, lastpar = 0, prevend = 0; int rc, brk = 0;
+  Flow f; gx_u32 i, n = g->nlines, lastpar = 0, prevend = 0, bodyh = 0, colw = 0, left = 0, top = 0, ncols = 1, sect = 0;
+  gx_line *ln; const gx_par *par = d->body->pars; int rc, brk = 0, cached = 0;
   memset(out, 0, sizeof *out); memset(pg, 0, sizeof *pg);
-  out->lines = (gx_line *)gx_alloc((g->nlines ? g->nlines : 1u) * (gx_u32)sizeof(gx_line));
+  out->lines = (gx_line *)gx_alloc((n ? n : 1u) * (gx_u32)sizeof(gx_line));
   out->pary = (gx_u32 *)gx_alloc((g->npar ? g->npar : 1u) * (gx_u32)sizeof(gx_u32));
   out->parline = (gx_u32 *)gx_alloc((g->npar ? g->npar : 1u) * (gx_u32)sizeof(gx_u32));
   if (!out->lines || !out->pary || !out->parline) { gx_layout_free(out); return GX_E_NOMEM; }
-  memcpy(out->lines, g->lines, g->nlines * (gx_u32)sizeof(gx_line));
+  gx_move(out->lines, g->lines, n * (gx_u32)sizeof(gx_line));
   memcpy(out->parline, g->parline, g->npar * (gx_u32)sizeof(gx_u32));
-  out->nlines = out->cap = g->nlines; out->npar = g->npar;
+  out->nlines = out->cap = n; out->npar = g->npar;
   memset(&f, 0, sizeof f); f.pg = pg; f.gap = gap; f.s = d->sect;
   if ((rc = new_page(&f, 1))) goto bad;
-  for (i = 0; i < g->nlines; i++) {
-    gx_line *ln = &out->lines[i]; const gx_story *b = d->body;
-    gx_u32 h = ln->height, space = ln->y > prevend ? ln->y - prevend : 0, bodyh, colw;
+  for (i = 0, ln = out->lines; i < n; i++, ln++) {          /* pointer walks: an index is a 32-bit multiply */
+    gx_u32 h = ln->height, y = ln->y, space = y > prevend ? y - prevend : 0;
     int newpar = !i || ln->par != lastpar;
-    prevend = ln->y + h; lastpar = ln->par;
-    if (newpar && i && par_sect(b, ln->par, &f.s)) { f.sect++; if ((rc = new_page(&f, 1))) goto bad; brk = 0; }
-    else if (brk == 2 || (newpar && f.used && gx_props_u8(&b->pars[ln->par].props, GP_PAGE_BREAK_BEFORE, 0))) { if ((rc = new_page(&f, 0))) goto bad; }
-    bodyh = f.s.pageh > f.s.mt + f.s.mb + 16 ? sc((gx_u32)(f.s.pageh - f.s.mt - f.s.mb)) : sc(16);
+    prevend = y + h;
+    if (newpar) { par += ln->par - lastpar; lastpar = ln->par; }
+    if (newpar && i && par->props.len && par_sect(d->body, lastpar, &f.s)) { f.sect++; if ((rc = new_page(&f, 1))) goto bad; brk = 0; }
+    else if (brk == 2 || (newpar && f.used && par->props.len && gx_props_u8(&par->props, GP_PAGE_BREAK_BEFORE, 0))) { if ((rc = new_page(&f, 0))) goto bad; }
+    if (!cached || f.sect != sect) {                        /* the section's measures, worked out once */
+      cached = 1; sect = f.sect;
+      bodyh = f.s.pageh > f.s.mt + f.s.mb + 16 ? sc((gx_u32)(f.s.pageh - f.s.mt - f.s.mb)) : sc(16);
+      colw = (gx_u32)gx_sect_colwidth(&f.s) + f.s.gap; ncols = f.s.columns ? f.s.columns : 1u;
+      left = sc(f.s.ml); top = sc(f.s.mt);
+    }
     if (f.used && (brk == 1 || f.used + space + h > bodyh) && !(brk == 2)) {
-      if (f.col + 1 < (f.s.columns ? f.s.columns : 1u)) { f.col++; f.used = 0; }
+      if (f.col + 1 < ncols) { f.col++; f.used = 0; }
       else if ((rc = new_page(&f, 0))) goto bad;
     }
-    brk = 0;
+    brk = ln->brk;
     if (!f.used) space = 0;
     ln->rep = 0;
     if (!f.used && ln->table_oid && ln->row) {                     /* the table runs on: repeat its header rows */
@@ -211,14 +220,12 @@ int gx_paginate(const gx_wdoc *d, const gx_layout *g, gx_u32 gap, gx_layout *out
       for (r = 0; r < up; r++) rep += out->lines[i - ln->row + r].height;
       if (rep && rep + h < bodyh) { ln->rep = (gx_u16)rep; space = rep; }
     }
-    colw = (gx_u32)gx_sect_colwidth(&f.s) + f.s.gap;
-    ln->x = (gx_s16)(ln->x + (gx_s32)sc((gx_u32)f.s.ml + f.col * colw));
-    ln->y = pg->p[pg->n - 1].y + sc(f.s.mt) + f.used + space;
+    ln->x = (gx_s16)(ln->x + (gx_s32)(f.col ? sc((gx_u32)f.s.ml + f.col * colw) : left));
+    ln->y = pg->p[pg->n - 1].y + top + f.used + space;
     ln->page = pg->n - 1;
     f.used += space + h;
-    if (ln->len) { gx_u8 c = b->text[ln->start + ln->len - 1]; if (c == 0x0C) brk = 2; else if (c == GM_COLBREAK) brk = 1; }
   }
-  for (i = 0; i < g->npar; i++) out->pary[i] = out->parline[i] < out->nlines ? out->lines[out->parline[i]].y : 0;
+  { gx_u32 *y = out->pary; const gx_u32 *first = out->parline; for (i = 0; i < g->npar; i++, first++) *y++ = *first < n ? out->lines[*first].y : 0; }
   out->npages = pg->n;
   return GX_OK;
 bad:

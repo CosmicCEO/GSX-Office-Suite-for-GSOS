@@ -55,6 +55,7 @@ int    gx_rb_eof(const gx_rbuf *r);
 void *gx_alloc(gx_u32 n);                  /* zeroed */
 void *gx_realloc(void *p, gx_u32 n);
 void  gx_free(void *p);
+void  gx_move(void *to, const void *from, gx_u32 n);   /* memmove; on the IIgs the Memory Manager's block move */
 char *gx_strdup(const char *s);
 
 /* ---- chunk tree ---- */

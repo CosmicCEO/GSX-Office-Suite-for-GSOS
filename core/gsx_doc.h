@@ -41,6 +41,10 @@ typedef struct { gx_u32 len; gx_u8 style; gx_props props; } gx_par;
 typedef struct { gx_u32 len; gx_u8 style; gx_props props; } gx_run;
 typedef struct { gx_u8 *data; gx_u32 len; } gx_mark;          /* raw record incl. length prefixes */
 #define GX_UNDO_MAX 32
+/* Undo keeps only what an edit changed: for text, paragraphs, runs and marks (in that order), the old middle
+ * between pre unchanged items at the front and suf at the back. */
+typedef struct { void *p; gx_u32 n, pre, suf; } gx_span;
+typedef struct gx_ustep { struct gx_ustep *next; int joined; gx_span a[4]; } gx_ustep;   /* joined: one step with next */
 
 typedef struct gx_story {
   gx_u32 oid; gx_u8 role;
@@ -49,8 +53,7 @@ typedef struct gx_story {
   gx_run *runs; gx_u32 nruns, capruns;
   gx_mark *marks; gx_u32 nmarks, capmarks;
   gx_node *extras;                     /* unknown ancillary chunks inside STRY */
-  gx_node *undo[GX_UNDO_MAX]; int nundo;
-  gx_node *redo[GX_UNDO_MAX]; int nredo;
+  gx_ustep *undo, *redo; int nundo, nredo;     /* newest first; the counts are steps, not records */
   int undo_on;
   gx_u32 edits;                        /* undo steps made minus undone: orders story edits against page setup */
 } gx_story;
@@ -253,7 +256,7 @@ typedef struct { gx_u8 font, face, align; gx_u16 size8; gx_s16 indent_l, indent_
 void gx_eff_par(const gx_common *c, const gx_story *s, gx_u32 off, gx_eff *e);   /* paragraph level (align, indents, spacing, and its dominant char attrs) */
 void gx_eff_char(const gx_common *c, const gx_story *s, gx_u32 off, gx_eff *e);  /* char attrs at off, on top of paragraph */
 
-typedef struct { gx_u32 start, len; gx_u32 par; gx_s16 x; gx_u16 width; gx_u16 height; gx_u32 y; gx_u32 page; gx_u8 justify; gx_u32 table_oid; gx_u16 slack; gx_u16 row, rep; } gx_line;   /* a table has one line per row; rep: height of header rows repeated above it */
+typedef struct { gx_u32 start, len; gx_u32 par; gx_s16 x; gx_u16 width; gx_u16 height; gx_u32 y; gx_u32 page; gx_u8 justify, brk; gx_u32 table_oid; gx_u16 slack; gx_u16 row, rep; } gx_line;   /* brk: the line ends in a page (2) or column (1) break; a table has one line per row; rep: height of header rows repeated above it */
 typedef struct { gx_line *lines; gx_u32 nlines, cap; gx_u32 npages; gx_u32 *pary, *parline, npar; } gx_layout;   /* pary/parline: per paragraph, y at its start and index of its first line */
 void gx_layout_free(gx_layout *l);
 /* Lay out a story into width (eighth-points). line.y is relative to the top of the line's page content area.
@@ -269,13 +272,16 @@ int  gx_layout_story(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx
 /* Row heights for a table at its stored column widths (rows entries). */
 int  gx_table_row_heights(const gx_common *c, const gx_wdoc *d, const gx_table *t, gx_measure_fn m, void *ctx, gx_u16 *rowh);
 int  gx_layout_doc(const gx_wdoc *d, gx_measure_fn m, void *ctx, gx_layout *out);    /* uses SECT margins and page size */
-/* Incremental relayout after one edit. `old` is the layout of the story before the edit (single page, from
+/* Incremental relayout after one edit, in place. `l` is the layout of the story before the edit (single page, from
  * gx_layout_story with page_h = 0 or a previous update); the edit inserted (delta > 0) or deleted (delta < 0) |delta|
  * bytes at offset eoff of the new story s. Only the paragraphs the edit touched are laid out again; the lines before are
  * kept and the lines after are shifted. The result is identical to a full gx_layout_story of s. Falls back to a full
- * layout when it cannot tell. `out` must be uninitialised; free it with gx_layout_free. */
+ * layout when it cannot tell. On an error l is unchanged.
+ * paged (may be NULL) is gx_paginate of the old l. When the edit moved no line, it is brought up to date as well and
+ * lines [*lo, *hi) are the ones that now read differently; otherwise it is left alone, *lo > *hi, and the caller
+ * paginates again. */
 int  gx_layout_update(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx_u16 width, gx_measure_fn m, void *ctx,
-                      const gx_layout *old, gx_u32 eoff, long delta, gx_layout *out);
+                      gx_layout *l, gx_u32 eoff, long delta, gx_layout *paged, gx_u32 *lo, gx_u32 *hi);
 /* ---------- sections and pages ---------- */
 /* Section 0 is d->sect; each later one is a GP_SECT property on the body paragraph that starts it (on a new page). */
 gx_u32 gx_sect_count(const gx_wdoc *d);

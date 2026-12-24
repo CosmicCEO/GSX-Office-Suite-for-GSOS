@@ -2,6 +2,16 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#ifdef __ORCAC__
+#include <memory.h>
+#endif
+void gx_move(void *to, const void *from, gx_u32 n) {
+#ifdef __ORCAC__
+  if (n) BlockMove((Pointer)from, (Pointer)to, (long)n);       /* ORCA's memmove is a byte loop */
+#else
+  memmove(to, from, n);
+#endif
+}
 
 const gx_u8 GX_MAGIC[8] = {0x89, 'G', 'S', 'X', 0x0D, 0x0A, 0x1A, 0x0A};
 

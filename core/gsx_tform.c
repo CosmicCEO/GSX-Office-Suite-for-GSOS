@@ -86,7 +86,7 @@ int gx_table_recalc(gx_wdoc *d, gx_table *t) {
   for (pass = 0; pass < 3 && moved; pass++) {              /* formulas that read formulas settle in a few passes */
     moved = 0;
     for (i = 0; i < t->rows * t->cols; i++) {
-      gx_u32 n, a; const gx_u8 *v = gx_props_get(&t->cells[i].props, GP_FORMULA, &n); gx_story *s; int on;
+      gx_u32 n, a; const gx_u8 *v = gx_props_get(&t->cells[i].props, GP_FORMULA, &n); gx_story *s; gx_ustep *top, *u;
       if (!v || !(s = gx_common_find_story(&d->c, t->cells[i].story_oid))) continue;
       for (a = 0; a < n && v[a]; a++) ;
       if (a >= n || a >= sizeof expr || n - a - 1 >= sizeof was) { gx_props_del(&t->cells[i].props, GP_FORMULA); continue; }
@@ -94,9 +94,10 @@ int gx_table_recalc(gx_wdoc *d, gx_table *t) {
       cell_now(s, now);
       if (strcmp(now, was)) { gx_props_del(&t->cells[i].props, GP_FORMULA); continue; }     /* typed over */
       if (gx_table_formula(d, t, i, expr, out) || !strcmp(out, was)) continue;
-      on = s->undo_on; s->undo_on = 0;                      /* a recalculation is not the user's edit */
+      top = s->undo; s->undo_on = top != NULL;      /* not the user's edit: part of the last step, if any */
       if (!put_cell(s, out) && !keep(&t->cells[i].props, expr, out)) { moved = 1; changed++; }
-      s->undo_on = on;
+      for (u = s->undo; u != top; u = u->next) if (!u->joined && u->next) { u->joined = 1; s->nundo--; s->edits--; }
+      s->undo_on = 1;
     }
   }
   return changed;
