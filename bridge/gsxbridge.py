@@ -73,6 +73,45 @@ def embed_report(path, lines):
     with open(path, "wb") as fh: fh.write(data[:-8] + chunk + data[-8:])
 
 # ================= DOCX =================
+M = "http://schemas.openxmlformats.org/officeDocument/2006/math"
+MC = "http://schemas.openxmlformats.org/markup-compatibility/2006"
+MATH = (q(M, "oMath"), q(M, "oMathPara"))
+WRAPPERS = {q(W, t) for t in ("sdt", "sdtContent", "customXml", "smartTag", "dir", "bdo")}
+# elements with no content of their own (or reported elsewhere)
+QUIET = {q(W, t) for t in ("pPr", "rPr", "sdtPr", "sdtEndPr", "smartTagPr", "customXmlPr", "proofErr", "bookmarkEnd", "commentRangeStart",
+                           "commentRangeEnd", "commentReference", "annotationRef", "permStart", "permEnd", "lastRenderedPageBreak",
+                           "separator", "continuationSeparator", "softHyphen", "delText", "sectPr",
+                           "moveFromRangeStart", "moveFromRangeEnd", "moveToRangeStart", "moveToRangeEnd")}
+
+def docx_kids(el, loss):
+    """children of el with wrappers opened and tracked changes accepted"""
+    for ch in el:
+        if ch.tag in WRAPPERS: yield from docx_kids(ch, loss)
+        elif ch.tag in (q(W, "del"), q(W, "moveFrom")): loss.add("tracked-changes", "deletion dropped")
+        elif ch.tag in (q(W, "ins"), q(W, "moveTo")): loss.add("tracked-changes", "insertion accepted"); yield from docx_kids(ch, loss)
+        elif ch.tag not in QUIET: yield ch
+
+def docx_drawing(el):
+    """loss category of a drawing, picture or mc:AlternateContent"""
+    uris = [g.get("uri", "") for g in el.iter(q(A, "graphicData"))]
+    if any(u.endswith("/chart") or u.endswith("/chartex") for u in uris): return "charts"
+    if any(u.endswith("/diagram") for u in uris): return "SmartArt diagrams"
+    if el.tag == q(MC, "AlternateContent") or any("wordprocessing" in u for u in uris): return "shapes and text boxes"
+    return "images"
+
+def docx_marks(root, loss):
+    """what hangs on properties rather than on content"""
+    for el in root.iter():
+        tag = el.tag
+        if tag.startswith("{%s}" % W) and (tag.endswith("PrChange") or tag == q(W, "numberingChange")): loss.add("tracked-changes", "formatting change dropped")
+        elif tag in (q(W, "pPr"), q(W, "trPr")):
+            mark = el.find(q(W, "rPr")) if tag == q(W, "pPr") else el
+            if mark is not None and any(c.tag in (q(W, "ins"), q(W, "del"), q(W, "moveFrom"), q(W, "moveTo")) for c in mark):
+                loss.add("tracked-changes", "paragraph or row change not applied")
+        elif tag == q(W, "sdt"): loss.add("content controls", "text kept")
+        elif tag == q(W, "framePr"): loss.add("drop cap or frame", "")
+        elif tag == q(W, "outlineLvl"): loss.add("outline level", "")
+
 def docx_to_gsxt(path, loss):
     z = zipfile.ZipFile(path)
     root = ET.fromstring(z.read("word/document.xml"))
@@ -105,46 +144,63 @@ def docx_to_gsxt(path, loss):
             for k, (cur, want, tg) in enumerate(zip(state, (b, i, u), (TB, TI, TU))):
                 if cur != want: out.append(tg)
             state = [b, i, u]
-        def walk(node, deleted=False):
-            for ch in node:
+        def walk(node):
+            for ch in docx_kids(node, loss):
                 if ch.tag == q(W, "r"):
                     rpr = ch.find(q(W, "rPr")); b, i, u = on(rpr, "b"), on(rpr, "i"), on(rpr, "u")
                     for c in ch:
                         if c.tag == q(W, "t"): face(b, i, u); out.append(clean(c.text or ""))
-                        elif c.tag == q(W, "tab"): out.append("\t")
+                        elif c.tag in (q(W, "tab"), q(W, "ptab")): out.append("\t")
                         elif c.tag in (q(W, "br"), q(W, "cr")): out.append("\x0b")
-                        elif c.tag == q(W, "drawing") or c.tag == q(W, "pict"): loss.add("images", "inline")
-                        elif c.tag == q(W, "footnoteReference"): loss.add("footnotes", "reference")
+                        elif c.tag == q(W, "noBreakHyphen"): face(b, i, u); out.append("-")
+                        elif c.tag in (q(W, "drawing"), q(W, "pict"), q(MC, "AlternateContent")): loss.add(docx_drawing(c), "inline")
+                        elif c.tag == q(W, "object"): loss.add("embedded objects", "")
+                        elif c.tag == q(W, "sym"): loss.add("symbols", "")
+                        elif c.tag in (q(W, "footnoteReference"), q(W, "endnoteReference")): loss.add("footnotes", "reference")
                         elif c.tag in (q(W, "fldChar"), q(W, "instrText")): loss.add("fields", "")
-                elif ch.tag == q(W, "del"): loss.add("tracked-changes", "deletion dropped")
-                elif ch.tag == q(W, "ins"): loss.add("tracked-changes", "insertion accepted"); walk(ch)
-                elif ch.tag in (q(W, "hyperlink"), q(W, "smartTag"), q(W, "sdt"), q(W, "sdtContent")): walk(ch)
+                        elif c.tag not in QUIET: loss.add("content", c.tag.split("}")[-1])
+                elif ch.tag == q(W, "hyperlink"): loss.add("links", "text kept"); walk(ch)
                 elif ch.tag == q(W, "fldSimple"): loss.add("fields", ""); walk(ch)
+                elif ch.tag in MATH: loss.add("equations", "dropped")
+                elif ch.tag == q(W, "bookmarkStart"):
+                    if ch.get(q(W, "name")) != "_GoBack": loss.add("bookmarks", "")      # _GoBack: Word's own cursor mark
+                else: loss.add("content", ch.tag.split("}")[-1])
         walk(p); face(False, False, False)
         return "".join(out)
+    def cell_paras(el):
+        for x in docx_kids(el, loss):
+            if x.tag == q(W, "p"): yield x
+            elif x.tag == q(W, "tbl"):
+                loss.add("table", "nested table flattened")
+                for tr in docx_kids(x, loss):
+                    if tr.tag == q(W, "tr"):
+                        for tc in docx_kids(tr, loss):
+                            if tc.tag == q(W, "tc"): yield from cell_paras(tc)
+            elif x.tag in MATH: loss.add("equations", "dropped")
     lines = []
-    body = root.find(q(W, "body"))
-    for el in body:
+    docx_marks(root, loss)
+    for el in docx_kids(root.find(q(W, "body")), loss):
         if el.tag == q(W, "p"):
             ppr = el.find(q(W, "pPr")); jc = ppr.find(q(W, "jc")) if ppr is not None else None
             align = "1" if jc is not None and jc.get(q(W, "val")) == "center" else ""
             if jc is not None and jc.get(q(W, "val")) not in (None, "center", "left", "start"): loss.add("alignment", jc.get(q(W, "val")))
             lines.append("P\t%s\t%s\t%s" % (style_name(ppr), align, esc(para_text(el))))
         elif el.tag == q(W, "tbl"):
-            rows = el.findall(q(W, "tr")); ncols = max((len(r.findall(q(W, "tc"))) for r in rows), default=0)
+            rows = [r for r in docx_kids(el, loss) if r.tag == q(W, "tr")]
+            grid = [[c for c in docx_kids(r, loss) if c.tag == q(W, "tc")] for r in rows]
+            ncols = max((len(cells) for cells in grid), default=0)
             if not rows or not ncols: continue
             lines.append("T\t%d\t%d" % (len(rows), ncols))
-            for r in rows:
-                cells = r.findall(q(W, "tc"))
+            for cells in grid:
                 for c in range(ncols):
                     if c < len(cells):
                         cell = cells[c]
                         if cell.find(".//" + q(W, "gridSpan")) is not None or cell.find(".//" + q(W, "vMerge")) is not None: loss.add("table", "merged cells flattened")
-                        if cell.find(".//" + q(W, "tbl")) is not None: loss.add("table", "nested table flattened")
-                        txt = " ".join(para_text(p) for p in cell.findall(q(W, "p")))
-                        lines.append("C\t" + esc(txt))
+                        lines.append("C\t" + esc(" ".join(para_text(p) for p in cell_paras(cell))))
                     else: lines.append("C\t")
-        elif el.tag != q(W, "sectPr"): loss.add("block", el.tag.split("}")[1])
+        elif el.tag in MATH: loss.add("equations", "dropped")
+        elif el.tag == q(W, "bookmarkStart"): loss.add("bookmarks", "")
+        else: loss.add("block", el.tag.split("}")[-1])
     # Word needs a paragraph after a final table; it carries no content (the Rust bridge drops it too).
     if len(lines) >= 2 and lines[-1] == "P\tNormal\t\t" and lines[-2].startswith("C\t"):
         lines.pop()

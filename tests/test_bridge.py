@@ -57,6 +57,55 @@ class T(unittest.TestCase):
         self.assertIn('<dxfs count="4">', styles); self.assertIn('rgb="FF00FF00"', styles); self.assertIn("_xlnm._FilterDatabase", book)
         self.assertLess(sheet.index("</sheetData>"), sheet.index("<autoFilter")); self.assertLess(sheet.index("</autoFilter>"), sheet.index("<conditionalFormatting"))
 
+    # every "preserved" row of docs/feature-matrix.csv is Word content the bridge cannot carry yet: round trip each
+    # (docx -> GSX -> docx, with an edit in between): the text stays and the loss report names what went.
+    def test_docx_preserved_features(self):
+        run = lambda t: "<w:r><w:t>%s</w:t></w:r>" % t
+        par = lambda x: "<w:p>%s</w:p>" % x
+        draw = lambda uri: '<w:r><w:drawing><a:graphic xmlns:a="%s"><a:graphicData uri="%s"/></a:graphic></w:drawing></w:r>' % (B.A, uri)
+        D = "http://schemas.openxmlformats.org/drawingml/2006/"
+        math = "<m:oMath><m:r><m:t>x2</m:t></m:r></m:oMath>"
+        cases = [  # name, body, text that must come back, start of the loss line
+            ("equation", par(run("keep") + math), "keep", "equations"),
+            ("display equation", par("<m:oMathPara>%s</m:oMathPara>" % math) + par(run("keep")), "keep", "equations"),
+            ("link", par('<w:hyperlink w:anchor="a">%s</w:hyperlink>' % run("keep")), "keep", "links"),
+            ("bookmark", par('<w:bookmarkStart w:id="1" w:name="here"/>%s<w:bookmarkEnd w:id="1"/>' % run("keep")), "keep", "bookmarks"),
+            ("chart", par(run("keep") + draw(D + "chart")), "keep", "charts"),
+            ("smartart", par(run("keep") + draw(D + "diagram")), "keep", "SmartArt"),
+            ("picture", par(run("keep") + draw(D + "picture")), "keep", "images"),
+            ("shape or text box", par(run("keep") + "<w:r><mc:AlternateContent><mc:Choice>%s</mc:Choice></mc:AlternateContent></w:r>"
+                % "<w:drawing/>"), "keep", "shapes"),
+            ("ole object", par(run("keep") + "<w:r><w:object/></w:r>"), "keep", "embedded objects"),
+            ("drop cap", par('<w:pPr><w:framePr w:dropCap="drop"/></w:pPr>' + run("keep")), "keep", "drop cap"),
+            ("outline level", par('<w:pPr><w:outlineLvl w:val="2"/></w:pPr>' + run("keep")), "keep", "outline level"),
+            ("symbol", par(run("keep") + '<w:r><w:sym w:font="Symbol" w:char="F061"/></w:r>'), "keep", "symbols"),
+            ("non-breaking hyphen", par("<w:r><w:t>e</w:t><w:noBreakHyphen/><w:t>mail</w:t></w:r>"), "e-mail", None),
+            ("moved text", par('<w:moveFrom w:id="1">%s</w:moveFrom>' % run("old")) + par('<w:moveTo w:id="2">%s</w:moveTo>' % run("keep")), "keep", "tracked-changes"),
+            ("format change", par('<w:r><w:rPr><w:b/><w:rPrChange w:id="1"/></w:rPr><w:t>keep</w:t></w:r>'), "keep", "tracked-changes"),
+            ("deleted mark", par('<w:pPr><w:rPr><w:del w:id="1"/></w:rPr></w:pPr>' + run("keep")), "keep", "tracked-changes"),
+            ("content control", "<w:sdt><w:sdtPr/><w:sdtContent>%s</w:sdtContent></w:sdt>" % par(run("keep")), "keep", "content controls"),
+            ("custom xml in line", par('<w:customXml w:element="e">%s</w:customXml>' % run("keep")), "keep", None),
+            ("control in a cell", "<w:tbl><w:sdt><w:sdtContent><w:tr><w:tc><w:sdt><w:sdtContent>%s</w:sdtContent></w:sdt></w:tc></w:tr></w:sdtContent></w:sdt></w:tbl>" % par(run("keep")), "keep", "content controls"),
+            ("nested table", "<w:tbl><w:tr><w:tc><w:tbl><w:tr><w:tc>%s</w:tc></w:tr></w:tbl><w:p/></w:tc></w:tr></w:tbl>" % par(run("keep")), "keep", "table"),
+            ("unknown inline", par(run("keep") + "<w:subDoc/>"), "keep", "content"),
+        ]
+        ns = 'xmlns:w="%s" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"' % B.W
+        craft, B.USE_CRAFT = B.USE_CRAFT, False
+        try:
+            for name, body, keep, line in cases:
+                with self.subTest(name):
+                    with zipfile.ZipFile(self.p("in.docx"), "w") as z: z.writestr("word/document.xml", "<w:document %s><w:body>%s</w:body></w:document>" % (ns, body))
+                    loss = B.to_gsx(self.p("in.docx"), self.p("o.gsx"))
+                    if line: self.assertTrue(any(l.startswith(line) for l in loss), loss)
+                    else: self.assertEqual(loss, [])
+                    self.assertEqual(conv("export", self.p("o.gsx"), self.p("o.gsxt")).returncode, 0)
+                    g = open(self.p("o.gsxt")).read(); self.assertIn(keep, g)
+                    open(self.p("e.gsxt"), "w", newline="").write(g.replace(keep, keep + " edited"))
+                    self.assertEqual(conv("import", self.p("e.gsxt"), self.p("e.gsx")).returncode, 0)
+                    B.from_gsx(self.p("e.gsx"), self.p("out.docx"))
+                    with zipfile.ZipFile(self.p("out.docx")) as z: self.assertIn(keep + " edited", z.read("word/document.xml").decode())
+        finally: B.USE_CRAFT = craft
+
     def test_rejects_garbage(self):
         open(self.p("g.gsx"), "wb").write(b"not a gsx file at all")
         self.assertNotEqual(conv("export", self.p("g.gsx"), self.p("o")).returncode, 0)
