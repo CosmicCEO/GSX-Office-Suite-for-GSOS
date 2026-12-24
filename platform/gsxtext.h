@@ -32,13 +32,13 @@ static void UseFont(Word fam, int pt) {
 #define WSLOTS 8
 static unsigned char wcache[WSLOTS][256];  /* 255 = not measured yet */
 static Word wfam[WSLOTS]; static int wpt[WSLOTS], wkey[WSLOTS];  /* wkey is face + 1, 0 = empty slot (clearing it empties the cache); no long math per character */
-static int wlast = 0, wnext = 0;
+static int wlast = 0, wnext = 0, wgen = 0;   /* wgen changes whenever a slot is refilled */
 
 static int PxWidth(gx_u8 font, gx_u16 size8, gx_u8 face, unsigned char ch) {
   Word fam = FamOf(font); int pt = FacePt(size8, face), f = (face & 31) + 1, key = fam ? pt : 0, i; unsigned char *w;
   if (wkey[wlast] != f || wfam[wlast] != fam || wpt[wlast] != key) {
     for (i = 0; i < WSLOTS && (wkey[i] != f || wfam[i] != fam || wpt[i] != key); i++) ;
-    if (i == WSLOTS) { i = wnext; wnext = (wnext + 1) % WSLOTS; wkey[i] = f; wfam[i] = fam; wpt[i] = key; memset(wcache[i], 255, 256); }
+    if (i == WSLOTS) { i = wnext; wnext = (wnext + 1) % WSLOTS; wkey[i] = f; wfam[i] = fam; wpt[i] = key; memset(wcache[i], 255, 256); wgen++; }
     wlast = i;
   }
   w = &wcache[wlast][ch];

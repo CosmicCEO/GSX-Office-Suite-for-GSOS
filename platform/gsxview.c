@@ -154,14 +154,25 @@ static int FacePt(gx_u16 size8, gx_u8 face) { int pt = zoom == 100 ? (int)(size8
   return (face & (GF_SUPER | GF_SUB)) ? (pt * 2 + 2) / 3 : pt; }
 
 /* Width of one character in eighth-points, for the core layout engine. */
+static int mzOk = 0;
+/* Layout asks for one width per character, nearly always in the same look as the last one: keep that look's table
+ * rather than find the font family by name again for every character. */
+static int mzSlot, mzGen; static gx_u8 mzFont, mzFace; static gx_u16 mzSize;
 static gx_u16 Measure(void *ctx, gx_u8 font, gx_u16 size8, gx_u8 face, gx_u8 ch) {
+  int w;
   (void)ctx;
-  return (gx_u16)(PxWidth(font, size8, face, ch) * 8);
+  if (mzOk && font == mzFont && size8 == mzSize && face == mzFace && mzGen == wgen) {
+    w = wcache[mzSlot][ch];
+    if (w != 255) return (gx_u16)(w << 3);
+  }
+  w = PxWidth(font, size8, face, ch);
+  mzOk = 1; mzFont = font; mzSize = size8; mzFace = face; mzSlot = wlast; mzGen = wgen;
+  return (gx_u16)(w << 3);
 }
 
 /* Effective attributes at an offset, cached for the stretch of text that shares one paragraph and one run. */
 static gx_u32 fcStart = 0, fcEnd = 0; static gx_eff fcEff; static const gx_story *fcSt = 0;
-static void InvalFace(void) { fcStart = fcEnd = 0; }
+static void InvalFace(void) { fcStart = fcEnd = 0; mzOk = 0; }
 static const gx_eff *EffAt(const gx_story *st, gx_u32 off) {
   gx_u32 ps = 0, rs = 0, pe, re;
   if (st == fcSt && off >= fcStart && off < fcEnd) return &fcEff;
@@ -1890,7 +1901,7 @@ static void RulerClick(int x, unsigned mods) {
 static void Rezoom(int percent) {
   zoom = percent; gx_layout_zoom = (gx_u16)percent;
   if (!docWindow) return;
-  memset(wkey, 0, sizeof wkey); curFont = -1;                /* the widths cache is by point size: measure again */
+  memset(wkey, 0, sizeof wkey); wgen++; curFont = -1;                /* the widths cache is by point size: measure again */
   ScrollTo(0, 0);
   DataSize();
   CaretOff(); InvalFace(); StartDrawing(docWindow);
