@@ -834,9 +834,11 @@ static void RedrawAfterEdit(gx_u32 eoff, int delta) {
   StartDrawing(docWindow);
   if (cellStory) {                       /* cell text changed: relayout, repaint just the cell if nothing else moved */
     int same = 1; Rect b;
-    LayoutDocument();
+    if (!cellTab) InvalFace();           /* header or footer: the body's lines and pages do not depend on it */
+    else { const gx_line *t = TableLine(cellTab); if (t) LayoutAfterEdit(t->start, 0); else LayoutDocument(); }   /* only the table's paragraph */
     if (caret > CaretMax()) caret = CaretMax();
     if (anchor > CaretMax()) anchor = CaretMax();
+    snapWanted = 0;
     if (!oldLines || oldN != lay.nlines) same = 0;
     else for (i = 0; i < lay.nlines; i++) {
       const gx_line *n = &lay.lines[i], *o = &oldLines[i];

@@ -67,6 +67,19 @@ static void run(int with_table, unsigned seed, int steps) {
         gx_layout_free(&paged); CHECK_EQ(gx_paginate(d, &cur, 96, &paged, &pages), 0); gx_pages_free(&pages); }
     }
   }
+  if (with_table == 1) {             /* typing in a cell: relay the table's paragraph only, with no change in length */
+    gx_table *t = d->tables[0]; gx_u32 i, at = 0;
+    for (i = 0; i < cur.nlines; i++) if (cur.lines[i].table_oid) { at = cur.lines[i].start; break; }
+    CHECK(i < cur.nlines);
+    for (i = 0; i < 6; i++) {
+      gx_story *cs = gx_common_find_story(&d->c, t->cells[i % 4].story_oid);
+      CHECK_EQ(gx_story_insert(cs, 0, "several more words in this cell ", 32), 0);
+      CHECK_EQ(gx_layout_update(&d->c, d, b, 1600, meas, NULL, &cur, at, 0, &paged, &lo, &hi), 0);
+      CHECK(lo > hi);
+      CHECK_EQ(gx_layout_story(&d->c, d, b, 1600, 0, meas, NULL, &full), 0);
+      CHECK(same(&cur, &full)); gx_layout_free(&full);
+    }
+  }
   CHECK(patched > 0);
   gx_layout_free(&cur); gx_layout_free(&paged); gx_wdoc_free(d);
 }
