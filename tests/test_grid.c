@@ -358,7 +358,7 @@ static void same_as_full(void) {
 }
 static void test_incremental(void) {
   static const char *const put[] = { "1", "25", "-3", "", "word", "TRUE", "=A1+A2", "=SUM(A1:A8)", "=Two!B1*2", "=C1+1", "=SUMIF(A1:A8,\">0\",B1)", "=RAND()*0", "=1/0", "=total" };
-  static const char *const at[] = { "A1", "A2", "A3", "A5", "A8", "B1", "B4", "C1" };
+  static const char *const at[] = { "A1", "A2", "A3", "A5", "A8", "B1", "B30", "C1" };
   static gx_hist h; static Fx first[NFX], last[NFX], now[NFX], before[NFX];
   gx_sheet *two; gx_area a; int i, k, n, m, incr = 0, steps = 0, bad;
   unsigned seed = 7;
@@ -367,6 +367,7 @@ static void test_incremental(void) {
   CHECK_EQ(gx_grid_define_name(G, "total", 0, 0, 0, 7, 0), 0);
   F("D1", "SUM(A1:A8)"); F("D2", "D1*2"); F("D3", "SUM(total)+D2"); F("D4", "IF(D3>10,\"big\",\"small\")"); F("D5", "SUBTOTAL(9,A1:A8)");
   F("D6", "Two!A1+D2"); F("D7", "COUNTIF(A1:A8,\">1\")"); F("D8", "D7&D4"); F("D9", "SUM(A8:A1)+MIN(C1:A2)");                                /* corners typed backwards */
+  F("E1", "COUNTIF(A1:A40,\"\")");                                              /* depends on the last used row */
   CHECK_EQ(gx_grid_set_formula(G, two, 0, 0, "Sheet1!D1+Sheet1!B1", NULL), 0);
   CHECK_EQ(gx_grid_set_formula(G, two, 0, 1, "Sheet1!A2*10", NULL), 0);
   gx_grid_recalc(G); CHECK(G->calc_ok);

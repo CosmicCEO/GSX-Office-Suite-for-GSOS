@@ -710,7 +710,7 @@ static void Undo(int redo) {
     if (!top) { SysBeep(); return; }
     gx_wb_init(&w);
     if (GX_IS_CELLS(top->p)) {
-      if (gx_cells_swap(grid, top->p, top->n, &w, &a) != 0 || w.err) { gx_wb_free(&w); SysBeep(); return; }
+      if (gx_cells_swap(grid, top->p, top->n, &w, &a) != 0 || w.err) { grid->calc_ok = 0; gx_wb_free(&w); SysBeep(); return; }
     } else if (gx_grid_save(grid, &w) != 0 || w.err) { gx_wb_free(&w); SysBeep(); return; }
     if (w.len != top->n || memcmp(w.p, top->p, (size_t)w.len)) break;
     gx_wb_free(&w); gx_hist_drop_top(&hist, redo);              /* a step that changes nothing */
@@ -781,7 +781,6 @@ static int Relook(int draw) {
   if (!sheet->cond.n) {                    /* the recalculation noted which formulas changed: nothing to compare */
     const gx_gcell *x; gx_u32 k;
     if (!draw) return 1;
-    if (!manualCalc && !grid->calc_ok) return 0;           /* two passes were needed: the notes are not complete */
     GetPortRect(&vis);
     for (k = 0, x = sheet->cells; k < sheet->ncells; k++, x++) {
       if (x->type != GC_FORMULA || !GX_CHANGED(x) || x->row >= NROWS || x->col >= NCOLS) continue;

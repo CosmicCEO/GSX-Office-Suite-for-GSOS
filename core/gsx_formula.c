@@ -662,7 +662,8 @@ static int need_refs(gx_ectx *e, Work *w, gx_u32 own, const gx_u8 *tok, gx_u32 n
       case T_FUNC:
         if (q - p < 3) return 1;
         k = U16(p); p += 3;
-        if (k == 135 || k == 136) e->hit = 1;          /* SUBTOTAL: also depends on hidden rows */
+        /* SUBTOTAL, AGGREGATE see hidden rows; SUMIF, COUNTIF, SUMPRODUCT and the like stop at the sheet's last used row */
+        if (k == 135 || k == 136 || (k >= 40 && k <= 42) || (k >= 60 && k <= 63) || k == 151) e->hit = 1;
         break;
       default: break;
     }
@@ -704,6 +705,9 @@ done:
   gx_free(e.ix);
   gx_free(e.arena); gx_free(w.v);
   g->calc_ok = !rc && !e.dyn;
-  if (!rc && e.dyn && changed) return gx_formula_eval_all(g, NULL);     /* only a full pass is right */
+  if (!rc && e.dyn && changed) {                     /* only a full pass is right; after two, any value may differ from the screen */
+    rc = gx_formula_eval_all(g, NULL);
+    for (s = 0; s < g->nsheets; s++) { gx_gcell *c = g->sheets[s]->cells; for (i = g->sheets[s]->ncells; i; i--, c++) if (c->type == GC_FORMULA) c->vis = 4; }
+  }
   return rc;
 }
