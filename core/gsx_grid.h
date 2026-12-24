@@ -14,7 +14,7 @@ typedef struct {
   gx_u8 err;
   gx_u8 *tok; gx_u32 ntok;                /* formula tokens (type == GC_FORMULA) */
   gx_u8 ctype; double cnum; gx_u32 cstr; gx_u8 cerr;   /* cached result: GC_NUM/STR/BOOL/ERR/BLANK */
-  gx_u8 vis;                              /* transient: recalculation state */
+  gx_u8 vis;                              /* transient: recalculation state; GX_CHANGED after a recalculation */
 } gx_gcell;
 
 typedef struct { gx_u32 r1; gx_u16 c1; gx_u32 r2; gx_u16 c2; } gx_merge;
@@ -57,7 +57,10 @@ typedef struct {
   gx_xf *xfs; gx_u32 nxfs;               /* index 0 = default */
   gx_sheet **sheets; gx_u32 nsheets;
   gx_name *names; gx_u32 nnames;
+  gx_u8 calc_ok;                          /* transient: values are current and only dependents need recalculating after an edit */
 } gx_grid;
+#define GX_CHANGED(c) ((c)->vis == 4)    /* the last recalculation changed this formula's value */
+typedef struct { gx_u32 sheet, r1, r2; gx_u16 c1, c2; } gx_area;
 
 gx_grid *gx_grid_new(void);                    /* one empty sheet "Sheet1" */
 void gx_grid_free(gx_grid *g);
@@ -79,6 +82,13 @@ int  gx_grid_set_input(gx_grid *g, gx_sheet *sh, gx_u32 row, gx_u16 col, const c
 int  gx_grid_reads_as_number(const char *text);                                      /* would typing it store a number? */
 void gx_grid_edit_number(const gx_grid *g, const gx_gcell *c, char *out, size_t cap);   /* entry-line text of a number cell */
 int  gx_grid_recalc(gx_grid *g);
+/* The only change since the last recalculation is inside a (typed values or formulas): recalculate what depends on it. */
+int  gx_grid_recalc_area(gx_grid *g, const gx_area *a);
+/* Undo of a few cells without saving the document. snap: one cell is kept even if absent, a block keeps the cells that exist.
+ * swap: put a record back, writing what was there to inverse. */
+int  gx_cells_snap(const gx_grid *g, const gx_area *a, gx_wbuf *w);
+int  gx_cells_swap(gx_grid *g, const gx_u8 *rec, gx_u32 n, gx_wbuf *inverse, gx_area *done);
+#define GX_IS_CELLS(p) ((p)[0] == 'c')     /* a cell record, not a saved document */
 int  gx_grid_formula_text(const gx_grid *g, const gx_gcell *c, gx_wbuf *w);          /* unparse (no '=') */
 int  gx_grid_display(const gx_grid *g, const gx_sheet *sh, const gx_gcell *c, gx_wbuf *w);  /* formatted text of the value */
 int  gx_grid_cell_ref(gx_wbuf *w, gx_u32 row, gx_u16 col);                           /* "A1" */

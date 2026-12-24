@@ -272,6 +272,34 @@ gx_val v_str(gx_ectx *e, const char *s) {
   if (e->narena == e->caparena) { gx_u32 nc = e->caparena ? e->caparena * 2 : 16; char **np = (char **)gx_realloc(e->arena, nc * (gx_u32)sizeof(char *)); if (!np) { gx_free(d); return v_err(GE_VALUE); } e->arena = np; e->caparena = nc; }
   e->arena[e->narena++] = d; v.s = d; return v;
 }
+/* The first cell at or after the start of a row, and the sheet's end. Cells do not move while formulas are calculated, so
+ * one pointer per row is made once: a binary search per reference costs long multiplies on a 65816.
+ * shortcut: rows from ROWIX_MAX on, and all rows if memory is short, are searched. */
+#define ROWIX_MAX 1024
+static gx_gcell *row_start(gx_ectx *e, gx_u32 sheet, gx_u32 row, gx_gcell **end) {
+  const gx_sheet *sh = e->g->sheets[sheet]; struct gx_rowix *x;
+  if (!e->ix) e->ix = (struct gx_rowix *)gx_alloc(e->g->nsheets * (gx_u32)sizeof *e->ix);
+  x = e->ix ? e->ix + (unsigned)sheet : NULL;
+  if (x && !x->row) {
+    gx_gcell *c = sh->cells; gx_u32 i = sh->ncells, last; unsigned r = 0;
+    x->end = c + i;
+    last = i ? (x->end - 1)->row : 0;
+    x->n = last < ROWIX_MAX ? (unsigned)last + 1 : ROWIX_MAX;
+    x->row = (gx_gcell **)gx_alloc(x->n * (gx_u32)sizeof *x->row);
+    if (x->row) for (; r < x->n; r++) { while (i && c->row < r) { c++; i--; } x->row[r] = c; }
+  }
+  if (x && x->row) {
+    *end = x->end;
+    if (row < x->n) return x->row[(unsigned)row];
+  } else *end = sh->cells + sh->ncells;
+  return sh->cells + gx_sheet_lower(sh, row, 0);
+}
+static gx_gcell *cell_at(gx_ectx *e, gx_u32 sheet, gx_u32 row, gx_u16 col) {
+  gx_gcell *end, *c = row_start(e, sheet, row, &end);
+  for (; c < end && c->row == row; c++) if (c->col >= col) return c->col == col ? c : NULL;
+  return NULL;
+}
+
 static gx_val eval_cell(gx_ectx *e, gx_u32 sheet, gx_u32 row, gx_u16 col);
 gx_val cell_value(gx_ectx *e, gx_u32 sheet, gx_u32 row, gx_u16 col) { return eval_cell(e, sheet, row, col); }
 
@@ -280,7 +308,7 @@ static gx_val run_tokens(gx_ectx *e, gx_u32 sheet, const gx_u8 *tok, gx_u32 n);
 static gx_val eval_cell(gx_ectx *e, gx_u32 sheet, gx_u32 row, gx_u16 col) {
   gx_gcell *c; gx_val v;
   if (sheet >= e->g->nsheets) return v_err(GE_REF);
-  c = gx_sheet_cell(e->g->sheets[sheet], row, col);
+  c = cell_at(e, sheet, row, col);
   if (!c) return v_blank();
   switch (c->type) {
     case GC_NUM: return v_num(c->num);
@@ -288,12 +316,12 @@ static gx_val eval_cell(gx_ectx *e, gx_u32 sheet, gx_u32 row, gx_u16 col) {
     case GC_STR: { gx_val s; memset(&s, 0, sizeof s); s.t = V_STR; s.s = gx_grid_str(e->g, c->str); return s; }
     case GC_ERR: return v_err(c->err);
     case GC_FORMULA:
-      if (c->vis == 1 || c->vis == 3) return v_err(GE_VALUE);   /* circular reference */
+      if (c->vis == 1 || c->vis == 3) { e->dyn = 1; return v_err(GE_VALUE); }   /* circular reference */
       if (c->vis == 0) {
+        gx_u8 type0 = c->ctype, err0 = c->cerr; gx_u32 str0 = c->cstr; double num0 = c->cnum;
         c->vis = 1;
         if (e->depth > 16) v = v_err(GE_VALUE);
         else { gx_u32 pr = e->row; gx_u16 pc = e->col; gx_u8 ps = e->sheet; e->row = row; e->col = col; e->sheet = (gx_u8)sheet; e->depth++; v = run_tokens(e, sheet, c->tok, c->ntok); e->depth--; e->row = pr; e->col = pc; e->sheet = ps; }
-        c = gx_sheet_cell(e->g->sheets[sheet], row, col);   /* the cell array may have grown? it does not during eval, but be safe */
         v = to_scalar(e, v);                                /* a reference returned by INDEX or CHOOSE */
         switch (v.t) {
           case V_NUM: c->ctype = GC_NUM; c->cnum = v.n; break;
@@ -303,6 +331,8 @@ static gx_val eval_cell(gx_ectx *e, gx_u32 sheet, gx_u32 row, gx_u16 col) {
           default: c->ctype = GC_BLANK; break;
         }
         c->vis = 2;
+        if (c->ctype != type0 || ((type0 == GC_NUM || type0 == GC_BOOL) && memcmp(&c->cnum, &num0, sizeof num0))
+            || (type0 == GC_STR && c->cstr != str0) || (type0 == GC_ERR && c->cerr != err0)) c->vis = 4;
       }
       switch (c->ctype) {
         case GC_NUM: return v_num(c->cnum);
@@ -366,16 +396,15 @@ typedef struct { double sum, prod, mn, mx; gx_u32 count, counta; gx_u8 err; int 
 static void agg_num(Agg *a, double d) { a->sum += d; a->prod *= d; if (!a->count || d < a->mn) a->mn = d; if (!a->count || d > a->mx) a->mx = d; a->count++; }
 static void agg_arg(gx_ectx *e, Agg *a, gx_val v) {
   if (v.t == V_RANGE) {
-    gx_sheet *sh; gx_u32 i;
+    gx_gcell *c, *end;
     if (v.sheet >= e->g->nsheets) { a->haserr = 1; a->err = GE_REF; return; }
-    sh = e->g->sheets[v.sheet];
-    for (i = 0; i < sh->ncells; i++) {
-      gx_gcell *c = &sh->cells[i];
-      if (c->row < v.r1 || c->row > v.r2 || c->col < v.c1 || c->col > v.c2) continue;
-      { gx_val cv = eval_cell(e, v.sheet, c->row, c->col);
-        if (cv.t == V_ERR) { if (!a->haserr) { a->haserr = 1; a->err = cv.err; } continue; }
-        if (cv.t != V_BLANK) a->counta++;
-        if (cv.t == V_NUM) agg_num(a, cv.n); }
+    for (c = row_start(e, v.sheet, v.r1, &end); c < end && c->row <= v.r2; c++) {
+      gx_val cv;
+      if (c->col < v.c1 || c->col > v.c2) continue;
+      cv = eval_cell(e, v.sheet, c->row, c->col);
+      if (cv.t == V_ERR) { if (!a->haserr) { a->haserr = 1; a->err = cv.err; } continue; }
+      if (cv.t != V_BLANK) a->counta++;
+      if (cv.t == V_NUM) agg_num(a, cv.n);
     }
     return;
   }
@@ -394,6 +423,7 @@ static double round_half_away(double x, int digits) {
 
 static gx_val call_func(gx_ectx *e, gx_u16 id, gx_val *a, int n) {
   double d, d2; gx_u8 er = 0; char b1[64], b2[64]; const char *s1, *s2;
+  if (id == 52 || id == 53 || id == 92 || id == 93 || (id >= 142 && id <= 144)) e->dyn = 1;   /* RAND, TODAY, NOW, OFFSET, INDIRECT, TRANSPOSE */
   switch (id) {
     case 1: case 2: case 3: case 4: case 5: case 6: case 26: {
       Agg ag; int i; memset(&ag, 0, sizeof ag); ag.prod = 1;
@@ -534,15 +564,15 @@ static gx_val run_on(gx_ectx *e, gx_u32 sheet, const gx_u8 *tok, gx_u32 n, gx_va
 }
 /* The value stack is on the heap: cell references recurse, and the whole 65816 stack is a few KB. */
 static gx_val run_tokens(gx_ectx *e, gx_u32 sheet, const gx_u8 *tok, gx_u32 n) {
-  gx_val v, *st = (gx_val *)gx_alloc(EVAL_STACK * (gx_u32)sizeof(gx_val));
-  if (!st) return v_err(GE_VALUE);
-  v = run_on(e, sheet, tok, n, st);
-  gx_free(st);
-  return v;
+  gx_val **st = &e->st[e->depth - 1];
+  if (!*st) *st = (gx_val *)gx_realloc(NULL, EVAL_STACK * (gx_u32)sizeof(gx_val));   /* not zeroed: written before read */
+  if (!*st) return v_err(GE_VALUE);
+  return run_on(e, sheet, tok, n, *st);
 }
 
 /* Cells are calculated after the cells they refer to, using a list on the heap instead of recursion: the 65816
- * stack holds only a few levels of the evaluator. vis: 0 waiting, 3 its references are being calculated, 2 done. */
+ * stack holds only a few levels of the evaluator. vis: 0 waiting, 1 being
+ * evaluated, 3 its references are being calculated, 2 done, 4 done and the value changed. */
 typedef struct { gx_gcell *c; gx_u8 sheet; } Todo;
 typedef struct { Todo *v; gx_u32 n, cap; } Work;
 
@@ -556,13 +586,16 @@ static int todo(Work *w, gx_gcell *c, gx_u32 sheet) {
 }
 /* add every formula in the rectangle that is still waiting */
 static int need(gx_ectx *e, Work *w, gx_u32 sheet, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2) {
-  gx_sheet *sh; gx_u32 lo = 0, hi;
+  const gx_area *a = e->changed; gx_gcell *c, *end;
   if (sheet >= e->g->nsheets) return 1;
-  sh = e->g->sheets[sheet]; hi = sh->ncells;
-  while (lo < hi) { gx_u32 mid = (lo + hi) / 2; if (sh->cells[mid].row < r1) lo = mid + 1; else hi = mid; }
-  for (; lo < sh->ncells && sh->cells[lo].row <= r2; lo++) {
-    gx_gcell *c = &sh->cells[lo];
-    if (c->type == GC_FORMULA && c->vis == 0 && c->col >= c1 && c->col <= c2 && !todo(w, c, sheet)) return 0;
+  if (r1 > r2) { gx_u32 t = r1; r1 = r2; r2 = t; }          /* A5:A1, as typed */
+  if (c1 > c2) { gx_u16 t = c1; c1 = c2; c2 = t; }
+  if (a && sheet == a->sheet && r1 <= a->r2 && r2 >= a->r1 && c1 <= a->c2 && c2 >= a->c1) e->hit = 1;
+  for (c = row_start(e, sheet, r1, &end); c < end && c->row <= r2; c++) {
+    if (c->type != GC_FORMULA || c->col < c1 || c->col > c2) continue;
+    if (c->vis == 0) { if (!todo(w, c, sheet)) return 0; }
+    else if (c->vis == 4) e->hit = 1;
+    else if (c->vis == 3) e->dyn = 1;              /* circular */
   }
   return 1;
 }
@@ -595,42 +628,68 @@ int gx_formula_uses(const gx_u8 *tok, gx_u32 n, gx_u16 id1, gx_u16 id2) {
   }
   return 0;
 }
+/* The tokens are read in place: this runs for every formula after every edit, and gx_rb_u8 calls were most of its time. */
+#define U16(p) ((gx_u16)((p)[0] | ((gx_u16)(p)[1] << 8)))
 static int need_refs(gx_ectx *e, Work *w, gx_u32 own, const gx_u8 *tok, gx_u32 n) {
   static char name[256];
-  gx_rbuf r; gx_rb_init(&r, tok, n);
-  while (!gx_rb_eof(&r) && !r.err) {
-    gx_u8 t = gx_rb_u8(&r); gx_u32 sheet = own; int k;
-    if (t == T_SHEET) { sheet = gx_rb_u8(&r); t = gx_rb_u8(&r); }
+  const gx_u8 *p = tok, *q = tok + n;
+  while (p < q) {
+    gx_u8 t = *p++; gx_u32 sheet = own; gx_u16 c1, r1; unsigned k;
+    if (t == T_SHEET) { if (q - p < 2) break; sheet = *p++; t = *p++; }
     switch (t) {
-      case T_REF: case T_RANGE: {
-        gx_u16 c1 = gx_rb_u16(&r), r1 = gx_rb_u16(&r), c2 = c1, r2 = r1; gx_rb_u8(&r);
-        if (t == T_RANGE) { c2 = gx_rb_u16(&r); r2 = gx_rb_u16(&r); gx_rb_u8(&r); }
-        if (!need(e, w, sheet, r1, c1, r2, c2)) return 0;
+      case T_REF:
+        if (q - p < 5) return 1;
+        c1 = U16(p); r1 = U16(p + 2); p += 5;
+        if (!need(e, w, sheet, r1, c1, r1, c1)) return 0;
         break;
-      }
-      case T_NUM: for (k = 0; k < 8; k++) gx_rb_u8(&r); break;
-      case T_STR: gx_rb_vu(&r); break;
-      case T_BOOL: case T_ERR: gx_rb_u8(&r); break;
-      case T_NAME: { gx_val v; if (gx_rb_pstr(&r, name, 200)) return 1; if (gx_name_range(e->g, name, &v) && !need(e, w, v.sheet, v.r1, v.c1, v.r2, v.c2)) return 0; break; }
-      case T_FUNC: gx_rb_u16(&r); gx_rb_u8(&r); break;
-      case T_FUNCN: if (gx_rb_pstr(&r, name, 200)) return 1; gx_rb_u8(&r); break;
+      case T_RANGE:
+        if (q - p < 10) return 1;
+        c1 = U16(p); r1 = U16(p + 2);
+        if (!need(e, w, sheet, r1, c1, U16(p + 7), U16(p + 5))) return 0;
+        p += 10;
+        break;
+      case T_NUM: p += 8; break;
+      case T_STR: while (p < q && (*p & 0x80)) p++; p++; break;
+      case T_BOOL: case T_ERR: p++; break;
+      case T_NAME: case T_FUNCN:
+        if (p >= q) return 1;
+        k = *p++;
+        if ((gx_u32)(q - p) < k || k >= sizeof name) return 1;
+        memcpy(name, p, k); name[k] = 0; p += k;
+        if (t == T_FUNCN) p++;
+        else { gx_val v; if (gx_name_range(e->g, name, &v) && !need(e, w, v.sheet, v.r1, v.c1, v.r2, v.c2)) return 0; }
+        break;
+      case T_FUNC:
+        if (q - p < 3) return 1;
+        k = U16(p); p += 3;
+        if (k == 135 || k == 136) e->hit = 1;          /* SUBTOTAL: also depends on hidden rows */
+        break;
       default: break;
     }
   }
   return 1;
 }
-int gx_formula_eval_all(gx_grid *g) {
-  gx_ectx e; Work w; int rc = GX_OK; gx_u32 s, i; memset(&e, 0, sizeof e); e.g = g; memset(&w, 0, sizeof w);
-  for (s = 0; s < g->nsheets; s++) for (i = 0; i < g->sheets[s]->ncells; i++) g->sheets[s]->cells[i].vis = 0;
+int gx_formula_eval_all(gx_grid *g, const gx_area *changed) {
+  gx_ectx e; Work w; int rc = GX_OK; gx_u32 s, i, n; memset(&e, 0, sizeof e); e.g = g; e.changed = changed; memset(&w, 0, sizeof w);
+  for (s = 0; s < g->nsheets; s++) { gx_gcell *c = g->sheets[s]->cells; for (i = g->sheets[s]->ncells; i; i--, c++) c->vis = 0; }
   for (s = 0; s < g->nsheets; s++) {
-    for (i = 0; i < g->sheets[s]->ncells; i++) {
-      gx_gcell *c = &g->sheets[s]->cells[i];
+    gx_gcell *c = g->sheets[s]->cells;
+    for (i = g->sheets[s]->ncells; i; i--, c++) {
       if (c->type != GC_FORMULA || c->vis) continue;
       if (!todo(&w, c, s)) goto nomem;
       while (w.n) {
         Todo t = w.v[w.n - 1];
-        if (t.c->vis == 0) { t.c->vis = 3; if (!need_refs(&e, &w, t.sheet, t.c->tok, t.c->ntok)) goto nomem; continue; }
-        if (t.c->vis == 3) { t.c->vis = 0; eval_cell(&e, t.sheet, t.c->row, t.c->col); }
+        if (t.c->vis == 0) {
+          n = w.n; t.c->vis = 3; e.hit = 0;
+          if (!need_refs(&e, &w, t.sheet, t.c->tok, t.c->ntok)) goto nomem;
+          if (w.n != n) continue;                                  /* its references first */
+        } else if (t.c->vis == 3) {
+          e.hit = 0;                                               /* which of them changed is known now */
+          if (e.changed && !need_refs(&e, &w, t.sheet, t.c->tok, t.c->ntok)) goto nomem;
+        } else { w.n--; continue; }
+        if (!e.changed || e.hit || (t.sheet == e.changed->sheet && t.c->row >= e.changed->r1 && t.c->row <= e.changed->r2 &&
+                                    t.c->col >= e.changed->c1 && t.c->col <= e.changed->c2)) { t.c->vis = 0; eval_cell(&e, t.sheet, t.c->row, t.c->col); }
+        else t.c->vis = 2;
         w.n--;
       }
     }
@@ -640,5 +699,11 @@ nomem:
   rc = GX_E_NOMEM;
 done:
   for (i = 0; i < e.narena; i++) gx_free(e.arena[i]);
-  gx_free(e.arena); gx_free(w.v); return rc;
+  for (i = 0; i < 18; i++) gx_free(e.st[i]);
+  if (e.ix) for (i = 0; i < g->nsheets; i++) gx_free(e.ix[i].row);
+  gx_free(e.ix);
+  gx_free(e.arena); gx_free(w.v);
+  g->calc_ok = !rc && !e.dyn;
+  if (!rc && e.dyn && changed) return gx_formula_eval_all(g, NULL);     /* only a full pass is right */
+  return rc;
 }

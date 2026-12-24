@@ -103,6 +103,7 @@ static gx_val if_family(gx_ectx *e, gx_val *pairs, int npairs, gx_val sum, int m
   Dim m, mk; gx_u32 r, c, hits = 0; int k; double total = 0;
   for (k = 0; k < npairs; k++) if (pairs[2 * k].t != V_RANGE) return v_err(GE_VALUE);
   m = dim(e, pairs[0]);
+  if (mode != 1 && sum.t == V_RANGE && (sum.r2 - sum.r1 < pairs[0].r2 - pairs[0].r1 || sum.c2 - sum.c1 < pairs[0].c2 - pairs[0].c1)) e->dyn = 1;   /* reads past the sum range */
   for (r = 0; r < m.rows; r++) for (c = 0; c < m.cols; c++) {
     for (k = 0; k < npairs; k++) {
       mk = dim(e, pairs[2 * k]);
@@ -150,7 +151,7 @@ gx_val gx_func_more(gx_ectx *e, gx_u16 id, gx_val *a, int n) {
     case 41: if (!(n & 1)) return v_err(GE_VALUE); return if_family(e, a + 1, (n - 1) / 2, a[0], 0);   /* SUMIFS */
     case 42: {                                                                            /* SUMPRODUCT */
       Dim m = dim(e, a[0]), mk; gx_u32 row, col; double total = 0, p;
-      for (i = 1; i < n; i++) { mk = dim(e, a[i]); if (mk.cols != m.cols) return v_err(GE_VALUE); if (mk.rows > m.rows) m.rows = mk.rows; }
+      for (i = 1; i < n; i++) { mk = dim(e, a[i]); if (mk.cols != m.cols) return v_err(GE_VALUE); if (mk.rows != m.rows) e->dyn = 1; if (mk.rows > m.rows) m.rows = mk.rows; }
       for (row = 0; row < m.rows; row++) for (col = 0; col < m.cols; col++) {
         p = 1;
         for (i = 0; i < n; i++) { gx_val v = at(e, a[i], row, col); if (v.t == V_ERR) return v; p *= v.t == V_NUM ? v.n : 0; }

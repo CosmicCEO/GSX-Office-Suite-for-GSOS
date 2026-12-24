@@ -131,6 +131,11 @@ void gx_hist_mark(gx_hist *h, gx_wbuf *w, gx_u32 tag);
  * Steps that would change nothing are skipped. Returns 0 if there is none. */
 int  gx_hist_step(gx_hist *h, int redo, gx_wbuf *cur, gx_u32 curtag, gx_u8 **p, gx_u32 *n, gx_u32 *tag);
 
+/* The newest step (NULL if none), for callers that keep steps which are not whole documents. */
+const gx_snap *gx_hist_top(const gx_hist *h, int redo);
+void gx_hist_drop_top(gx_hist *h, int redo);
+void gx_hist_swap(gx_hist *h, int redo, gx_wbuf *inverse, gx_u32 tag);   /* the top step was applied: keep its inverse */
+
 /* ---------- document properties: the "meta" chunk, kept in extras ---------- */
 typedef struct { char title[64], author[64], subject[64], keywords[64], comments[128]; gx_u32 created, modified; } gx_meta;
 void gx_meta_get(const gx_common *c, gx_meta *m);

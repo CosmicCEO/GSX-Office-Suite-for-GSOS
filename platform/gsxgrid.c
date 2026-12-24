@@ -661,10 +661,14 @@ static void SelectCell(gx_u32 r, gx_u16 c) { Select(r, c, 0); }
 /* ---- editing -------------------------------------------------------------------------------- */
 
 /* shortcut: in manual mode a newly typed formula shows nothing until Calculate Now. */
-static void Recalc(void) { if (!manualCalc) gx_grid_recalc(grid); }
+static void Recalc(void) { if (manualCalc) grid->calc_ok = 0; else gx_grid_recalc(grid); }
+/* The same after an edit of the cells in a only. */
+static void RecalcArea(const gx_area *a) { if (manualCalc) grid->calc_ok = 0; else gx_grid_recalc_area(grid, a); }
 
-static void Changed(void) {
-  Recalc();
+static void Shown(void);
+static void Changed(void) { Recalc(); Shown(); }
+/* The document was changed and recalculated. */
+static void Shown(void) {
   dirty = 1; editing = 0; entryLen = 0; entry[0] = 0;
   Layout();
   DataSize();
@@ -682,22 +686,51 @@ static void Mark(void) {                       /* call before changing the docum
   gx_hist_mark(&hist, &w, Place());
 }
 
-/* shortcut: saves and reloads the whole document, so big sheets are slow to edit; store changed cells if so. */
+/* Undo step for an edit of the cells in a only: much quicker than saving the document. */
+static void MarkCells(const gx_area *a) {
+  gx_wbuf w;
+  gx_wb_init(&w);
+  if (gx_cells_snap(grid, a, &w) != 0 || w.err) { gx_wb_free(&w); SysBeep(); return; }
+  gx_hist_mark(&hist, &w, Place());
+}
+static void CursorAt(gx_u32 at) {
+  cur = at >> 24; if (cur >= grid->nsheets) cur = 0;
+  sheet = grid->sheets[cur];
+  selC = ancC = (gx_u16)((at >> 16) & 0xFF); selR = ancR = at & 0xFFFFUL;
+}
+
+/* A step is either a cell record (typing, Clear) or a saved copy of the whole document (everything else).
+ * shortcut: the latter are saved and reloaded whole, so undoing a paste or a format is slow on big documents. */
 static void Undo(int redo) {
-  gx_wbuf w; gx_u8 *p; gx_u32 n, at; gx_grid *g = NULL;
+  const gx_snap *top; gx_wbuf w; gx_u8 *p; gx_u32 n, at; gx_grid *g = NULL; gx_area a;
   if (!grid || message) return;
   if (editing) { editing = 0; entryLen = 0; entry[0] = 0; RedrawAll(); return; }
-  gx_wb_init(&w);
-  if (gx_grid_save(grid, &w) != 0 || w.err) { gx_wb_free(&w); SysBeep(); return; }
-  if (!gx_hist_step(&hist, redo, &w, Place(), &p, &n, &at)) { SysBeep(); return; }
-  if (gx_grid_load(p, n, &g) != 0 || !g) { gx_free(p); SysBeep(); return; }
-  gx_free(p);
-  SelHide();
-  gx_grid_free(grid); grid = g;
-  cur = at >> 24; if (cur >= g->nsheets) cur = 0;
-  sheet = g->sheets[cur];
-  selC = ancC = (gx_u16)((at >> 16) & 0xFF); selR = ancR = at & 0xFFFFUL;
-  Changed();
+  for (;;) {
+    top = gx_hist_top(&hist, redo);
+    if (!top) { SysBeep(); return; }
+    gx_wb_init(&w);
+    if (GX_IS_CELLS(top->p)) {
+      if (gx_cells_swap(grid, top->p, top->n, &w, &a) != 0 || w.err) { gx_wb_free(&w); SysBeep(); return; }
+    } else if (gx_grid_save(grid, &w) != 0 || w.err) { gx_wb_free(&w); SysBeep(); return; }
+    if (w.len != top->n || memcmp(w.p, top->p, (size_t)w.len)) break;
+    gx_wb_free(&w); gx_hist_drop_top(&hist, redo);              /* a step that changes nothing */
+  }
+  if (GX_IS_CELLS(top->p)) {
+    at = top->tag;
+    gx_hist_swap(&hist, redo, &w, Place());
+    SelHide();
+    CursorAt(at);
+    RecalcArea(&a);
+    Shown();
+  } else {
+    if (!gx_hist_step(&hist, redo, &w, Place(), &p, &n, &at)) { SysBeep(); return; }
+    if (gx_grid_load(p, n, &g) != 0 || !g) { gx_free(p); SysBeep(); return; }
+    gx_free(p);
+    SelHide();
+    gx_grid_free(grid); grid = g;
+    CursorAt(at);
+    Changed();
+  }
   EnsureSelVisible();
 }
 
@@ -739,12 +772,28 @@ static int Unpinned(gx_u32 r, gx_u16 c) {
   return ((int)r < FrozenR() || b.v1 >= orgY + rowY[FrozenR()]) && ((int)c < FrozenC() || b.h1 >= orgX + colX[FrozenC()]);
 }
 
-/* The cells on screen that an entry elsewhere can change: formulas, and with highlight rules any cell. The first pass
+/* The cells on screen that an entry elsewhere can change: formulas, and with highlight rules any cell. Then the first pass
  * (draw = 0) notes how each one looks, the second redraws those that look different. 0: repaint everything instead. */
 #define NLOOKS 256
 static gx_u16 *looks;
 static int Relook(int draw) {
   Rect vis, b; int r, c, n = 0, i;
+  if (!sheet->cond.n) {                    /* the recalculation noted which formulas changed: nothing to compare */
+    const gx_gcell *x; gx_u32 k;
+    if (!draw) return 1;
+    if (!manualCalc && !grid->calc_ok) return 0;           /* two passes were needed: the notes are not complete */
+    GetPortRect(&vis);
+    for (k = 0, x = sheet->cells; k < sheet->ncells; k++, x++) {
+      if (x->type != GC_FORMULA || !GX_CHANGED(x) || x->row >= NROWS || x->col >= NCOLS) continue;
+      r = (int)x->row; c = (int)x->col;
+      if (!RowH(r) || !ColW(c) || ((gx_u32)r == selR && (gx_u16)c == selC) || Covered((gx_u32)r, (gx_u16)c)) continue;
+      CellRect((gx_u32)r, (gx_u16)c, &b);
+      if (!Shows(r, c, &b, &vis)) continue;
+      if (!Unpinned((gx_u32)r, (gx_u16)c)) return 0;
+      DrawCell((gx_u32)r, (gx_u16)c);
+    }
+    return 1;
+  }
   if (!looks && !(looks = (gx_u16 *)malloc(NLOOKS * sizeof *looks))) return 0;
   GetPortRect(&vis);
   for (r = 0; r < NROWS; r++) {
@@ -753,11 +802,10 @@ static int Relook(int draw) {
       const gx_gcell *x; char buf[ENTRY_MAX + 2]; gx_u16 h; int fg = 0, bg = 0;
       if (!ColW(c) || ((gx_u32)r == selR && (gx_u16)c == selC) || Covered((gx_u32)r, (gx_u16)c)) continue;
       x = gx_sheet_cell(sheet, (gx_u32)r, (gx_u16)c);
-      if (!sheet->cond.n && (!x || x->type != GC_FORMULA)) continue;
       CellRect((gx_u32)r, (gx_u16)c, &b);
       if (!Shows(r, c, &b, &vis)) continue;
       if (n == NLOOKS) return 0;
-      if (sheet->cond.n) gx_grid_cond_look(grid, sheet, (gx_u32)r, (gx_u16)c, &fg, &bg);
+      gx_grid_cond_look(grid, sheet, (gx_u32)r, (gx_u16)c, &fg, &bg);
       h = (gx_u16)(fg * 31 + bg * 7 + (x ? x->ctype : 0));
       for (i = CellText((gx_u32)r, (gx_u16)c, buf, ENTRY_MAX) - 1; i >= 0; i--) h = (gx_u16)(h * 33 + (unsigned char)buf[i]);
       if (!draw) looks[n] = h;
@@ -769,13 +817,14 @@ static int Relook(int draw) {
 }
 
 static void Commit(void) {
-  const gx_dval *v; int good = 1, part, w = colX[NCOLS], h = rowY[NROWS];
+  const gx_dval *v; int good = 1, part, w = colX[NCOLS], h = rowY[NROWS]; gx_area a;
   refused = 0;
   StartDrawing(docWindow);
   part = Unpinned(selR, selC) && Relook(0);
-  Mark();
+  a.sheet = cur; a.r1 = a.r2 = selR; a.c1 = a.c2 = selC;
+  MarkCells(&a);
   entry[entryLen] = 0;
-  if (gx_grid_set_input(grid, sheet, selR, selC, entry) == 0) { dirty = 1; NoteUsed(entry); Recalc(); FitTyped(); Layout(); }
+  if (gx_grid_set_input(grid, sheet, selR, selC, entry) == 0) { dirty = 1; NoteUsed(entry); RecalcArea(&a); FitTyped(); Layout(); }
   else SysBeep();
   v = sheet->ndvals ? gx_sheet_dval_at(sheet, selR, selC) : NULL;
   if (v) { if (manualCalc) gx_grid_recalc(grid); good = gx_grid_dval_ok(grid, sheet, selR, selC); }
@@ -790,7 +839,7 @@ static void Commit(void) {
   }
   { static char why[80]; const char *p = strstr(v->rule, " ! ");       /* refused: put the old value back */
     strcpy(why, p ? p + 3 : "That value is not allowed here.");
-    refused = 1; SysBeep(); Notice(why); Undo(0); Mark(); }
+    refused = 1; SysBeep(); Notice(why); Undo(0); gx_hist_drop_top(&hist, 1); }     /* and nothing to redo */
 }
 
 static void BeginEdit(int fromCell) {
@@ -804,16 +853,18 @@ static void BeginEdit(int fromCell) {
 }
 
 static void ClearSelection(void) {
-  gx_u32 r; gx_u16 c;
+  gx_u32 r; gx_u16 c; gx_area a;
   if (!grid) return;
-  Mark();
+  a.sheet = cur; a.r1 = R1(); a.r2 = R2(); a.c1 = C1(); a.c2 = C2();
+  MarkCells(&a);
   for (r = R1(); r <= R2(); r++) for (c = C1(); c <= C2(); c++) {
     gx_gcell *cell = gx_sheet_cell(sheet, r, c);
     if (!cell) continue;
     if (cell->xf) gx_grid_set_string(grid, sheet, r, c, ""), gx_sheet_cell(sheet, r, c)->type = GC_BLANK;   /* keep the format */
     else gx_sheet_clear(sheet, r, c);
   }
-  Changed();
+  RecalcArea(&a);
+  Shown();
 }
 
 /* The selection as tab-separated lines. Returns 0 if it does not fit. */

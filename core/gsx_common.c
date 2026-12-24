@@ -208,6 +208,10 @@ int gx_hist_step(gx_hist *h, int redo, gx_wbuf *cur, gx_u32 curtag, gx_u8 **p, g
   return 1;
 }
 
+const gx_snap *gx_hist_top(const gx_hist *h, int redo) { return h->n[redo] ? &h->s[redo][h->n[redo] - 1] : NULL; }
+void gx_hist_drop_top(gx_hist *h, int redo) { if (h->n[redo]) hist_drop(h, redo, h->n[redo] - 1); }
+void gx_hist_swap(gx_hist *h, int redo, gx_wbuf *inverse, gx_u32 tag) { gx_hist_drop_top(h, redo); hist_push(h, !redo, inverse, tag); }
+
 /* "meta" (spec): pstr title, pstr author, u32 created, u32 modified, 16-byte id; we add subject, keywords, comments. */
 static void meta_str(gx_rbuf *r, char *out, gx_u32 max) {
   gx_u32 n, k; const gx_u8 *p;

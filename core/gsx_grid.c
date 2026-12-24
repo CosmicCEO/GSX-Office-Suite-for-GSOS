@@ -68,12 +68,26 @@ int gx_grid_xf_add(gx_grid *g, const gx_xf *xf) {
   g->xfs = np; g->xfs[g->nxfs] = *xf; return (int)g->nxfs++;
 }
 
-static gx_u32 find_pos(const gx_sheet *sh, gx_u32 row, gx_u16 col, int *found) {
-  gx_u32 lo = 0, hi = sh->ncells;
-  while (lo < hi) {
-    gx_u32 mid = (lo + hi) / 2; const gx_gcell *c = &sh->cells[mid];
-    if (c->row < row || (c->row == row && c->col < col)) lo = mid + 1; else hi = mid;
+/* Binary search by a halving byte step: one long multiply in all, where indexing each probe calls ~UMUL4 (slow on a 65816). */
+gx_u32 gx_sheet_lower(const gx_sheet *sh, gx_u32 row, gx_u16 col) {
+  gx_u32 n = sh->ncells, pos = 0, step = 1, bytes; const gx_gcell *p = sh->cells;
+  if (!n) return 0;
+  while (step <= n / 2) step <<= 1;
+  for (bytes = step * (gx_u32)sizeof(gx_gcell); step; step >>= 1, bytes >>= 1) {
+    const gx_gcell *q;
+    if (pos + step > n) continue;
+    q = (const gx_gcell *)((const char *)p + bytes) - 1;
+    if (q->row < row || (q->row == row && q->col < col)) { pos += step; p = q + 1; }
   }
+  return pos;
+}
+static gx_u32 find_pos(const gx_sheet *sh, gx_u32 row, gx_u16 col, int *found) {
+  gx_u32 lo;
+  if (sh->ncells) {                                   /* loading adds cells in order: after the last one */
+    const gx_gcell *z = sh->cells + (sh->ncells - 1);
+    if (z->row < row || (z->row == row && z->col < col)) { *found = 0; return sh->ncells; }
+  }
+  lo = gx_sheet_lower(sh, row, col);
   *found = lo < sh->ncells && sh->cells[lo].row == row && sh->cells[lo].col == col;
   return lo;
 }
@@ -301,7 +315,8 @@ void gx_grid_cond_look(const gx_grid *g, const gx_sheet *sh, gx_u32 row, gx_u16 
     if (c->bg) *bg = c->bg;
   }
 }
-int gx_grid_recalc(gx_grid *g) { return gx_formula_eval_all(g); }
+int gx_grid_recalc(gx_grid *g) { return gx_formula_eval_all(g, NULL); }
+int gx_grid_recalc_area(gx_grid *g, const gx_area *a) { return gx_formula_eval_all(g, g->calc_ok ? a : NULL); }
 int gx_grid_formula_text(const gx_grid *g, const gx_gcell *c, gx_wbuf *w) {
   if (c->type != GC_FORMULA) return GX_E_FORMAT;
   return gx_formula_unparse(g, c->tok, c->ntok, w);
@@ -696,6 +711,18 @@ static void put_cached(gx_wbuf *w, const gx_gcell *c) {
   gx_wb_u8(w, c->ctype);
   switch (c->ctype) { case GC_NUM: gx_wb_f64(w, c->cnum); break; case GC_STR: gx_wb_vu(w, c->cstr); break; case GC_BOOL: gx_wb_u8(w, c->cnum != 0); break; case GC_ERR: gx_wb_u8(w, c->cerr); break; default: break; }
 }
+/* One cell after its column: format, type, value. Used by the file format and by undo records. */
+static void put_cell(gx_wbuf *w, const gx_gcell *c) {
+  gx_wb_vu(w, c->xf); gx_wb_u8(w, c->type);
+  switch (c->type) {
+    case GC_NUM: gx_wb_f64(w, c->num); break;
+    case GC_STR: gx_wb_vu(w, c->str); break;
+    case GC_BOOL: gx_wb_u8(w, c->num != 0); break;
+    case GC_ERR: gx_wb_u8(w, c->err); break;
+    case GC_FORMULA: gx_wb_vu(w, c->ntok); gx_wb_bytes(w, c->tok, c->ntok); put_cached(w, c); break;
+    default: break;
+  }
+}
 static int addk(gx_node *g, const char *tag, gx_wbuf *w) {
   gx_node *k = gx_node_new(tag, 0); int rc;
   if (!k) { gx_wb_free(w); return GX_E_NOMEM; }
@@ -760,15 +787,7 @@ int gx_grid_save(const gx_grid *g, gx_wbuf *out) {
       for (k = i; k < j; k++) {
         const gx_gcell *c = &sh->cells[k];
         gx_wb_vu(&w, first ? (gx_u32)c->col + 1u : (gx_u32)c->col - prev); first = 0; prev = c->col;
-        gx_wb_vu(&w, c->xf); gx_wb_u8(&w, c->type);
-        switch (c->type) {
-          case GC_NUM: gx_wb_f64(&w, c->num); break;
-          case GC_STR: gx_wb_vu(&w, c->str); break;
-          case GC_BOOL: gx_wb_u8(&w, c->num != 0); break;
-          case GC_ERR: gx_wb_u8(&w, c->err); break;
-          case GC_FORMULA: gx_wb_vu(&w, c->ntok); gx_wb_bytes(&w, c->tok, c->ntok); put_cached(&w, c); break;
-          default: break;
-        }
+        put_cell(&w, c);
       }
       i = j;
     }
@@ -829,6 +848,28 @@ static int get_rules(const gx_node *k, gx_rules *l) {
   }
   return GX_OK;
 }
+/* The value of a cell whose type is set. */
+static int get_value(const gx_grid *g, gx_rbuf *rb, gx_gcell *c) {
+  gx_rbuf r = *rb;
+          switch (c->type) {
+            case GC_BLANK: break;
+            case GC_NUM: c->num = gx_rb_f64(&r); break;
+            case GC_STR: c->str = gx_rb_vu(&r); if (c->str >= g->nsst) return GX_E_FORMAT; break;
+            case GC_BOOL: c->num = gx_rb_u8(&r) ? 1 : 0; break;
+            case GC_ERR: c->err = gx_rb_u8(&r); if (c->err > 6) return GX_E_FORMAT; break;
+            case GC_FORMULA: {
+              gx_u32 tl = gx_rb_vu(&r); const gx_u8 *tp = gx_rb_take(&r, tl);
+              if (r.err || !tl) return GX_E_FORMAT;
+              c->tok = (gx_u8 *)gx_alloc(tl); if (!c->tok) return GX_E_NOMEM; memcpy(c->tok, tp, tl); c->ntok = tl;
+              c->ctype = gx_rb_u8(&r);
+              switch (c->ctype) { case GC_BLANK: break; case GC_NUM: c->cnum = gx_rb_f64(&r); break; case GC_STR: c->cstr = gx_rb_vu(&r); if (c->cstr >= g->nsst) return GX_E_FORMAT; break;
+                case GC_BOOL: c->cnum = gx_rb_u8(&r) ? 1 : 0; break; case GC_ERR: c->cerr = gx_rb_u8(&r); if (c->cerr > 6) return GX_E_FORMAT; break; default: return GX_E_FORMAT; }
+              break; }
+            default: return GX_E_FORMAT;
+          }
+  *rb = r;
+  return r.err ? GX_E_FORMAT : GX_OK;
+}
 static int load_sheet(gx_grid *g, const gx_node *sg) {
   const gx_node *k; gx_sheet *sh = NULL; gx_rbuf r; gx_u32 i, j, prevrow = 0; int havehdr = 0, rc = GX_OK; char name[64];
   for (k = sg->kids; k; k = k->next) {
@@ -872,22 +913,7 @@ static int load_sheet(gx_grid *g, const gx_node *sg) {
           if (xf >= g->nxfs) return GX_E_FORMAT;
           c = gx_sheet_touch(sh, row, (gx_u16)col); if (!c) return GX_E_LIMIT;
           c->xf = xf; c->type = t;
-          switch (t) {
-            case GC_BLANK: break;
-            case GC_NUM: c->num = gx_rb_f64(&r); break;
-            case GC_STR: c->str = gx_rb_vu(&r); if (c->str >= g->nsst) return GX_E_FORMAT; break;
-            case GC_BOOL: c->num = gx_rb_u8(&r) ? 1 : 0; break;
-            case GC_ERR: c->err = gx_rb_u8(&r); if (c->err > 6) return GX_E_FORMAT; break;
-            case GC_FORMULA: {
-              gx_u32 tl = gx_rb_vu(&r); const gx_u8 *tp = gx_rb_take(&r, tl);
-              if (r.err || !tl) return GX_E_FORMAT;
-              c->tok = (gx_u8 *)gx_alloc(tl); if (!c->tok) return GX_E_NOMEM; memcpy(c->tok, tp, tl); c->ntok = tl;
-              c->ctype = gx_rb_u8(&r);
-              switch (c->ctype) { case GC_BLANK: break; case GC_NUM: c->cnum = gx_rb_f64(&r); break; case GC_STR: c->cstr = gx_rb_vu(&r); if (c->cstr >= g->nsst) return GX_E_FORMAT; break;
-                case GC_BOOL: c->cnum = gx_rb_u8(&r) ? 1 : 0; break; case GC_ERR: c->cerr = gx_rb_u8(&r); if (c->cerr > 6) return GX_E_FORMAT; break; default: return GX_E_FORMAT; }
-              break; }
-            default: return GX_E_FORMAT;
-          }
+          if ((rc = get_value(g, &r, c))) return rc;
           if (r.err) return GX_E_FORMAT;
         }
       }
@@ -1005,4 +1031,62 @@ int gx_grid_load(const void *data, gx_u32 len, gx_grid **out) {
   gx_node_free_list(list); *out = g; return GX_OK;
 bad:
   gx_node_free_list(list); gx_grid_free(g); return rc;
+}
+
+/* ---------- undo of single cells ----------
+ * 'c', u8 sheet, vu count; per cell: vu row, vu col, u16 column width, u8 present, then the cell as in the file. */
+static void rec_cell(gx_wbuf *w, const gx_sheet *sh, gx_u32 row, gx_u16 col) {
+  const gx_gcell *c = gx_sheet_cell(sh, row, col);
+  gx_wb_vu(w, row); gx_wb_vu(w, col); gx_wb_u16(w, sh->colw[col]); gx_wb_u8(w, c != NULL);
+  if (c) put_cell(w, c);
+}
+int gx_cells_snap(const gx_grid *g, const gx_area *a, gx_wbuf *w) {
+  const gx_sheet *sh; gx_u32 i, end, n = 0;
+  if (a->sheet >= g->nsheets) return GX_E_FORMAT;
+  sh = g->sheets[a->sheet];
+  gx_wb_u8(w, 'c'); gx_wb_u8(w, (gx_u8)a->sheet);
+  if (a->r1 == a->r2 && a->c1 == a->c2) { gx_wb_vu(w, 1); rec_cell(w, sh, a->r1, a->c1); return w->err; }
+  i = gx_sheet_lower(sh, a->r1, 0); end = gx_sheet_lower(sh, a->r2 + 1, 0);
+  for (; i < end; i++) if (sh->cells[i].col >= a->c1 && sh->cells[i].col <= a->c2) n++;
+  gx_wb_vu(w, n);
+  for (i = gx_sheet_lower(sh, a->r1, 0); i < end; i++) if (sh->cells[i].col >= a->c1 && sh->cells[i].col <= a->c2) rec_cell(w, sh, sh->cells[i].row, sh->cells[i].col);
+  return w->err;
+}
+int gx_cells_swap(gx_grid *g, const gx_u8 *rec, gx_u32 len, gx_wbuf *inverse, gx_area *done) {
+  gx_rbuf r; gx_sheet *sh; gx_u32 i, n, s; int pass, rc;
+  gx_rb_init(&r, rec, len);
+  if (gx_rb_u8(&r) != 'c') return GX_E_FORMAT;
+  s = gx_rb_u8(&r); n = gx_rb_vu(&r);
+  if (r.err || s >= g->nsheets) return GX_E_FORMAT;
+  sh = g->sheets[s];
+  done->sheet = s; done->r1 = GX_MAX_ROWS; done->r2 = 0; done->c1 = GX_MAX_COLS; done->c2 = 0;
+  for (pass = 0; pass < 2; pass++) {              /* first note all that is there now: nothing changes if that fails */
+    gx_rbuf q = r;
+    if (!pass) { gx_wb_u8(inverse, 'c'); gx_wb_u8(inverse, (gx_u8)s); gx_wb_vu(inverse, n); }
+    else if (inverse->err) return inverse->err;
+    for (i = 0; i < n; i++) {
+      gx_u32 row = gx_rb_vu(&q), col = gx_rb_vu(&q); gx_u16 wd = gx_rb_u16(&q); gx_u8 here = gx_rb_u8(&q);
+      gx_gcell t;
+      if (q.err || row >= GX_MAX_ROWS || col >= GX_MAX_COLS) return GX_E_FORMAT;
+      memset(&t, 0, sizeof t);
+      if (here) {
+        t.xf = gx_rb_vu(&q); t.type = gx_rb_u8(&q);
+        if (q.err || t.xf >= g->nxfs) return GX_E_FORMAT;
+        if ((rc = get_value(g, &q, &t))) { gx_free(t.tok); return rc; }
+      }
+      if (!pass) { gx_free(t.tok); rec_cell(inverse, sh, row, (gx_u16)col); continue; }
+      sh->colw[col] = wd;
+      if (!here) gx_sheet_clear(sh, row, (gx_u16)col);
+      else {
+        gx_gcell *c = gx_sheet_touch(sh, row, (gx_u16)col);
+        if (!c) { gx_free(t.tok); return GX_E_LIMIT; }
+        gx_free(c->tok); t.row = row; t.col = (gx_u16)col; *c = t;
+      }
+      if (row < done->r1) done->r1 = row;
+      if (row > done->r2) done->r2 = row;
+      if (col < done->c1) done->c1 = (gx_u16)col;
+      if (col > done->c2) done->c2 = (gx_u16)col;
+    }
+  }
+  return GX_OK;
 }
