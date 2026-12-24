@@ -398,14 +398,15 @@ int gx_layout_update(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx
       q->x = (gx_s16)(q->x - a->x + b->x);              /* keep the page's offset */
       q->start = b->start; q->len = b->len; q->width = b->width; q->slack = b->slack; q->justify = b->justify;
     }
-    for (i = 0; i < ntail; i++, q++) q->start = (gx_u32)((long)q->start + delta);
+    { unsigned n; for (n = (unsigned)ntail; n; n--, q++) q->start += (gx_u32)delta; }   /* adding wraps to subtracting */
     if (*lo > *hi) *lo = *hi = h;
   }
   if (ntail && h + nmid != tl) gx_move(l->lines + h + nmid, l->lines + tl, ntail * (gx_u32)sizeof(gx_line));
   if (nmid) memcpy(l->lines + h, mid.lines, nmid * (gx_u32)sizeof(gx_line));
   if (ntail && (delta || dpar || dy)) {
-    gx_line *q = l->lines + h + nmid;
-    for (i = 0; i < ntail; i++, q++) { q->start = (gx_u32)((long)q->start + delta); q->par = (gx_u32)((long)q->par + dpar); q->y = (gx_u32)((long)q->y + dy); }
+    gx_line *q = l->lines + h + nmid; unsigned n = (unsigned)ntail;
+    if (dpar || dy) for (; n; n--, q++) { q->start += (gx_u32)delta; q->par += (gx_u32)dpar; q->y += (gx_u32)dy; }
+    else for (; n; n--, q++) q->start += (gx_u32)delta;
   }
   l->nlines = nl;
   if (has_tail) {

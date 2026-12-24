@@ -34,8 +34,9 @@ static int par_sect(const gx_story *b, gx_u32 p, gx_sect *out) {
 }
 
 gx_u32 gx_sect_of_par(const gx_wdoc *d, gx_u32 par) {
-  gx_u32 p, k = 0; gx_sect x;
-  for (p = 1; p <= par && p < d->body->npars; p++) if (par_sect(d->body, p, &x)) k++;
+  gx_u32 p, k = 0; gx_sect x; const gx_par *q = d->body->pars;
+  unsigned n = (unsigned)(par < d->body->npars ? par : d->body->npars - 1);   /* runs on every edit: walk, call only for props */
+  for (p = 1; n; n--, p++) if ((++q)->props.len && par_sect(d->body, p, &x)) k++;
   return k;
 }
 gx_u32 gx_sect_count(const gx_wdoc *d) { return gx_sect_of_par(d, d->body->npars - 1) + 1; }
