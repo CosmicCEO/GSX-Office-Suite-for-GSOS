@@ -41,6 +41,10 @@ typedef struct { gx_u32 len; gx_u8 style; gx_props props; } gx_par;
 typedef struct { gx_u32 len; gx_u8 style; gx_props props; } gx_run;
 typedef struct { gx_u8 *data; gx_u32 len; } gx_mark;          /* raw record incl. length prefixes */
 #define GX_UNDO_MAX 32
+/* Undo keeps only what an edit changed: for text, paragraphs, runs and marks (in that order), the old middle
+ * between pre unchanged items at the front and suf at the back. */
+typedef struct { void *p; gx_u32 n, pre, suf; } gx_span;
+typedef struct gx_ustep { struct gx_ustep *next; int joined; gx_span a[4]; } gx_ustep;   /* joined: one step with next */
 
 typedef struct gx_story {
   gx_u32 oid; gx_u8 role;
@@ -49,8 +53,7 @@ typedef struct gx_story {
   gx_run *runs; gx_u32 nruns, capruns;
   gx_mark *marks; gx_u32 nmarks, capmarks;
   gx_node *extras;                     /* unknown ancillary chunks inside STRY */
-  gx_node *undo[GX_UNDO_MAX]; int nundo;
-  gx_node *redo[GX_UNDO_MAX]; int nredo;
+  gx_ustep *undo, *redo; int nundo, nredo;     /* newest first; the counts are steps, not records */
   int undo_on;
   gx_u32 edits;                        /* undo steps made minus undone: orders story edits against page setup */
 } gx_story;

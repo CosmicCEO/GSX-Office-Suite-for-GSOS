@@ -88,6 +88,68 @@ static void test_undo_join(void) {        /* typing with a pending style is one 
   CHECK_EQ(gx_story_redo(s), 0); CHECK_EQ(s->tlen, n0 + 2); CHECK_EQ(gx_story_check(s), 0);
   gx_wdoc_free(d);
 }
+static void shot(const gx_story *s, gx_wbuf *w) {
+  int err; gx_node *n = gx_story_to_node(s, &err), *list = NULL;
+  gx_wb_init(w); CHECK(n != NULL); gx_node_append(&list, n); CHECK_EQ(gx_serialize(list, w), 0); gx_node_free_list(list);
+}
+static int is_shot(const gx_story *s, const gx_wbuf *w) {
+  gx_wbuf now; int ok; shot(s, &now); ok = now.len == w->len && !memcmp(now.p, w->p, w->len); gx_wb_free(&now); return ok;
+}
+/* every kind of edit, some joined into one step: undo and redo must give back exactly each state */
+static void test_undo_exact(void) {
+  gx_story *s = gx_story_new(7, 0); gx_wbuf was[GX_UNDO_MAX + 1]; unsigned seed = 5u; int round;
+  for (round = 0; round < 300; round++) {
+    int k, n = 0, i, steps;
+    s->undo_on = 0; gx_story_insert(s, 0, "x", 1); s->undo_on = 1;          /* a fresh history */
+    if (s->tlen > 300) { s->undo_on = 0; gx_story_delete(s, 0, 200); s->undo_on = 1; }
+    CHECK_EQ(s->nundo, 0);
+    steps = 1 + round % 12;
+    for (k = 0; k < steps; k++) {
+      int before = s->nundo, op, sub, subs;
+      shot(s, &was[n]);
+      subs = (seed >> 7) % 5 == 0 ? 3 : 1;
+      for (sub = 0; sub < subs; sub++) {
+        gx_u32 off, len, j; char buf[16]; gx_u8 v;
+        seed = seed * 1103515245u + 12345u; op = (int)((seed >> 16) % 10);
+        off = (seed >> 3) % s->tlen; len = 1 + (seed >> 9) % 9; v = (gx_u8)((seed >> 11) % 4);
+        for (j = 0; j < len; j++) buf[j] = (char)((seed >> j) % 5 == 0 ? '\r' : 'a' + (seed >> j) % 26);
+        switch (op) {
+          case 0: case 1: gx_story_insert(s, off, buf, len); break;
+          case 2: case 3: gx_story_delete(s, off, len * 3); break;
+          case 4: gx_story_format(s, off, len * 2, GP_FACE, v ? &v : NULL, 1); break;
+          case 5: { gx_u8 pl[4] = {1,0,0,0}; gx_story_insert_marker(s, off, GM_OBJECT, pl, 4); } break;
+          case 6: gx_story_par_prop(s, off, GP_ALIGN, &v, 1); break;
+          case 7: gx_story_par_style(s, off, v); break;
+          case 8: gx_story_change_case(s, off, s->tlen - off > len ? len : 0, GX_CASE_UPPER); break;
+          default: gx_story_set_run_style(s, off, len, v); break;
+        }
+        if (sub && s->nundo > before + 1) gx_story_undo_join(s);
+        CHECK_EQ(gx_story_check(s), 0);
+      }
+      if (s->nundo > before) n++; else gx_wb_free(&was[n]);
+      CHECK_EQ(s->nundo, n);
+    }
+    shot(s, &was[n]);
+    for (i = n - 1; i >= 0; i--) { CHECK_EQ(gx_story_undo(s), 0); CHECK(is_shot(s, &was[i])); }
+    CHECK(gx_story_undo(s) != 0);
+    for (i = 1; i <= n; i++) { CHECK_EQ(gx_story_redo(s), 0); CHECK(is_shot(s, &was[i])); }
+    for (i = n - 1; i >= 0; i--) { CHECK_EQ(gx_story_undo(s), 0); CHECK(is_shot(s, &was[i])); }
+    for (i = 0; i <= n; i++) gx_wb_free(&was[i]);
+  }
+  { gx_wbuf w; int i;                  /* the oldest steps are forgotten; a step of many records counts once */
+    s->undo_on = 0; gx_story_insert(s, 0, "x", 1); s->undo_on = 1;
+    for (i = 0; i < 40; i++) gx_story_insert(s, 0, "q.q.q.q.q.q.q.q.q.q.q.q.q.q.q.q.q.q.q.q.", 2);
+    CHECK_EQ(s->nundo, GX_UNDO_MAX);
+    shot(s, &w);
+    CHECK(gx_story_replace_all(s, ".", 1, "!!", 2, 0) > 32);
+    CHECK_EQ(s->nundo, GX_UNDO_MAX - 1);      /* the step being built pushed one old one out */
+    CHECK_EQ(gx_story_undo(s), 0); CHECK(is_shot(s, &w));
+    for (i = 1; i < GX_UNDO_MAX - 1; i++) CHECK_EQ(gx_story_undo(s), 0);
+    CHECK(gx_story_undo(s) != 0); CHECK_EQ(gx_story_check(s), 0);
+    gx_wb_free(&w);
+  }
+  gx_story_free(s);
+}
 static void test_find(void) {
   gx_story *s = gx_story_new(9, 0);
   gx_story_insert(s, 0, "Cat cathode CAT.", 16);
@@ -378,4 +440,4 @@ static void test_tabs_margin_zoom(void) {
   gx_layout_zoom = 33; CHECK_EQ(gx_tab_advance(&d->c, b, 0, 184, fixed, NULL), 280 - 184);
   gx_layout_zoom = 100; gx_wdoc_free(d);
 }
-int main(void) { RUN(test_tabs_margin_zoom); RUN(test_write_072); RUN(test_styles_templates); RUN(test_table_tools); RUN(test_cell_shading_and_notes); RUN(test_change_case); RUN(test_table_edit); RUN(test_lists_and_counts); RUN(test_container); RUN(test_worked_example); RUN(test_edit); RUN(test_undo_join); RUN(test_find); RUN(test_justify_slack); RUN(test_serialize_story); RUN(test_utf8); RUN(test_tables_and_text); RUN(test_layout); DONE(); }
+int main(void) { RUN(test_tabs_margin_zoom); RUN(test_write_072); RUN(test_styles_templates); RUN(test_table_tools); RUN(test_cell_shading_and_notes); RUN(test_change_case); RUN(test_table_edit); RUN(test_lists_and_counts); RUN(test_container); RUN(test_worked_example); RUN(test_edit); RUN(test_undo_join); RUN(test_undo_exact); RUN(test_find); RUN(test_justify_slack); RUN(test_serialize_story); RUN(test_utf8); RUN(test_tables_and_text); RUN(test_layout); DONE(); }

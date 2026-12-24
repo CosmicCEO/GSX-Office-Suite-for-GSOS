@@ -58,11 +58,21 @@ static void free_content(gx_story *s) {
   s->text = NULL; s->pars = NULL; s->runs = NULL; s->marks = NULL; s->extras = NULL;
   s->tlen = s->tcap = s->npars = s->cappars = s->nruns = s->capruns = s->nmarks = s->capmarks = 0;
 }
-static void free_snaps(gx_node **a, int *n) { int i; for (i = 0; i < *n; i++) gx_node_free_list(a[i]); *n = 0; }
+static const gx_u16 ELEM[4] = { 1, sizeof(gx_par), sizeof(gx_run), sizeof(gx_mark) };
+static void free_items(int k, void *p, gx_u32 n) {
+  gx_u32 i;
+  for (i = 0; i < n; i++) {
+    if (k == 1) gx_props_free(&((gx_par *)p)[i].props);
+    else if (k == 2) gx_props_free(&((gx_run *)p)[i].props);
+    else if (k == 3) gx_free(((gx_mark *)p)[i].data);
+  }
+}
+static void free_step(gx_ustep *u) { int k; for (k = 0; k < 4; k++) { free_items(k, u->a[k].p, u->a[k].n); gx_free(u->a[k].p); } gx_free(u); }
+static void free_steps(gx_ustep **top, int *n) { gx_ustep *u; while ((u = *top) != NULL) { *top = u->next; free_step(u); } *n = 0; }
 void gx_story_free(gx_story *s) {
   if (!s) return;
   free_content(s);
-  free_snaps(s->undo, &s->nundo); free_snaps(s->redo, &s->nredo);
+  free_steps(&s->undo, &s->nundo); free_steps(&s->redo, &s->nredo);
   gx_free(s);
 }
 
@@ -87,65 +97,124 @@ int gx_story_check(const gx_story *s) {
 }
 
 gx_u32 gx_story_par_index(const gx_story *s, gx_u32 off, gx_u32 *start) {
-  gx_u32 i, pos = 0;
-  for (i = 0; i < s->npars; i++) { if (off < pos + s->pars[i].len) { if (start) *start = pos; return i; } pos += s->pars[i].len; }
-  if (start) { *start = pos - s->pars[s->npars - 1].len; }
-  return s->npars - 1;
+  const gx_par *p = s->pars; gx_u32 i, n = s->npars, pos = 0;
+  for (i = 0; i < n; i++, p++) { if (off < pos + p->len) { if (start) *start = pos; return i; } pos += p->len; }
+  if (start) { *start = pos - s->pars[n - 1].len; }
+  return n - 1;
 }
 gx_u32 gx_story_run_index(const gx_story *s, gx_u32 off, gx_u32 *start) {
-  gx_u32 i, pos = 0;
-  for (i = 0; i < s->nruns; i++) { if (off < pos + s->runs[i].len) { if (start) *start = pos; return i; } pos += s->runs[i].len; }
-  if (start) { *start = pos - s->runs[s->nruns - 1].len; }
-  return s->nruns - 1;
+  const gx_run *r = s->runs; gx_u32 i, n = s->nruns, pos = 0;
+  for (i = 0; i < n; i++, r++) { if (off < pos + r->len) { if (start) *start = pos; return i; } pos += r->len; }
+  if (start) { *start = pos - s->runs[n - 1].len; }
+  return n - 1;
 }
 gx_u32 gx_story_marker_index(const gx_story *s, gx_u32 off) {
-  gx_u32 i, n = 0; if (off > s->tlen) off = s->tlen;
-  for (i = 0; i < off; i++) if (gx_is_marker(s->text[i])) n++;
+  const gx_u8 *t = s->text; gx_u32 i, n = 0; if (off > s->tlen) off = s->tlen;
+  if (!s->nmarks) return 0;
+  for (i = 0; i < off; i++, t++) if (*t <= GM_FIELD && gx_is_marker(*t)) n++;
   return n;
 }
 
-/* ---------- undo (snapshots are serialized STRY nodes) ---------- */
-static int snapshot_push(gx_story *s, gx_node **stack, int *n) {
-  int err = 0; gx_node *nd = gx_story_to_node(s, &err);
-  if (!nd) return err ? err : GX_E_NOMEM;
-  if (*n == GX_UNDO_MAX) { gx_node_free_list(stack[0]); memmove(&stack[0], &stack[1], (GX_UNDO_MAX - 1) * sizeof(gx_node *)); (*n)--; }
-  stack[(*n)++] = nd; return GX_OK;
+/* ---------- undo ---------- */
+static void story_arrays(gx_story *s, void ***p, gx_u32 **n, gx_u32 **cap, int k) {
+  switch (k) {
+    case 0: *p = (void **)&s->text; *n = &s->tlen; *cap = &s->tcap; break;
+    case 1: *p = (void **)&s->pars; *n = &s->npars; *cap = &s->cappars; break;
+    case 2: *p = (void **)&s->runs; *n = &s->nruns; *cap = &s->capruns; break;
+    default: *p = (void **)&s->marks; *n = &s->nmarks; *cap = &s->capmarks; break;
+  }
 }
-static int begin_edit(gx_story *s) {
-  int rc;
-  if (!s->undo_on) return GX_OK;
-  rc = snapshot_push(s, s->undo, &s->nundo); if (rc) return rc;
-  free_snaps(s->redo, &s->nredo); s->edits++; return GX_OK;
-}
-static int restore_from(gx_story *s, gx_node *nd) {
-  int err = 0; gx_story *t = gx_story_from_node(nd, &err);
-  if (!t) return err;
-  {
-    gx_node *u[GX_UNDO_MAX], *r[GX_UNDO_MAX]; int nu = s->nundo, nr = s->nredo, on = s->undo_on; gx_u32 ed = s->edits;
-    memcpy(u, s->undo, sizeof u); memcpy(r, s->redo, sizeof r);
-    free_content(s);
-    *s = *t; memcpy(s->undo, u, sizeof u); memcpy(s->redo, r, sizeof r); s->nundo = nu; s->nredo = nr; s->undo_on = on; s->edits = ed;
-    gx_free(t);
+/* Copy the middles of s that pre/suf in u delimit into u. */
+static int capture(gx_story *s, gx_ustep *u) {
+  int k;
+  for (k = 0; k < 4; k++) {
+    void **p; gx_u32 *n, *cap, m, i; gx_span *a = &u->a[k];
+    story_arrays(s, &p, &n, &cap, k); m = *n - a->pre - a->suf;
+    if (!m) continue;
+    a->p = gx_alloc(m * ELEM[k]); if (!a->p) return GX_E_NOMEM;
+    memcpy(a->p, (gx_u8 *)*p + a->pre * ELEM[k], m * ELEM[k]); a->n = m;
+    if (k == 1 || k == 2) for (i = 0; i < m; i++) {          /* the copy owns its own properties */
+      gx_props *to = k == 1 ? &((gx_par *)a->p)[i].props : &((gx_run *)a->p)[i].props, from = *to;
+      to->p = NULL; to->len = 0;
+      if (gx_props_copy(to, &from)) { while (++i < m) { to = k == 1 ? &((gx_par *)a->p)[i].props : &((gx_run *)a->p)[i].props; to->p = NULL; to->len = 0; } return GX_E_NOMEM; }
+    }
+    if (k == 3) for (i = 0; i < m; i++) {
+      gx_mark *mk = &((gx_mark *)a->p)[i]; const gx_u8 *from = mk->data;
+      mk->data = (gx_u8 *)gx_alloc(mk->len);
+      if (!mk->data) { while (++i < m) ((gx_mark *)a->p)[i].data = NULL; return GX_E_NOMEM; }
+      if (mk->len) memcpy(mk->data, from, mk->len);
+    }
   }
   return GX_OK;
 }
+/* Put u's middles into s and the ones they replace into u, so that u then takes the change back. */
+static int swap_step(gx_story *s, gx_ustep *u) {
+  void *old[4]; int k;
+  for (k = 0; k < 4; k++) {             /* all memory first, so that a failure changes nothing */
+    void **p; gx_u32 *n, *cap, m, total; gx_span *a = &u->a[k];
+    story_arrays(s, &p, &n, &cap, k); m = *n - a->pre - a->suf; total = a->pre + a->n + a->suf;
+    old[k] = NULL;
+    if (total > *cap) { void *np = gx_realloc(*p, total * ELEM[k]); if (!np) goto nomem; *p = np; *cap = total; }
+    if (m) { old[k] = gx_alloc(m * ELEM[k]); if (!old[k]) goto nomem; }
+  }
+  for (k = 0; k < 4; k++) {
+    void **p; gx_u32 *n, *cap, m; gx_span *a = &u->a[k]; gx_u8 *at;
+    story_arrays(s, &p, &n, &cap, k); m = *n - a->pre - a->suf; at = (gx_u8 *)*p + a->pre * ELEM[k];
+    if (m) memcpy(old[k], at, m * ELEM[k]);
+    if (m != a->n && a->suf) memmove(at + a->n * ELEM[k], at + m * ELEM[k], a->suf * ELEM[k]);
+    if (a->n) memcpy(at, a->p, a->n * ELEM[k]);
+    *n = a->pre + a->n + a->suf;
+    gx_free(a->p); a->p = old[k]; a->n = m;
+  }
+  return GX_OK;
+nomem:
+  while (k >= 0) gx_free(old[k--]);
+  return GX_E_NOMEM;
+}
+/* Record what an edit is about to change: f = pre, suf for text, paragraphs, runs, marks; NULL: everything. */
+static int begin_edit(gx_story *s, const gx_u32 *f) {
+  gx_ustep *u, **q; int k, rc, steps = 0;
+  if (!s->undo_on) { free_steps(&s->undo, &s->nundo); free_steps(&s->redo, &s->nredo); return GX_OK; }   /* the records no longer fit */
+  u = (gx_ustep *)gx_alloc(sizeof *u); if (!u) return GX_E_NOMEM;
+  if (f) for (k = 0; k < 4; k++) { u->a[k].pre = f[k * 2]; u->a[k].suf = f[k * 2 + 1]; }
+  if ((rc = capture(s, u))) { free_step(u); return rc; }
+  free_steps(&s->redo, &s->nredo);
+  u->next = s->undo; s->undo = u; s->nundo++; s->edits++;
+  if (s->nundo > GX_UNDO_MAX) {                        /* forget the oldest step, all of its records */
+    for (q = &s->undo; *q; q = &(*q)->next) if (!(*q)->joined && ++steps == GX_UNDO_MAX) { q = &(*q)->next; break; }
+    { int dummy; free_steps(q, &dummy); }
+    s->nundo = GX_UNDO_MAX;
+  }
+  return GX_OK;
+}
+static int step(gx_story *s, gx_ustep **from, gx_ustep **to) {
+  int first = 1, prev = 0, more, rc;
+  do {
+    gx_ustep *u = *from;
+    if ((rc = swap_step(s, u))) return rc;
+    *from = u->next; more = u->joined && *from;
+    u->joined = first ? 0 : prev; prev = more; first = 0;
+    u->next = *to; *to = u;
+  } while (more);
+  return GX_OK;
+}
 int gx_story_undo(gx_story *s) {
-  gx_node *nd; int rc;
-  if (!s->nundo) return GX_E_FORMAT;
-  rc = snapshot_push(s, s->redo, &s->nredo); if (rc) return rc;
-  nd = s->undo[--s->nundo];
-  rc = restore_from(s, nd); s->edits--;
-  gx_node_free_list(nd); return rc;
+  int rc;
+  if (!s->undo) return GX_E_FORMAT;
+  if ((rc = step(s, &s->undo, &s->redo))) return rc;
+  s->nundo--; s->nredo++; s->edits--; return GX_OK;
 }
 void gx_story_undo_join(gx_story *s) {
-  if (s->undo_on && s->nundo > 1) { gx_node_free_list(s->undo[--s->nundo]); s->edits--; }
+  gx_ustep *u = s->undo;
+  if (!s->undo_on || s->nundo < 2) return;
+  while (u->joined) u = u->next;               /* the oldest record of the last step */
+  u->joined = 1; s->nundo--; s->edits--;
 }
 int gx_story_redo(gx_story *s) {
-  gx_node *nd; int rc;
-  if (!s->nredo) return GX_E_FORMAT;
-  rc = snapshot_push(s, s->undo, &s->nundo); if (rc) return rc;
-  nd = s->redo[--s->nredo];
-  rc = restore_from(s, nd); s->edits++; gx_node_free_list(nd); return rc;
+  int rc;
+  if (!s->redo) return GX_E_FORMAT;
+  if ((rc = step(s, &s->redo, &s->undo))) return rc;
+  s->nredo--; s->nundo++; s->edits++; return GX_OK;
 }
 
 /* ---------- editing ---------- */
@@ -158,18 +227,14 @@ int gx_story_insert(gx_story *s, gx_u32 off, const void *textv, gx_u32 n) {
     if (t[i] == GM_CR) ncr++;
   }
   if (off > s->tlen - 1) off = s->tlen - 1;
-  if ((rc = begin_edit(s))) return rc;
+  p = gx_story_par_index(s, off, &pstart);
+  { gx_u32 rs, f[8]; prev = (off == 0) ? 0 : gx_story_run_index(s, off - 1, &rs);
+    f[0] = off; f[1] = s->tlen - off; f[2] = p; f[3] = s->npars - p - 1; f[4] = prev; f[5] = s->nruns - prev - 1; f[6] = s->nmarks; f[7] = 0;
+    if ((rc = begin_edit(s, f))) return rc; }
   if ((rc = ensure_text(s, n))) return rc;
   memmove(s->text + off + n, s->text + off, s->tlen - off); memcpy(s->text + off, t, n); s->tlen += n;
-  /* runs: extend the run to the left of off (or the first run at 0) */
-  { gx_u32 rs, r;
-    r = (off == 0) ? 0 : gx_story_run_index(s, off - 1, &rs);
-    s->runs[r].len += n; }
-  /* paragraphs */
-  p = gx_story_par_index(s, off, &pstart);
-  /* note: par lengths not yet updated for this insert; index was computed on the old layout via off (old coordinates) */
-  /* recompute using old coordinates: lengths in pars still old */
-  k = off - pstart;
+  s->runs[prev].len += n;      /* extend the run to the left of off (or the first run at 0) */
+  k = off - pstart;            /* p and pstart: paragraph lengths are still the old ones */
   if (!ncr) { s->pars[p].len += n; return GX_OK; }
   { gx_u32 oldlen = s->pars[p].len, tail = oldlen - k, seg_start = 0, made = 0;
     gx_par base = s->pars[p];
@@ -199,16 +264,16 @@ int gx_story_insert_marker(gx_story *s, gx_u32 off, gx_u8 byte, const void *payl
   gx_u32 mi, rs, r, pstart, p, rc; gx_mark m;
   if (!gx_is_marker(byte)) return GX_E_FORMAT;
   if (off > s->tlen - 1) off = s->tlen - 1;
-  if ((rc = begin_edit(s))) return rc;
+  mi = gx_story_marker_index(s, off); p = gx_story_par_index(s, off, &pstart); r = (off == 0) ? 0 : gx_story_run_index(s, off - 1, &rs);
+  { gx_u32 f[8]; f[0] = off; f[1] = s->tlen - off; f[2] = p; f[3] = s->npars - p - 1; f[4] = r; f[5] = s->nruns - r - 1; f[6] = mi; f[7] = s->nmarks - mi;
+    if ((rc = begin_edit(s, f))) return rc; }
   if ((rc = ensure_text(s, 1))) return rc;
   GROW(s->marks, s->nmarks, s->capmarks, gx_mark);
   m.data = NULL; m.len = plen;
   if (plen) { m.data = (gx_u8 *)gx_alloc(plen); if (!m.data) return GX_E_NOMEM; memcpy(m.data, payload, plen); }
-  mi = gx_story_marker_index(s, off);
   memmove(&s->marks[mi + 1], &s->marks[mi], (s->nmarks - mi) * sizeof(gx_mark)); s->marks[mi] = m; s->nmarks++;
   memmove(s->text + off + 1, s->text + off, s->tlen - off); s->text[off] = byte; s->tlen++;
-  r = (off == 0) ? 0 : gx_story_run_index(s, off - 1, &rs); s->runs[r].len++;
-  p = gx_story_par_index(s, off, &pstart); s->pars[p].len++;
+  s->runs[r].len++; s->pars[p].len++;
   return GX_OK;
 }
 
@@ -217,13 +282,16 @@ int gx_story_delete(gx_story *s, gx_u32 off, gx_u32 n) {
   if (off >= s->tlen - 1) return GX_OK;
   if (off + n > s->tlen - 1) n = s->tlen - 1 - off;
   if (!n) return GX_OK;
-  if ((rc = begin_edit(s))) return rc;
+  m0 = gx_story_marker_index(s, off); m1 = m0;
+  if (s->nmarks) for (i = off; i < off + n; i++) if (gx_is_marker(s->text[i])) m1++;
+  p0 = gx_story_par_index(s, off, &s0); q = gx_story_par_index(s, off + n, &sq);
+  { gx_u32 rs, f[8], r0 = gx_story_run_index(s, off, &rs), r1 = gx_story_run_index(s, off + n - 1, &rs);
+    f[0] = off; f[1] = s->tlen - off - n; f[2] = p0; f[3] = s->npars - q - 1; f[4] = r0; f[5] = s->nruns - r1 - 1; f[6] = m0; f[7] = s->nmarks - m1;
+    if ((rc = begin_edit(s, f))) return rc; }
   /* markers */
-  m0 = gx_story_marker_index(s, off); m1 = gx_story_marker_index(s, off + n);
   for (i = m0; i < m1; i++) gx_free(s->marks[i].data);
   if (m1 > m0) { memmove(&s->marks[m0], &s->marks[m1], (s->nmarks - m1) * sizeof(gx_mark)); s->nmarks -= (m1 - m0); }
   /* paragraphs: merge p0..q where q holds first byte after range */
-  p0 = gx_story_par_index(s, off, &s0); q = gx_story_par_index(s, off + n, &sq);
   { gx_u32 total = 0; for (i = p0; i <= q; i++) total += s->pars[i].len;
     s->pars[p0].len = total - n;
     for (i = q; i > p0; i--) par_remove(s, i); }
@@ -263,7 +331,7 @@ int gx_story_format(gx_story *s, gx_u32 off, gx_u32 n, gx_u8 id, const void *val
   gx_u32 pos = 0, i, rc;
   if (off >= s->tlen || !n) return GX_OK;
   if (off + n > s->tlen) n = s->tlen - off;
-  if ((rc = begin_edit(s))) return rc;
+  if ((rc = begin_edit(s, NULL))) return rc;
   if ((rc = split_run(s, off)) || (rc = split_run(s, off + n))) return rc;
   for (i = 0; i < s->nruns; i++) {
     gx_u32 rs = pos; pos += s->runs[i].len;
@@ -278,7 +346,7 @@ int gx_story_set_run_style(gx_story *s, gx_u32 off, gx_u32 n, gx_u8 style) {
   gx_u32 pos = 0, i, rc;
   if (off >= s->tlen || !n) return GX_OK;
   if (off + n > s->tlen) n = s->tlen - off;
-  if ((rc = begin_edit(s))) return rc;
+  if ((rc = begin_edit(s, NULL))) return rc;
   if ((rc = split_run(s, off)) || (rc = split_run(s, off + n))) return rc;
   for (i = 0; i < s->nruns; i++) { gx_u32 rs = pos; pos += s->runs[i].len; if (rs >= off && pos <= off + n) s->runs[i].style = style; }
   merge_runs(s); return GX_OK;
@@ -286,7 +354,7 @@ int gx_story_set_run_style(gx_story *s, gx_u32 off, gx_u32 n, gx_u8 style) {
 int gx_story_par_prop(gx_story *s, gx_u32 off, gx_u8 id, const void *val, gx_u32 vlen) {
   gx_u32 st, p, rc;
   if (off >= s->tlen) off = s->tlen - 1;
-  if ((rc = begin_edit(s))) return rc;
+  if ((rc = begin_edit(s, NULL))) return rc;
   p = gx_story_par_index(s, off, &st);
   if (val) return gx_props_set(&s->pars[p].props, id, val, vlen);
   gx_props_del(&s->pars[p].props, id); return GX_OK;
@@ -294,7 +362,7 @@ int gx_story_par_prop(gx_story *s, gx_u32 off, gx_u8 id, const void *val, gx_u32
 int gx_story_par_style(gx_story *s, gx_u32 off, gx_u8 style) {
   gx_u32 st, p, rc;
   if (off >= s->tlen) off = s->tlen - 1;
-  if ((rc = begin_edit(s))) return rc;
+  if ((rc = begin_edit(s, NULL))) return rc;
   p = gx_story_par_index(s, off, &st); s->pars[p].style = style; return GX_OK;
 }
 
@@ -471,12 +539,12 @@ int gx_story_set_utf8(gx_story *s, const char *utf8, gx_u32 n) {
       }
     }
   }
-  tmp->undo_on = 1;
+  if (s->undo && (rc = begin_edit(s, NULL))) { gx_story_free(tmp); goto done; }   /* with a history, this is a step of it */
+  if (!s->undo) { free_steps(&s->redo, &s->nredo); s->edits++; }
   {
-    gx_node *u[GX_UNDO_MAX], *r[GX_UNDO_MAX]; int nu = s->nundo, nr = s->nredo; gx_u32 ed = s->edits;
-    memcpy(u, s->undo, sizeof u); memcpy(r, s->redo, sizeof r);
+    gx_story keep = *s;
     free_content(s);
-    *s = *tmp; memcpy(s->undo, u, sizeof u); memcpy(s->redo, r, sizeof r); s->nundo = nu; s->nredo = nr; s->edits = ed + 1;
+    *s = *tmp; s->undo = keep.undo; s->redo = keep.redo; s->nundo = keep.nundo; s->nredo = keep.nredo; s->undo_on = keep.undo_on; s->edits = keep.edits;
     gx_free(tmp);
   }
 done:
@@ -523,7 +591,7 @@ long gx_story_find(const gx_story *s, gx_u32 from, const char *what, gx_u32 n, i
 int gx_story_change_case(gx_story *s, gx_u32 off, gx_u32 n, int mode) {
   gx_u32 i; int rc;
   if (off > s->tlen || n > s->tlen - off) return GX_E_FORMAT;
-  if ((rc = begin_edit(s)) != GX_OK) return rc;
+  if ((rc = begin_edit(s, NULL)) != GX_OK) return rc;
   for (i = off; i < off + n; i++) {
     gx_u8 c = fold(s->text[i]);
     if (c < 'a' || c > 'z') continue;
@@ -608,7 +676,7 @@ static int reorder_pars(gx_story *s, gx_u32 off, gx_u32 n, int mode) {      /* 0
   for (i = 0, pos = base; i < np; i++) pos += s->pars[first + i].len;
   end = pos;
   if (mode != 2) for (i = base; i < end; i++) if (s->text[i] == GM_OBJECT) return GX_E_FORMAT;
-  if ((rc = begin_edit(s))) return rc;
+  if ((rc = begin_edit(s, NULL))) return rc;
   for (i = 0, pos = base; i <= np; i++) { if ((rc = split_run(s, pos))) return rc; if (i < np) pos += s->pars[first + i].len; }
   run0 = gx_story_run_index(s, base, &start); mark0 = gx_story_marker_index(s, base);
   it = (SortPar *)gx_alloc(np * (gx_u32)sizeof(SortPar));
