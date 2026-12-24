@@ -44,6 +44,7 @@ The point of the large "out" and "preserved" columns: the Craft apps copy a whol
 | **1.0** | Print and real hardware | **Printing** through the Print Manager for all three apps, page setup and print area (Grids), page layout. The same tests on a real IIgs with a real printer driver (the only gate that needs hardware) |
 | 1.x (option) | Ribbon | One-row strip of clickable controls for common commands, showing current state. Not part of the 1.0 MVP. See [Ribbon option](#ribbon-option-1x) |
 | 1.x | Interoperability | Exchange files with other platforms from inside GSX: import and export `.txt`, `.csv`, `.docx`, `.xlsx` and `.pptx` on the IIgs, without the Mac converter. Order and size not yet designed; memory and speed not measured. Recorded 2026-12-23 |
+| 1.x (option) | User journeys | Help with what the user is trying to get done, beyond editing functions. See [User journeys](#user-journeys-option-1x). Not part of the 1.0 MVP. Recorded 2026-12-24 |
 | 1.5 or later | Spelling | Spelling check with a dictionary that fits; thesaurus |
 | 2.0 | Multiple documents | Two documents open at once in separate windows (for example two Slides files). Needs per-document state and a memory budget check on 1.25 MB |
 
@@ -59,6 +60,21 @@ Recorded 2026-12-22 as an option for a 1.x release. 1.0 stays a robust MVP witho
 - **Speed:** a Grids full repaint already takes about 5.5 s at 2.8 MHz `[emu]`. The strip must redraw only the control that changed.
 - **To check:** AppleWorks GS uses ruler icons and tool palettes rather than a ribbon, as far as known; not checked against a copy.
 - **Open:** what it should improve first (finding commands, showing formatting, mouse speed or look); this decides the controls.
+
+## User journeys option (1.x)
+
+Recorded 2026-12-24 as options for a 1.x release. No design yet.
+
+**Concept:** GSX Office helps with what the user is trying to get done around a document, not only with editing it. An idea that slows the apps down is a net loss.
+
+Examples:
+
+| Journey | What it could do | Speed, not measured |
+|---|---|---|
+| Never lose work | Keep the previous version on each save; a recovery copy every few minutes | The previous version should cost little. A recovery copy would pause the app while it writes |
+| Get it onto paper | Page preview, fit to page, then print | Printing is already a 1.0 deliverable; preview and fit are the addition |
+| Exchange with modern computers | Open and save `.docx`, `.xlsx`, `.csv` and `.txt` on the IIgs | See the Interoperability row above |
+| Keep a small calendar | A simple calendar for dates and reminders | A separate program should not slow the other apps |
 
 ## Status at 0.6
 
