@@ -599,13 +599,15 @@ static gx_story *ES(void) { return cellStory ? cellStory : doc->body; }
 static int CellHit(int x, int y, gx_table **tout, gx_u32 *idxout) {
   gx_u32 i, k;
   for (i = 0; i < lay.nlines; i++) {
-    gx_table *t; const gx_line *ln = &lay.lines[i];
-    if (!ln->table_oid || ln->row) continue;
+    gx_table *t; const gx_line *ln = &lay.lines[i]; int v;
+    if (!ln->table_oid) continue;                       /* one line a table row: look at the cells only of a row under y */
+    v = (int)(ln->y / 8) + topPad;
+    if (y < v || y > (int)((ln->y + ln->height) / 8) + topPad) continue;
     t = gx_wdoc_find_table(doc, ln->table_oid);
     if (!t || t->rows == 0 || t->cols == 0) continue;
     for (k = 0; k < t->rows * t->cols; k++) {
       Rect b;
-      if (CellBox(t, k, &b) && x >= b.h1 && x < b.h2 && y >= b.v1 && y < b.v2) { *tout = t; *idxout = k; return 1; }
+      if (BoxAt(t, ln - ln->row, k, &b) && x >= b.h1 && x < b.h2 && y >= b.v1 && y < b.v2) { *tout = t; *idxout = k; return 1; }
     }
   }
   return 0;
