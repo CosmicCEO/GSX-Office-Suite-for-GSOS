@@ -242,16 +242,19 @@ int gx_parse(const void *data, gx_u32 len, gx_node **out) {
   return rc;
 }
 
+/* Groups go straight into the one buffer and get their length afterwards: a buffer per level would hold the file
+ * several times over, and memory is short at save time. */
 static void ser_list(const gx_node *n, gx_wbuf *w, int depth) {
   for (; n; n = n->next) {
     if (n->flags & GX_F_GROUP) {
-      gx_wbuf sub; gx_wb_init(&sub);
+      gx_u32 at, len;
       if (depth + 1 > GX_MAX_DEPTH) { w->err = GX_E_LIMIT; return; }
-      ser_list(n->kids, &sub, depth + 1);
-      if (sub.err) { w->err = sub.err; gx_wb_free(&sub); return; }
-      if (sub.len > GX_MAX_CHUNK) { w->err = GX_E_LIMIT; gx_wb_free(&sub); return; }
-      gx_wb_bytes(w, n->tag, 4); gx_wb_u32(w, sub.len | ((gx_u32)n->flags << 24));
-      gx_wb_bytes(w, sub.p, sub.len); gx_wb_free(&sub);
+      gx_wb_bytes(w, n->tag, 4); at = w->len; gx_wb_u32(w, 0);
+      ser_list(n->kids, w, depth + 1);
+      if (w->err) return;
+      len = w->len - at - 4;
+      if (len > GX_MAX_CHUNK) { w->err = GX_E_LIMIT; return; }
+      w->p[at] = (gx_u8)(len & 255); w->p[at + 1] = (gx_u8)((len >> 8) & 255); w->p[at + 2] = (gx_u8)((len >> 16) & 255); w->p[at + 3] = n->flags;
     } else {
       if (n->len > GX_MAX_CHUNK) { w->err = GX_E_LIMIT; return; }
       gx_wb_bytes(w, n->tag, 4); gx_wb_u32(w, n->len | ((gx_u32)n->flags << 24));
@@ -260,7 +263,17 @@ static void ser_list(const gx_node *n, gx_wbuf *w, int depth) {
     if (w->err) return;
   }
 }
+static gx_u32 ser_size(const gx_node *n, int depth) {
+  gx_u32 total = 0;
+  for (; n; n = n->next) total += 8 + (!(n->flags & GX_F_GROUP) ? n->len : depth < GX_MAX_DEPTH ? ser_size(n->kids, depth + 1) : 0);
+  return total;
+}
 int gx_serialize(const gx_node *list, gx_wbuf *w) {
+  if (!w->cap) {                          /* the exact size at once: doubling needs up to three times the file */
+    gx_u32 size = 16 + ser_size(list, 0);
+    w->p = (gx_u8 *)gx_realloc(NULL, size);
+    if (w->p) w->cap = size;
+  }
   gx_wb_bytes(w, GX_MAGIC, 8);
   ser_list(list, w, 0);
   gx_wb_bytes(w, "ENDS", 4); gx_wb_u32(w, 0);

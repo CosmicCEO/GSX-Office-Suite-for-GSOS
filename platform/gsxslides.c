@@ -912,9 +912,9 @@ static void Transition(gx_u32 from, gx_u32 to, const Rect *at, int kind, int dir
   for (i = 1; i <= steps; i++) {
     LongWord began = GetTick();
     int f = (int)((long)W * i / steps), g = (int)((long)H * i / steps);
-    if (dir < 2 && i < steps) f &= ~3;     /* 640 mode: a pixel's colour depends on x mod 4. shortcut: assumes W is a multiple of 4 */
+    if (dir < 2 && i < steps) f &= ~3;     /* 640 mode: a pixel's colour depends on x mod 4, so every copy moves by a multiple of 4 */
     int mx = dir == 0 ? -f : dir == 1 ? f : 0, my = dir == 2 ? -g : dir == 3 ? g : 0;       /* distance moved */
-    int ix = dir == 0 ? W - f : dir == 1 ? f - W : 0, iy = dir == 2 ? H - g : dir == 3 ? g - H : 0;   /* incoming offset */
+    int ix = dir == 0 ? (W & ~3) - f : dir == 1 ? f - (W & ~3) : 0, iy = dir == 2 ? H - g : dir == 3 ? g - H : 0;   /* incoming offset */
     strip = full; rest = full;
     if (dir == 0) { strip.h1 = full.h2 - f; rest.h2 = strip.h1; }
     else if (dir == 1) { strip.h2 = full.h1 + f; rest.h1 = strip.h2; }
