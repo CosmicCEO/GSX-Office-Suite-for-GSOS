@@ -2,7 +2,7 @@
 
 A native office suite for the Apple IIgs (65816, GS/OS 6): a word processor, a spreadsheet and a presentation app on the stock Toolbox. They share one document core and one compact file format, and a host-side bridge converts to and from `.docx`, `.xlsx` and `.pptx`.
 
-> **Status: 0.7.4 (pre-release). All three apps run in an emulator (CiderGS/KEGS, ROM 03, System 6.0.1). Nothing has been tested on real IIgs hardware.** Real hardware and printing gate 1.0.
+> **Status: 0.8 (pre-release). All three apps run in an emulator (CiderGS/KEGS, ROM 03, System 6.0.1). Nothing has been tested on real IIgs hardware.** Real hardware and printing gate 1.0.
 
 
 https://github.com/user-attachments/assets/1d2a41fa-44d3-4793-8a59-d136fa6ffd25
@@ -11,11 +11,11 @@ Using Bernie Unleashed 4.2.0 emulator (www.bernie.gs)
 
 ## Download
 
-Get `GSX-OFFICE-0.7.4.2mg` (or `.po`, or the `.zip`) from [Releases](https://github.com/CosmicCEO/GSX-Office-Suite-for-GSOS/releases). Mount it next to your GS/OS 6.0.x system, or copy the files to a hard disk, and run `GSXOFFICE`. Keep the volume name `GSX.OFFICE` so the samples open at start-up. The volume holds the apps only, not System software.
+Get `GSX-OFFICE-0.8.2mg` (or `.po`, or the `.zip`) from [Releases](https://github.com/CosmicCEO/GSX-Office-Suite-for-GSOS/releases). Mount it next to your GS/OS 6.0.x system, or copy the files to a hard disk, and run `GSXOFFICE`. Keep the volume name `GSX.OFFICE` so the samples open at start-up. The volume holds the apps only, not System software.
 
 ## What the apps do
 
-| App | In 0.7.4 |
+| App | In 0.8 |
 |---|---|
 | **GSX-Write** | Styled text, named and custom styles, colour and highlight, paragraph layout, bullets and numbering, tables with styles, sort and formulas, headers, footers, page numbers, page setup, sections and columns, footnotes, ruler, zoom, symbols, borders and shading, tab stops, multilevel lists, formatting marks, page borders, insert date, find and replace, templates, document properties, undo and redo |
 | **GSX-Grids** | Formulas with more than 100 functions, defined names, number formats, fonts, merge and cell styles, tables, data validation, filter, remove duplicates, text to columns, fill series, custom sort, multiple sheets, freeze panes, zoom, header and footer, properties, typed money and dates, date, custom and accounting formats, colours and borders, conditional formatting, column filter, format painter, copy sheet, undo and redo |
@@ -27,6 +27,7 @@ Write, Grids and Slides have a button panel under the menu bar (View > Button Pa
 
 ## Known limits
 
+- **Open data-loss and crash bugs** ([0.8 issues](https://github.com/CosmicCEO/GSX-Office-Suite-for-GSOS/issues)): a document saved over 60,000 bytes cannot be reopened, saving to a full disk destroys the previous copy, Write crashes if you type after closing the document, and deeply nested formulas crash Grids. Keep a second copy of important documents.
 - **Emulator only.** No real hardware, no other System version.
 - No printing (1.0). No pictures.
 - Undo in Grids and Slides keeps up to 16 copies of the whole document, 64 KB in all, so large files get fewer steps.
@@ -35,7 +36,7 @@ Write, Grids and Slides have a button panel under the menu bar (View > Button Pa
 - Slides has no pictures or emoji. Hyperlinks are shown, not opened. Table cells take character formatting but not paragraph formatting.
 - The apps are large (GSX-Write is about 550 KB), so the release volume is 2 MB. Copy the apps to a hard disk.
 - Memory: all four apps start and take input with the emulator's expansion memory set to 1 MB (ROM 03); less was not tried for 0.7, and large documents were not tried. 2 MB or more recommended.
-- Speed: the Grids window repaints in about 5 seconds at 2.8 MHz after a selection move. Typing loses no characters in a 400-character test at 2.8 MHz. The first key on an empty page took about 0.65 s in 0.4 (target 0.5 s; not re-measured).
+- Speed: much faster than 0.7; times are in [`docs/release-notes-0.8.md`](docs/release-notes-0.8.md). Some actions on large documents still take tens of seconds.
 - The bridge does not carry all formatting; what it drops is listed in a loss report.
 
 ## How it was checked
@@ -132,7 +133,7 @@ The design reference for the look (640 mode, menus and Apple-key shortcuts). The
 
 ## Plan
 
-[`docs/feature-plan.md`](docs/feature-plan.md) has the releases and what moved out of each; [`docs/feature-matrix.csv`](docs/feature-matrix.csv) lists every feature. Next is 0.7.x: the open items in [`docs/0.7.x-open-issues.md`](docs/0.7.x-open-issues.md), then the 0.8 [speed pass](docs/0.8-speed-plan.md).
+[`docs/feature-plan.md`](docs/feature-plan.md) has the releases and what moved out of each; [`docs/feature-matrix.csv`](docs/feature-matrix.csv) lists every feature. Next are the open [issues](https://github.com/CosmicCEO/GSX-Office-Suite-for-GSOS/issues) found in 0.8.
 
 ## License
 

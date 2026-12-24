@@ -34,7 +34,7 @@ These were timed once each while the change was being made, not again on the fin
 | | Return at top | 3.92–4.05 | 1.20–1.32 |
 | | Return at end | 6.47 | 1.37 |
 | Write, sample table | Key in a cell | 0.68–0.75 | 0.35–0.40 |
-| Grids, nine-sheet case | Open | 51.7 | 35.9 |
+| Grids, nine-sheet case | Open | 51.7 | 35.9–39.1 |
 | | Change a cell nothing reads | 48.5 | 2.0 |
 | | Change an input much of the model reads | 48.6 | 8.0 |
 | | Undo those two changes | 55.1 / 55.2 | 5.2 / 11.1 |
@@ -52,12 +52,27 @@ The optimiser makes the apps about a fifth smaller (from 1.55 MB to 1.26 MB when
 
 - Slides titles now use the Title style.
 - Choosing a menu command with no document open beeps instead of hanging the machine.
-- Fixed, found in code review of this release: an undo that runs short of memory now changes nothing instead of stopping half way (Write) or later hitting the wrong cell (Grids); a refused entry in manual calculation no longer leaves a wrong result; typing over a selection clears its highlight; removing a section break lays the text out again; unknown data from newer files survives a text replace; sideways slide transitions keep their colours. Write now has an 8 KB stack; it had little margin in 4 KB.
+- Fixed, found in code review of this release: an undo that runs short of memory now changes nothing instead of stopping half way (Write) or later hitting the wrong cell (Grids); a refused entry in manual calculation no longer leaves a wrong result; typing over a selection clears its highlight; removing a section break lays the text out again; unknown data from newer files survives a text replace when there is undo history; sideways slide transitions keep their colours (not yet with Letter-size slides). Write now has an 8 KB stack; it had little margin in 4 KB.
 - Fixed, present before 0.8: `COUNTIF` and related functions with an error value as the criterion crashed; deleting a row inside a two-cell merge saved a file that would not reopen.
+
+## Known issues
+
+Read these before you keep anything you care about in GSX Office. Keep a second copy of important documents.
+
+| Severity | Problem | Issue |
+|---|---|---|
+| High | A document that saves to over 60,000 bytes can never be reopened, and Save reports success | #1 |
+| High | Write crashes if you type after closing the document | #2 |
+| High | A formula with about 15 or more nested parentheses overflows the stack; 18 crashes Grids | #3 |
+| High | Saving to a full disk destroys the previous good copy | #4 |
+| Medium | Save fails with only a beep when memory is very low | #5 |
+| Medium | Undo on a large Write document takes about 44 s | #6 |
+| Low | Some slide transitions show wrong colours with Letter-size slides | #7 |
+| Low | Data from newer files can be lost on text replace | #8 |
 
 ## Still slow or not done
 
 - Grids: full repaint (target 1.5 s), launch, and scrolling by one row (about 5 s).
 - Grids: undo after paste, format, sort and sheet operations still saves the whole workbook, so expect tens of seconds on a large one.
-- Write: Return in a long document (target 0.3 s). Undo on a long document was not timed.
+- Write: Return in a long document (target 0.3 s). Undo on a long document takes about 44 s.
 - Write: keys can be lost when typing fast in a table cell (also true in 0.7).
