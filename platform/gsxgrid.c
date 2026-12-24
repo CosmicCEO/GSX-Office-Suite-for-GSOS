@@ -447,27 +447,34 @@ static int Filtered(int c) {
 }
 
 static void DrawHeaders(const Rect *vis) {          /* only those in sight: each one is slow */
-  Rect b; int r, c, pass; char t[8];
-  for (pass = 0; pass < 2; pass++)                             /* scrolling ones first, frozen ones over them */
+  Rect b; int r, c, pass, under = orgX || orgY, fr = FrozenR(); char t[8];   /* unscrolled, no cell is under a header to erase */
+  for (pass = 0; pass < 2 && vis->v1 < orgY + TOP_Y + HDR_H + 1; pass++)   /* scrolling ones first, frozen ones over them */
     for (c = 0; c < NCOLS; c++) {
       if ((c < FrozenC()) != pass || !ColW(c)) continue;
       b.v1 = TOP_Y + orgY; b.v2 = b.v1 + HDR_H + 1; b.h1 = colX[c] + (pass ? orgX : 0); b.h2 = b.h1 + ColW(c) + 1;
-      if (b.h1 >= vis->h2 || b.h2 <= vis->h1) continue;
-      EraseRect(&b); FrameRect(&b);
+      if (b.h1 >= vis->h2) { if (pass) continue; break; }
+      if (b.h2 <= vis->h1) continue;
+      if (under) EraseRect(&b);
+      FrameRect(&b);
       t[0] = (char)('A' + c); t[1] = Filtered(c) ? '*' : 0;
       MoveTo((b.h1 + b.h2) / 2 - 3, b.v2 - 3); DrawText((Pointer)t, t[1] ? 2 : 1);
     }
-  for (pass = 0; pass < 2; pass++)
+  for (pass = 0; pass < 2 && vis->h1 < orgX + HDR_W + 1; pass++)
     for (r = 0; r < NROWS; r++) {
       int n;
-      if ((r < FrozenR()) != pass || !RowH(r)) continue;
-      b.v1 = rowY[r] + (pass ? orgY : 0); b.v2 = b.v1 + RowH(r) + 1; b.h1 = orgX; b.h2 = orgX + HDR_W + 1;
-      if (b.v1 >= vis->v2 || b.v2 <= vis->v1) continue;
-      EraseRect(&b); FrameRect(&b);
-      n = sprintf(t, "%d", r + 1);
+      if ((r < fr) != pass || rowY[r + 1] == rowY[r]) continue;
+      b.v1 = rowY[r] + (pass ? orgY : 0); b.v2 = b.v1 + (rowY[r + 1] - rowY[r]) + 1; b.h1 = orgX; b.h2 = orgX + HDR_W + 1;
+      if (b.v1 >= vis->v2) { if (pass) continue; break; }
+      if (b.v2 <= vis->v1) continue;
+      if (under) EraseRect(&b);
+      FrameRect(&b);
+      n = 0;                                       /* by hand: sprintf shows up in a repaint */
+      if (r >= 9) t[n++] = (char)('0' + (r + 1) / 10);
+      t[n++] = (char)('0' + (r + 1) % 10);
       MoveTo(orgX + HDR_W - 4 - n * 6, b.v2 - 3); DrawText((Pointer)t, n);
     }
   SetRect(&b, orgX, TOP_Y + orgY, orgX + HDR_W + 1, TOP_Y + orgY + HDR_H + 1); EraseRect(&b); FrameRect(&b);
+  if (vis->v1 >= orgY + TOP_Y + HDR_H + 1) return;             /* what follows is all above that */
   SetRect(&b, orgX, orgY + BAR_SHOWN, orgX + 640, orgY + TOP_Y); EraseRect(&b);   /* the gap under the entry bar, last: a row number scrolled half way up reaches into it */
   if (showRul) {                                             /* inches across the sheet, at 72 pixels each */
     int k, base = orgY + BAR_SHOWN + RUL_H - 1;
@@ -559,51 +566,188 @@ static void DrawBar(const Rect *vis) {
  * (0,0): otherwise it computes visRgn and scrolls in the wrong place and the sheet stops drawing. */
 static void Park(void) { if (docWindow) { StartDrawing(docWindow); SetOrigin(0, 0); } }
 static void ScrollTo(int x, int y) { Park(); SetContentOrigin(x, y, docWindow); StartDrawing(docWindow); }
+
+/* Is all of the content on screen? Pixels off it cannot be moved into sight. */
+static int Whole(const Rect *port) {
+  const Region *v = *GetVisHandle();
+  const Rect *b = (const Rect *)((const char *)v + 2);
+  return v->rgnSize == 10 && b->v1 <= port->v1 && b->h1 <= port->h1 && b->v2 >= port->v2 && b->h2 >= port->h2;
+}
+
+static int scrolling = 0;             /* Select is scrolling and will draw what that uncovers itself */
+static int keptX = 0, keptY = 0;       /* how far ScrollKeep moved the pixels; 0, 0: repaint */
+static int drawnX = 0, drawnY = 0, drawnW = 0, drawnH = 0;    /* the window as last drawn */
+
+/* Moves only the pixels that scroll, so the headers and frozen panes need no redraw (SetContentOrigin moves them too). */
+static void ScrollKeep(int x, int y) {
+  static RegionHndl gap = NULL;
+  Rect port, body; int dx = x - drawnX, dy = y - drawnY;
+  keptX = keptY = 0;
+  Park();
+  GetPortRect(&port);
+  if (!gap) gap = NewRgn();
+  SetRect(&body, dx ? colX[FrozenC()] + 1 : port.h1, dy ? rowY[FrozenR()] + 1 : TOP_Y, port.h2, port.v2);
+  /* sideways only by multiples of 8 (the dithered colours); a merged block may lie on both sides of a frozen edge */
+  if (!Whole(&port) || (dx && dy) || (dx & 7) || port.h2 - port.h1 != drawnW || port.v2 - port.v1 != drawnH ||
+      abs(dx) >= body.h2 - body.h1 || abs(dy) >= body.v2 - body.v1 || (sheet->nmerges && (FrozenR() || FrozenC()))) {
+    SetContentOrigin(x, y, docWindow); StartDrawing(docWindow); return;
+  }
+  ScrollRect(&body, -dx, -dy, gap);
+  keptX = dx; keptY = dy;
+  SetContentOrigin2(0, x, y, docWindow);
+  StartDrawing(docWindow);
+}
+
 static void DataSize(void) { if (docWindow) { Park(); SetDataSize(DataW(), DataH(), docWindow); StartDrawing(docWindow); } }
 
+/* The grid lines of the empty cells, each drawn once: framing them one by one took a third of a repaint. */
+static void GridLines(const Rect *d) {
+  int i, x1 = colX[0], x2 = colX[NCOLS], y1 = rowY[0], y2 = rowY[NROWS];
+  if (x1 < d->h1) x1 = d->h1;
+  if (x2 > d->h2) x2 = d->h2;
+  if (y1 < d->v1) y1 = d->v1;
+  if (y2 > d->v2) y2 = d->v2;
+  if (x1 > x2 || y1 > y2) return;
+  for (i = 0; i <= NROWS && rowY[i] <= y2; i++) if (rowY[i] >= y1) { MoveTo(x1, rowY[i]); LineTo(x2, rowY[i]); }
+  for (i = 0; i <= NCOLS && colX[i] <= x2; i++) if (colX[i] >= x1) { MoveTo(colX[i], y1); LineTo(colX[i], y2); }
+}
+
+/* Can a scrolling cell be left to the erased window and GridLines? */
+static int Plain(int r, int c) {
+  const gx_xf *x = &grid->xfs[0];
+  return showLines && !sheet->ntables && !sheet->cond.n && x->bg == GX_NOCOLOR && !x->borders &&
+         !(sheet->nmerges && gx_sheet_merge_at(sheet, (gx_u32)r, (gx_u16)c)) && !gx_sheet_cell(sheet, (gx_u32)r, (gx_u16)c);
+}
+
+/* Might the cell's text reach outside it, so that the empty cells drawn after it have to be erased after all? */
+static int Spills(int r, int c) {
+  const gx_gcell *cell = gx_sheet_cell(sheet, (gx_u32)r, (gx_u16)c);
+  const gx_xf *x;
+  if (!cell || cell->xf >= grid->nxfs) return gzoom != 100;
+  x = &grid->xfs[cell->xf];
+  return gzoom != 100 || x->font || x->size8 != 80 || (x->face & GF_ITALIC) || (x->valign & GX_WRAP);
+}
+
+/* Everything in the window except the selection. vis is the window, d the part of it to draw. */
+static void DrawSheet(const Rect *vis, Rect *d) {
+  int i, j, pass, spilled = 0, fr = FrozenR(), fc = FrozenC();
+  EraseRect(d);
+  if (showLines) GridLines(d);
+  for (pass = 0; pass < 4; pass++) for (i = 0; i < NROWS; i++) {   /* scrolling cells, frozen rows, frozen columns, corner */
+    int top, left;
+    if ((i < fr) != (pass == 1 || pass == 3) || rowY[i + 1] == rowY[i]) continue;    /* no calls here: 400 turns */
+    top = rowY[i] + (i < fr ? orgY : 0);              /* a merged block is drawn from its first cell: it may start above */
+    if (top >= d->v2) { if (i < fr) continue; break; }          /* further rows are further down */
+    if (!sheet->nmerges && rowY[i + 1] + 1 + top - rowY[i] <= d->v1) continue;
+    for (j = 0; j < NCOLS; j++) {
+      Rect b;
+      if ((j < fc) != (pass >= 2) || colX[j + 1] == colX[j]) continue;
+      left = colX[j] + (j < fc ? orgX : 0);
+      if (left >= d->h2) { if (j < fc) continue; break; }
+      if (!sheet->nmerges && colX[j + 1] + 1 + left - colX[j] <= d->h1) continue;
+      if (!pass && !spilled && Plain(i, j)) continue;
+      CellRect((gx_u32)i, (gx_u16)j, &b);
+      /* an update is clipped to the newly shown edge: the rest is not worth the work */
+      if (b.v2 > d->v1 && b.v1 < d->v2 && b.h2 > d->h1 && b.h1 < d->h2 && RectInRgn(&b, GetVisHandle())) {
+        DrawCell((gx_u32)i, (gx_u16)j);
+        if (!pass && !spilled) spilled = Spills(i, j);
+      }
+    }
+  }
+  DrawHeaders(d);
+  if (d->v1 < vis->v1 + BAR_H) DrawBar(vis);
+}
+
 static void DrawContents(void) {
-  Rect r; int i, j;
+  Rect r, d; const Rect *box;
+  if (scrolling) return;
   curFont = -1; UseFont(0, 0);
   GetPortRect(&r);
-  EraseRect(&r);
   selShown = 0;
   if (!grid || message) {
+    EraseRect(&r);
     MoveTo(r.h1 + 10, r.v1 + 24);
     { const char *m = message ? message : "No grid open."; DrawText((Pointer)m, (int)strlen(m)); }
     return;
   }
   Layout();
   orgX = r.h1; orgY = r.v1;
-  { int pass;                                                   /* scrolling cells, frozen rows, frozen columns, corner */
-    for (pass = 0; pass < 4; pass++) for (i = 0; i < NROWS; i++) {
-      int top, left;
-      if ((i < FrozenR()) != (pass == 1 || pass == 3) || !RowH(i)) continue;
-      top = rowY[i] + (i < FrozenR() ? orgY : 0);       /* a merged block is drawn from its first cell: it may start above */
-      if (top > r.v2 || (!sheet->nmerges && rowY[i + 1] + 1 + top - rowY[i] < r.v1)) continue;
-      for (j = 0; j < NCOLS; j++) {
-        Rect b;
-        if ((j < FrozenC()) != (pass >= 2) || !ColW(j)) continue;
-        left = colX[j] + (j < FrozenC() ? orgX : 0);
-        if (left > r.h2 || (!sheet->nmerges && colX[j + 1] + 1 + left - colX[j] < r.h1)) continue;
-        CellRect((gx_u32)i, (gx_u16)j, &b);
-        /* the update after a scroll is clipped to the new strip: the rest is not worth the work */
-        if (b.v2 >= r.v1 && b.v1 <= r.v2 && b.h2 >= r.h1 && b.h1 <= r.h2 && RectInRgn(&b, GetVisHandle())) DrawCell((gx_u32)i, (gx_u16)j);
-      }
-    } }
-  DrawHeaders(&r);
-  DrawBar(&r);
+  box = (const Rect *)((char *)*GetVisHandle() + 2);   /* a scroll draws only the new edge: do not walk the rest */
+  d = r;
+  if (box->v1 > d.v1) d.v1 = box->v1;
+  if (box->h1 > d.h1) d.h1 = box->h1;
+  if (box->v2 < d.v2) d.v2 = box->v2;
+  if (box->h2 < d.h2) d.h2 = box->h2;
+  DrawSheet(&r, &d);
   if (editing) DrawEditCell(); else InvertSelection();
 }
 
-/* Where the last full repaint put the pinned parts. TaskMaster's own update after a scroll also runs DrawContents, but
- * clipped to the newly shown edge, so orgX and orgY cannot tell the event loop whether a full repaint is still owed. */
-static int drawnX = 0, drawnY = 0;
+/* drawnX.. record where the pinned parts are on screen. TaskMaster's own update after a scroll also runs DrawContents, but
+ * clipped to the newly shown edge, so orgX and orgY cannot tell the event loop whether they are still owed a redraw. */
+static void Drawn(const Rect *vis) { drawnX = vis->h1; drawnY = vis->v1; drawnW = vis->h2 - vis->h1; drawnH = vis->v2 - vis->v1; }
 static void RedrawAll(void) {
+  Rect vis;
   if (!docWindow) return;
   StartDrawing(docWindow);
   DrawContents();
-  drawnX = orgX; drawnY = orgY;
-  { Rect vis; GetPortRect(&vis); ValidRect(&vis); }    /* or a pending update event draws it all again */
+  GetPortRect(&vis); Drawn(&vis);
+  ValidRect(&vis);                                     /* or a pending update event draws it all again */
+}
+
+/* Draws one part of the window after a scroll, with what was inverted or being typed there. */
+static void DrawPart(const Rect *vis, int h1, int v1, int h2, int v2) {
+  Rect d, open;
+  SetRect(&d, h1, v1, h2, v2);
+  ClipRect(&d);
+  curFont = -1; UseFont(0, 0);
+  DrawSheet(vis, &d);
+  if (editing) DrawEditCell(); else if (selShown) { InvertSelection(); selShown = 1; }
+  SetRect(&open, -16000, -16000, 16000, 16000); ClipRect(&open);   /* nothing else clips a window's port */
+  ValidRect(&d);
+}
+
+/* TaskMaster scrolled: all the pixels moved and it drew the new edge. Draw the parts that stay put (the bar, headers
+ * and frozen panes, which moved too). Anything else is repainted whole. */
+static void ScrollPaint(void) {
+  Rect vis; int dx, dy, x, y, i;
+  if (!docWindow) return;
+  StartDrawing(docWindow);
+  GetPortRect(&vis);
+  dx = vis.h1 - drawnX; dy = vis.v1 - drawnY;
+  /* the dithered colours depend on the column a pixel is in, so only multiples of 8 keep them right sideways */
+  if (!grid || message || !Whole(&vis) || (dx && dy) || (dx & 7) || vis.h2 - vis.h1 != drawnW || vis.v2 - vis.v1 != drawnH ||
+      dx >= drawnW || -dx >= drawnW || dy >= drawnH || -dy >= drawnH) { RedrawAll(); return; }
+  Layout();
+  orgX = vis.h1; orgY = vis.v1;
+  y = rowY[FrozenR()] + orgY + 1;
+  if (dy < 0) y -= dy;
+  for (i = FrozenR(); i < NROWS; i++) if (rowY[i] < y - 1 && rowY[i + 1] + 1 > y) { y = rowY[i + 1] + 1; break; }   /* no row half drawn */
+  DrawPart(&vis, vis.h1, vis.v1, vis.h2, y);
+  if (dx) {
+    x = colX[FrozenC()] + orgX + 1;
+    if (dx < 0) x -= dx;
+    for (i = FrozenC(); i < NCOLS; i++) if (colX[i] < x - 1 && colX[i + 1] + 1 > x) { x = colX[i + 1] + 1; break; }
+    DrawPart(&vis, vis.h1, y, x, vis.v2);
+  }
+  Drawn(&vis);
+}
+
+/* After ScrollKeep: draw the uncovered edge and the bar. */
+static void ScrollEdge(void) {
+  Rect vis;
+  if (!keptX && !keptY) { RedrawAll(); return; }
+  StartDrawing(docWindow);
+  GetPortRect(&vis);
+  Layout();
+  orgX = vis.h1; orgY = vis.v1;
+  if (keptX) DrawPart(&vis, vis.h1, vis.v1, vis.h2, vis.v1 + TOP_Y);    /* the ruler does not move with the pixels */
+  else { Rect bar; curFont = -1; UseFont(0, 0); DrawBar(&vis); SetRect(&bar, vis.h1, vis.v1, vis.h2, vis.v1 + BAR_H); ValidRect(&bar); }
+  if (keptY > 0) DrawPart(&vis, vis.h1, vis.v2 - keptY, vis.h2, vis.v2);
+  if (keptY < 0) DrawPart(&vis, vis.h1, rowY[FrozenR()] + orgY + 1, vis.h2, rowY[FrozenR()] + orgY + 1 - keptY);
+  if (keptX > 0) DrawPart(&vis, vis.h2 - keptX, vis.v1 + TOP_Y, vis.h2, vis.v2);
+  if (keptX < 0) DrawPart(&vis, colX[FrozenC()] + orgX + 1, vis.v1 + TOP_Y, colX[FrozenC()] + orgX + 1 - keptX, vis.v2);
+  Drawn(&vis);
+  InvertSelection();
 }
 
 static void SelHide(void) { if (docWindow && selShown) { StartDrawing(docWindow); InvertSelection(); } }
@@ -626,7 +770,7 @@ static void EnsureSelVisible(void) {
   if ((int)selR >= FrozenR()) { if (b.v1 - rowY[FrozenR()] < vis.v1) ny = b.v1 - rowY[FrozenR()]; else if (b.v2 > vis.v2) ny = b.v2 - (vis.v2 - vis.v1); }
   if (nx < 0) nx = 0;
   if (ny < 0) ny = 0;
-  if (nx != vis.h1 || ny != vis.v1) ScrollTo(nx, ny);
+  if (nx != vis.h1 || ny != vis.v1) { if (scrolling) ScrollKeep(nx, ny); else ScrollTo(nx, ny); }
 }
 
 /* Check marks of Table > Header Row .. Banded Columns follow the table under the cursor. */
@@ -650,10 +794,12 @@ static void Select(gx_u32 r, gx_u16 c, int extend) {
   selR = r; selC = c;
   if (!extend) { ancR = r; ancC = c; }
   StartDrawing(docWindow);
-  EnsureSelVisible();
+  scrolling = 1; EnsureSelVisible(); scrolling = 0;
   TableChecks();
   GetPortRect(&vis);
-  if (cancelled || vis.h1 != x || vis.v1 != y) RedrawAll(); else ShowSelection();
+  if (cancelled) { RedrawAll(); return; }
+  if (vis.h1 != x || vis.v1 != y) ScrollEdge();
+  else ShowSelection();
 }
 
 static void SelectCell(gx_u32 r, gx_u16 c) { Select(r, c, 0); }
@@ -3052,7 +3198,7 @@ int main(void) {
       Rect vis;
       StartDrawing(docWindow);
       GetPortRect(&vis);
-      if (vis.h1 != drawnX || vis.v1 != drawnY) RedrawAll();
+      if (vis.h1 != drawnX || vis.v1 != drawnY) ScrollPaint();
     }
   } while (!done);
   SavePrefs();
