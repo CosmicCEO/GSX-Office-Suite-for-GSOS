@@ -42,7 +42,7 @@ Write, Grids and Slides have a panel under the menu bar with a style or layout l
 - Grids header and footer text is stored, not printed. `TRANSPOSE` does not spill. `INDIRECT` does not read the R1C1 form.
 - Slides has no pictures or emoji. Hyperlinks are shown, not opened. Table cells take character formatting but not paragraph formatting.
 - The apps are large (GSX-Write is about 550 KB), so the release volume is 2 MB. Copy the apps to a hard disk.
-- Memory: all four apps start and take input with the emulator's expansion memory set to 1 MB (ROM 03); less was not tried for 0.7, and large documents were not tried. 2 MB or more recommended.
+- Memory: all four apps start and take input with the emulator's expansion memory set to 1 MB (ROM 03); less was not tried, and large documents were not tried. 2 MB or more recommended.
 - Formulas can be nested 16 deep.
 - Speed: much faster than 0.7; times are in [`docs/release-notes-0.8.md`](docs/release-notes-0.8.md) and [`docs/release-notes-0.8.1.md`](docs/release-notes-0.8.1.md). Some actions on large documents still take tens of seconds.
 - The bridge does not carry all formatting; what it drops is listed in a loss report.
@@ -52,8 +52,8 @@ Write, Grids and Slides have a panel under the menu bar with a style or layout l
 | Piece | Where | Check |
 |---|---|---|
 | Portable C core: container, text engine, layout, tables, formulas, deck | `core/` | `make check`: host suites under ASan/UBSan with random and mutated-input fuzzing |
-| The same core on the device (ORCA/C 2.3.0 B1) | `ondevice/`, `tools/mkorca_src.py` | In the emulator: smoke 37, Word 572, Grid 2124, Deck 311, Layout 2385, Section 115 checks, 0 failed |
-| Apps | `platform/` | Release volume boots and starts each app from the start screen; many new 0.7 features driven by script in the emulator; [`docs/0.7-scope.md`](docs/0.7-scope.md) says which. Not every menu item has been driven |
+| The same core on the device (ORCA/C 2.3.0 B1) | `ondevice/`, `tools/mkorca_src.py` | In the emulator: smoke 37, Word 31749, Grid 2570, Deck 328, Layout 5264, Section 115 checks, 0 failed |
+| Apps | `platform/` | Release volume boots and starts each app from the start screen; screen checks of typing, scrolling, menus and the panel (`tools/screens.py`). Not every menu item has been driven |
 | Bridge | `bridge/gsxbridge.py` (Python, standard library only), `tools/gsxconv.c` | `make check-host`; tests that need missing Python packages are skipped |
 | Optional Rust bridge on the Craft libraries | `bridge-rs/` | `tests/test_craft_bridge.py` (see `bridge-rs/README.md`) |
 | ProDOS image builder | `tools/mkprodos.py` | Round-trip tests; images mount in GS/OS in the emulator |
@@ -71,7 +71,7 @@ On-device builds need a complete ORCA/C install (see `ondevice/README.md`); `too
 
 | Module | In | Out |
 |---|---|---|
-| **Word** | Styled text, paragraph and character styles, tables, headers and footers, footnotes, Print Manager output | Charts, equations, floating layout and text wrap, track changes |
+| **Word** | Styled text, paragraph and character styles, tables, headers and footers, footnotes | Printing (1.0), charts, equations, floating layout and text wrap, track changes |
 | **Spreadsheet** | Grid, number formats, a core function set on SANE, sorting, tables shared with Word | Charts, pivots, macros |
 | **Slides** | Masters and layouts, text and image placeholders, a few shapes, **transitions only**, full-screen show | Animations, SmartArt, audio and video |
 
@@ -91,8 +91,8 @@ On-device builds need a complete ORCA/C install (see `ondevice/README.md`); `too
   (maps down gracefully, preserves the rest)
 ```
 
-1. **Portable C core:** document model, text engine, calc engine, undo, command table, and a display-list layout. It is built for a 16-bit target but also compiles on a modern host for unit tests, fuzzing and round-trip tests.
-2. **Thin Toolbox UI layer:** menus, windows and dialogs using QuickDraw II, the stock fonts and the Print Manager.
+1. **Portable C core:** document model, text engine, calc engine, undo and layout. It is built for a 16-bit target but also compiles on a modern host for unit tests, fuzzing and round-trip tests.
+2. **Thin Toolbox UI layer:** menus, windows and dialogs using QuickDraw II and the stock fonts. Printing through the Print Manager is planned for 1.0.
 3. **GSX interchange format:** one small chunked file format for all three apps (see below).
 4. **Host-side bridge:** converts `.docx`, `.xlsx`, `.pptx`, RTF, ODT and CSV to and from GSX.
 
@@ -101,9 +101,8 @@ On-device builds need a complete ORCA/C install (see `ondevice/README.md`); `too
 - A **story** is a run of text with paragraph and character formatting. Word bodies, table cells, footnotes, headers and footers, and slide text boxes are all stories, so there is a single text engine.
 - **Tables** share one grid structure between Word and the spreadsheet, so moving data between them is cheap.
 - **Boxes** (positioned rectangles) exist only for slide placeholders, shapes and images.
-- **Every action is a registered command** (menus, shortcuts, undo, scripting), so features are not tied to UI code.
 - **Undo is snapshot-based** with shared blocks, which fits handle-based memory in small RAM.
-- **Layout produces a display list** that the renderer paints. It is cached per page and updated incrementally so a 2.8 MHz machine stays responsive.
+- **Layout is separate from drawing** and updated incrementally, so a 2.8 MHz machine stays responsive.
 
 ### Hardware limits the design respects
 
@@ -121,27 +120,17 @@ GSX is a little-endian, byte-aligned, chunked format kept entirely in the data f
 
 Full details are in [`docs/gsx-interchange-spec.md`](docs/gsx-interchange-spec.md).
 
-## Host-side bridge and prior art
+## Host-side bridge
 
 The bridge maps each modern document model to GSX and back, degrading gracefully: fonts map to the nearest installed bitmap font, colors quantize to the IIgs palette, floating images become inline, and charts or SmartArt become placeholder boxes with the original preserved for export.
 
-The open-source **Craft apps** by ArtCraft ([WordCraft](https://github.com/storytold/wordcraft), [GridCraft](https://github.com/storytold/gridcraft), [DeckCraft](https://github.com/storytold/deckcraft), with shared crates in [craft-libs](https://github.com/storytold/craft-libs)) are written in Rust under MIT or Apache-2.0 and already read and write `.docx`, `.xlsx`, `.pptx`, RTF, ODT and more. The plan is to reuse them as the **host-side conversion layer**, and to borrow their design ideas (strict layering, a command registry, snapshot undo, display lists, preserving unknown content, an explicit feature catalog). Their code does not run on a 65816: Rust has no usable target for it, and their models are far larger than this machine can hold. Reuse on the device is limited to behavior specifications and test cases (for example spreadsheet function semantics and number formats).
-
-**Pin and re-survey.** The Craft projects change quickly (hundreds to thousands of commits a week) and their models keep getting richer. The bridge is built against a **pinned revision** of the shared craft-libs crates (`wordmodel`, `docx`, `xlsx`, `pptx`, `odf`, `rtf`, `csv`, `codepage`) rather than app internals, is re-surveyed at each pin bump, and keeps its mapping layer thin and driven by fixture documents. Prefer calling the library crates directly over shelling out to the command-line converters, whose arguments have changed upstream.
+The optional Rust bridge in [`bridge-rs/`](bridge-rs/README.md) reads and writes `.docx`, `.xlsx` and `.pptx` with the shared [craft-libs](https://github.com/storytold/craft-libs) crates from the open-source Craft apps (MIT or Apache-2.0), at a pinned revision. Their code does not run on a 65816.
 
 Clean-room note: no code or assets from AppleWorks GS or other proprietary products are used or copied.
 
-## UI mockup
-
-The design reference for the look (640 mode, menus and Apple-key shortcuts). These are static HTML pictures from `docs/mockup/`, not screenshots; decisions are in [`docs/ui-decisions.md`](docs/ui-decisions.md).
-
-| Word (Style menu) | Grid (Number Format) | Slides (Transition) |
-|---|---|---|
-| ![Word mockup](docs/mockup/word.png) | ![Grid mockup](docs/mockup/grid.png) | ![Slides mockup](docs/mockup/slides.png) |
-
 ## Plan
 
-[`docs/feature-plan.md`](docs/feature-plan.md) has the releases and what moved out of each; [`docs/feature-matrix.csv`](docs/feature-matrix.csv) lists every feature. Next are the open [issues](https://github.com/CosmicCEO/GSX-Office-Suite-for-GSOS/issues) found in 0.8.
+[`docs/feature-plan.md`](docs/feature-plan.md) has the releases and what moved out of each; [`docs/feature-matrix.csv`](docs/feature-matrix.csv) lists every feature. Open [issues](https://github.com/CosmicCEO/GSX-Office-Suite-for-GSOS/issues) are tracked on GitHub.
 
 ## License
 
