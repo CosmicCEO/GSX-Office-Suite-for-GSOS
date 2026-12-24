@@ -313,11 +313,13 @@ static int layout_range(const gx_common *c, const gx_wdoc *d, const gx_story *s,
   return (int)rc;
 }
 
+/* pary and parline have room for a multiple of 64 paragraphs, so that a Return seldom has to move them */
+#define PARS_ROOM(n) (((gx_u32)(n) + 64u) & ~63UL)
 static int layout_impl(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx_u16 width, gx_u16 page_h, gx_measure_fn m, void *ctx, gx_layout *out, int depth) {
   int rc;
   memset(out, 0, sizeof *out);
-  out->pary = (gx_u32 *)gx_alloc((s->npars ? s->npars : 1u) * (gx_u32)sizeof(gx_u32));
-  out->parline = (gx_u32 *)gx_alloc((s->npars ? s->npars : 1u) * (gx_u32)sizeof(gx_u32));
+  out->pary = (gx_u32 *)gx_alloc(PARS_ROOM(s->npars) * (gx_u32)sizeof(gx_u32));
+  out->parline = (gx_u32 *)gx_alloc(PARS_ROOM(s->npars) * (gx_u32)sizeof(gx_u32));
   if (!out->pary || !out->parline) { gx_layout_free(out); return GX_E_NOMEM; }
   out->npar = s->npars;
   rc = layout_range(c, d, s, width, page_h, m, ctx, out, depth, 0, s->npars, 0, out->pary, out->parline, NULL);
@@ -385,7 +387,7 @@ int gx_layout_update(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx
   /* all memory before the first change */
   rc = GX_E_NOMEM;
   if (nl > l->cap) { gx_u32 cap = nl + 32; if (!grow((void **)&l->lines, cap, (gx_u32)sizeof(gx_line))) goto done; l->cap = cap; }
-  if (dpar > 0 && (!grow((void **)&l->pary, np, (gx_u32)sizeof(gx_u32)) || !grow((void **)&l->parline, np, (gx_u32)sizeof(gx_u32)))) goto done;
+  if (PARS_ROOM(np) > PARS_ROOM(l->npar) && (!grow((void **)&l->pary, PARS_ROOM(np), (gx_u32)sizeof(gx_u32)) || !grow((void **)&l->parline, PARS_ROOM(np), (gx_u32)sizeof(gx_u32)))) goto done;
   rc = GX_OK;
   if (same) {
     gx_line *q = paged->lines + h; const gx_line *a = l->lines + h, *b = mid.lines;
