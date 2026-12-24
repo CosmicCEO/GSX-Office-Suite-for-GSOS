@@ -88,12 +88,41 @@ static void test_undo_join(void) {        /* typing with a pending style is one 
   CHECK_EQ(gx_story_redo(s), 0); CHECK_EQ(s->tlen, n0 + 2); CHECK_EQ(gx_story_check(s), 0);
   gx_wdoc_free(d);
 }
+static void test_undo_bounds(void) {      /* only what changed, also for formatting, which records the whole story */
+  gx_story *s = gx_story_new(1, 0); gx_u8 bold = GF_BOLD;
+  gx_story_insert(s, 0, "one\rtwo three\rfour", 18);
+  gx_story_insert(s, 8, "X", 1);
+  CHECK_EQ(gx_story_undo(s), 0); CHECK_EQ(s->chg_head, 8); CHECK_EQ(s->chg_head + s->chg_tail, s->tlen);
+  gx_story_format(s, 8, 5, GP_FACE, &bold, 1);
+  CHECK_EQ(gx_story_undo(s), 0); CHECK_EQ(s->chg_head, 8); CHECK_EQ(s->chg_tail, 6);        /* one run again, the bold bytes only */
+  gx_story_par_prop(s, 8, GP_ALIGN, &bold, 1);
+  CHECK_EQ(gx_story_undo(s), 0); CHECK_EQ(s->chg_head, 4); CHECK_EQ(s->chg_tail, 5);        /* its paragraph */
+  gx_story_free(s);
+}
 static void shot(const gx_story *s, gx_wbuf *w) {
   int err; gx_node *n = gx_story_to_node(s, &err), *list = NULL;
   gx_wb_init(w); CHECK(n != NULL); gx_node_append(&list, n); CHECK_EQ(gx_serialize(list, w), 0); gx_node_free_list(list);
 }
 static int is_shot(const gx_story *s, const gx_wbuf *w) {
   gx_wbuf now; int ok; shot(s, &now); ok = now.len == w->len && !memcmp(now.p, w->p, w->len); gx_wb_free(&now); return ok;
+}
+/* what one character looks like: itself, its run, its paragraph, its marker */
+static unsigned long look(const gx_story *s, gx_u32 off) {
+  gx_u32 st, i; unsigned long h = s->text[off]; const gx_props *p; gx_u32 k;
+  i = gx_story_run_index(s, off, &st); h = h * 31 + s->runs[i].style; p = &s->runs[i].props; for (k = 0; k < p->len; k++) h = h * 31 + p->p[k];
+  i = gx_story_par_index(s, off, &st); h = h * 31 + s->pars[i].style; p = &s->pars[i].props; for (k = 0; k < p->len; k++) h = h * 31 + p->p[k];
+  if (gx_is_marker(s->text[off])) { i = gx_story_marker_index(s, off); for (k = 0; k < s->marks[i].len; k++) h = h * 31 + s->marks[i].data[k]; }
+  return h;
+}
+static void step_bounds(gx_story *s, int redo) {
+  static unsigned long was[4096]; gx_u32 n = s->tlen, i, h, t;
+  if (n > 4096) { CHECK(0); return; }
+  for (i = 0; i < n; i++) was[i] = look(s, i);
+  if (redo ? gx_story_redo(s) : gx_story_undo(s)) { CHECK(0); return; }
+  h = s->chg_head; t = s->chg_tail;
+  if (h > n || h > s->tlen || t > n || t > s->tlen) { CHECK(0); return; }
+  for (i = 0; i < h && i < n && i < s->tlen; i++) if (look(s, i) != was[i]) { CHECK(0); break; }
+  for (i = 0; i < t && i < n && i < s->tlen; i++) if (look(s, s->tlen - 1 - i) != was[n - 1 - i]) { CHECK(0); break; }
 }
 /* every kind of edit, some joined into one step: undo and redo must give back exactly each state */
 static void test_undo_exact(void) {
@@ -130,9 +159,9 @@ static void test_undo_exact(void) {
       CHECK_EQ(s->nundo, n);
     }
     shot(s, &was[n]);
-    for (i = n - 1; i >= 0; i--) { CHECK_EQ(gx_story_undo(s), 0); CHECK(is_shot(s, &was[i])); }
+    for (i = n - 1; i >= 0; i--) { step_bounds(s, 0); CHECK(is_shot(s, &was[i])); }
     CHECK(gx_story_undo(s) != 0);
-    for (i = 1; i <= n; i++) { CHECK_EQ(gx_story_redo(s), 0); CHECK(is_shot(s, &was[i])); }
+    for (i = 1; i <= n; i++) { step_bounds(s, 1); CHECK(is_shot(s, &was[i])); }
     for (i = n - 1; i >= 0; i--) { CHECK_EQ(gx_story_undo(s), 0); CHECK(is_shot(s, &was[i])); }
     for (i = 0; i <= n; i++) gx_wb_free(&was[i]);
   }
@@ -448,5 +477,9 @@ static void test_review_08(void) {
   gx_story_set_utf8(s, "two", 3); CHECK(s->extras != NULL);              /* unknown chunks outlive a replace */
   gx_story_undo(s); CHECK(s->extras != NULL);
   gx_story_free(s);
+  s = gx_story_new(1, 0);
+  s->extras = gx_node_new("ZZZZ", 0);
+  gx_story_set_utf8(s, "two", 3); CHECK(s->extras != NULL);              /* and without any history (issue 8) */
+  gx_story_free(s);
 }
-int main(void) { RUN(test_review_08); RUN(test_tabs_margin_zoom); RUN(test_write_072); RUN(test_styles_templates); RUN(test_table_tools); RUN(test_cell_shading_and_notes); RUN(test_change_case); RUN(test_table_edit); RUN(test_lists_and_counts); RUN(test_container); RUN(test_worked_example); RUN(test_edit); RUN(test_undo_join); RUN(test_undo_exact); RUN(test_find); RUN(test_justify_slack); RUN(test_serialize_story); RUN(test_utf8); RUN(test_tables_and_text); RUN(test_layout); DONE(); }
+int main(void) { RUN(test_review_08); RUN(test_tabs_margin_zoom); RUN(test_write_072); RUN(test_styles_templates); RUN(test_table_tools); RUN(test_cell_shading_and_notes); RUN(test_change_case); RUN(test_table_edit); RUN(test_lists_and_counts); RUN(test_container); RUN(test_worked_example); RUN(test_edit); RUN(test_undo_join); RUN(test_undo_exact); RUN(test_undo_bounds); RUN(test_find); RUN(test_justify_slack); RUN(test_serialize_story); RUN(test_utf8); RUN(test_tables_and_text); RUN(test_layout); DONE(); }

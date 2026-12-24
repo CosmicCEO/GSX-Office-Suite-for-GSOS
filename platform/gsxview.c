@@ -1231,26 +1231,35 @@ static void TypeKey(int c, unsigned mods) {
     if (gx_story_insert(ES(), at, more, (gx_u32)n) == GX_OK) { caret = anchor = at + n; typing = 1; RedrawAfterEdit(at, n); typing = 0; } }
 }
 
-static void DoUndo(void) {
-  if (!Editable()) return;
-  CaretOff();
-  if ((!cellStory && gx_page_undo(doc, &pageUndo, 0)) || gx_story_undo(ES()) == GX_OK) {
-    oldN = 0; if (oldLines) { free(oldLines); oldLines = NULL; }
-    anchor = caret;
-    RefreshAll();                       /* whole text changed: relayout and repaint */
-    StartDrawing(docWindow); CaretOn();
-  }
+/* After a story undo or redo: lay out only the paragraphs it changed (a whole layout takes most of a minute on a
+ * long document), then repaint. was is the story's length before. */
+static void RefreshUndone(gx_u32 was) {
+  const gx_story *s = ES();
+  dirty = 1;
+  InvalFace();
+  StartDrawing(docWindow);
+  if (cellStory) {                      /* a header or footer leaves the body's lines alone */
+    if (cellTab) { const gx_line *t = TableLine(cellTab); if (t) LayoutAfterEdit(t->start, 0); else LayoutDocument(); }
+  } else if (haveGal && glay.nsect == 1 && gx_sect_count(doc) == 1) {
+    notesH = -1;
+    if (gx_layout_splice(&doc->c, doc, s, 0, Measure, NULL, &glay, s->chg_head,
+                         s->tlen - s->chg_head - s->chg_tail, (long)s->tlen - (long)was)) LayoutDocument();
+    else FinishLayout();
+  } else LayoutDocument();              /* sections set the width of everything below them */
+  if (caret > CaretMax()) caret = CaretMax();
+  anchor = caret;
+  StartDrawing(docWindow);
+  DrawContents();
 }
 
-static void DoRedo(void) {
+static void DoUndoRedo(int redo) {
+  gx_u32 was;
   if (!Editable()) return;
-  CaretOff();
-  if ((!cellStory && gx_page_undo(doc, &pageUndo, 1)) || gx_story_redo(ES()) == GX_OK) {
-    oldN = 0; if (oldLines) { free(oldLines); oldLines = NULL; }
-    anchor = caret;
-    RefreshAll();                       /* whole text changed: relayout and repaint */
-    StartDrawing(docWindow); CaretOn();
-  }
+  /* no CaretOff: the repaint erases it, and un-inverting a long selection takes seconds */
+  oldN = 0; if (oldLines) { free(oldLines); oldLines = NULL; }
+  if (!cellStory && gx_page_undo(doc, &pageUndo, redo)) { anchor = caret; RefreshAll(); }
+  else { was = ES()->tlen; if ((redo ? gx_story_redo(ES()) : gx_story_undo(ES())) != GX_OK) return; RefreshUndone(was); }
+  StartDrawing(docWindow); CaretOn();
 }
 
 static int ClickCount(void) {            /* own multi-click detection: 1, 2, 3, then back to 1 */
@@ -3436,7 +3445,7 @@ static void HandleMenu(int item) {
     case 358:        DoColor(GP_BG, 0xF77); break;
     case file_Open:    if (ConfirmClose()) { LoadDocument(SAMPLE_PATH); ShowDocument(); } break;
     case file_OpenDlg: if (OpenWithDialog()) ShowDocument(); break;
-    case 265:        DoUndo(); break;          /* Edit > Undo (not a reserved system-edit id) */
+    case 265:        DoUndoRedo(0); break;          /* Edit > Undo (not a reserved system-edit id) */
     case 251:        DoCut(); break;
     case 252:        DoCopy(); break;
     case 253:        DoPaste(); break;
@@ -3502,7 +3511,7 @@ static void HandleMenu(int item) {
     case 325:        DoStyle("Emphasis"); break;
     case file_Close: if (ConfirmClose()) CloseDocWindow(); break;
     case file_Quit:  if (ConfirmClose()) done = 1; break;
-    case 264:        DoRedo(); break;
+    case 264:        DoUndoRedo(1); break;
     case apple_About:
       SetDocText("GSX-Write 0.8.1 - part of the GSX Office Suite (MIT).", 1);
       OpenDocWindow();
