@@ -147,29 +147,37 @@ static int capture(gx_story *s, gx_ustep *u) {
   }
   return GX_OK;
 }
-/* Put u's middles into s and the ones they replace into u, so that u then takes the change back. */
-static int swap_step(gx_story *s, gx_ustep *u) {
-  void *old[4]; int k;
-  for (k = 0; k < 4; k++) {             /* all memory first, so that a failure changes nothing */
-    void **p; gx_u32 *n, *cap, m, total; gx_span *a = &u->a[k];
-    story_arrays(s, &p, &n, &cap, k); m = *n - a->pre - a->suf; total = a->pre + a->n + a->suf;
-    old[k] = NULL;
-    if (total > *cap) { void *np = gx_realloc(*p, total * ELEM[k]); if (!np) goto nomem; *p = np; *cap = total; }
-    if (m) { old[k] = gx_alloc(m * ELEM[k]); if (!old[k]) goto nomem; }
+/* All the memory for one undo step (u and the records joined to it) before anything changes: a failure part way
+ * through would leave the text half undone. */
+static int reserve(gx_story *s, gx_ustep *u) {
+  gx_u32 n[4], most[4]; gx_ustep *q; void **p; gx_u32 *np, *cap; int k;
+  for (k = 0; k < 4; k++) { story_arrays(s, &p, &np, &cap, k); n[k] = most[k] = *np; }
+  for (q = u; q; q = q->joined ? q->next : NULL) for (k = 0; k < 4; k++) {
+    gx_span *a = &q->a[k]; gx_u32 m = n[k] - a->pre - a->suf;
+    if (m && !(a->spare = gx_alloc(m * ELEM[k]))) goto nomem;
+    n[k] = a->pre + a->n + a->suf; if (n[k] > most[k]) most[k] = n[k];
   }
   for (k = 0; k < 4; k++) {
-    void **p; gx_u32 *n, *cap, m; gx_span *a = &u->a[k]; gx_u8 *at;
-    story_arrays(s, &p, &n, &cap, k); m = *n - a->pre - a->suf; at = (gx_u8 *)*p + a->pre * ELEM[k];
-    if (m) memcpy(old[k], at, m * ELEM[k]);
-    if (m != a->n && a->suf) gx_move(at + a->n * ELEM[k], at + m * ELEM[k], a->suf * ELEM[k]);
-    if (a->n) memcpy(at, a->p, a->n * ELEM[k]);
-    *n = a->pre + a->n + a->suf;
-    gx_free(a->p); a->p = old[k]; a->n = m;
+    story_arrays(s, &p, &np, &cap, k);
+    if (most[k] > *cap) { void *bigger = gx_realloc(*p, most[k] * ELEM[k]); if (!bigger) goto nomem; *p = bigger; *cap = most[k]; }
   }
   return GX_OK;
 nomem:
-  while (k >= 0) gx_free(old[k--]);
+  for (q = u; q; q = q->joined ? q->next : NULL) for (k = 0; k < 4; k++) { gx_free(q->a[k].spare); q->a[k].spare = NULL; }
   return GX_E_NOMEM;
+}
+/* Put u's middles into s and the ones they replace into u, so that u then takes the change back. */
+static void swap_step(gx_story *s, gx_ustep *u) {
+  int k;
+  for (k = 0; k < 4; k++) {
+    void **p; gx_u32 *n, *cap, m; gx_span *a = &u->a[k]; gx_u8 *at;
+    story_arrays(s, &p, &n, &cap, k); m = *n - a->pre - a->suf; at = (gx_u8 *)*p + a->pre * ELEM[k];
+    if (m) memcpy(a->spare, at, m * ELEM[k]);
+    if (m != a->n && a->suf) gx_move(at + a->n * ELEM[k], at + m * ELEM[k], a->suf * ELEM[k]);
+    if (a->n) memcpy(at, a->p, a->n * ELEM[k]);
+    *n = a->pre + a->n + a->suf;
+    gx_free(a->p); a->p = a->spare; a->spare = NULL; a->n = m;
+  }
 }
 /* Record what an edit is about to change: f = pre, suf for text, paragraphs, runs, marks; NULL: everything. */
 static int begin_edit(gx_story *s, const gx_u32 *f) {
@@ -189,9 +197,10 @@ static int begin_edit(gx_story *s, const gx_u32 *f) {
 }
 static int step(gx_story *s, gx_ustep **from, gx_ustep **to) {
   int first = 1, prev = 0, more, rc;
+  if ((rc = reserve(s, *from))) return rc;
   do {
     gx_ustep *u = *from;
-    if ((rc = swap_step(s, u))) return rc;
+    swap_step(s, u);
     *from = u->next; more = u->joined && *from;
     u->joined = first ? 0 : prev; prev = more; first = 0;
     u->next = *to; *to = u;
@@ -542,7 +551,9 @@ int gx_story_set_utf8(gx_story *s, const char *utf8, gx_u32 n) {
   if (s->undo && (rc = begin_edit(s, NULL))) { gx_story_free(tmp); goto done; }   /* with a history, this is a step of it */
   if (!s->undo) { free_steps(&s->redo, &s->nredo); s->edits++; }
   {
-    gx_story keep = *s;
+    gx_story keep;
+    if (s->undo) { gx_node *x = s->extras; s->extras = tmp->extras; tmp->extras = x; }   /* unknown chunks stay: undo does not record them */
+    keep = *s;
     free_content(s);
     *s = *tmp; s->undo = keep.undo; s->redo = keep.redo; s->nundo = keep.nundo; s->nredo = keep.nredo; s->undo_on = keep.undo_on; s->edits = keep.edits;
     gx_free(tmp);

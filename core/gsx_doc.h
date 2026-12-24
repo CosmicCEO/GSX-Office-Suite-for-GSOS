@@ -43,7 +43,7 @@ typedef struct { gx_u8 *data; gx_u32 len; } gx_mark;          /* raw record incl
 #define GX_UNDO_MAX 32
 /* Undo keeps only what an edit changed: for text, paragraphs, runs and marks (in that order), the old middle
  * between pre unchanged items at the front and suf at the back. */
-typedef struct { void *p; gx_u32 n, pre, suf; } gx_span;
+typedef struct { void *p; gx_u32 n, pre, suf; void *spare; } gx_span;   /* spare: room reserved while undoing */
 typedef struct gx_ustep { struct gx_ustep *next; int joined; gx_span a[4]; } gx_ustep;   /* joined: one step with next */
 
 typedef struct gx_story {
@@ -257,7 +257,7 @@ void gx_eff_par(const gx_common *c, const gx_story *s, gx_u32 off, gx_eff *e);  
 void gx_eff_char(const gx_common *c, const gx_story *s, gx_u32 off, gx_eff *e);  /* char attrs at off, on top of paragraph */
 
 typedef struct { gx_u32 start, len; gx_u32 par; gx_s16 x; gx_u16 width; gx_u16 height; gx_u32 y; gx_u32 page; gx_u8 justify, brk; gx_u32 table_oid; gx_u16 slack; gx_u16 row, rep; } gx_line;   /* brk: the line ends in a page (2) or column (1) break; a table has one line per row; rep: height of header rows repeated above it */
-typedef struct { gx_line *lines; gx_u32 nlines, cap; gx_u32 npages; gx_u32 *pary, *parline, npar; } gx_layout;   /* pary/parline: per paragraph, y at its start and index of its first line */
+typedef struct { gx_line *lines; gx_u32 nlines, cap; gx_u32 npages; gx_u32 *pary, *parline, npar, nsect; } gx_layout;   /* pary/parline: per paragraph, y at its start and index of its first line */
 void gx_layout_free(gx_layout *l);
 /* Lay out a story into width (eighth-points). line.y is relative to the top of the line's page content area.
  * page_h = 0 means a single unbounded page. Tables (d may be NULL if none) are laid out as one block line per table.

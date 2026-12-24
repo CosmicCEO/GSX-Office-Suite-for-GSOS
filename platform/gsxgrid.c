@@ -682,7 +682,8 @@ static void Mark(void) {                       /* call before changing the docum
   gx_wbuf w;
   if (!grid) return;
   gx_wb_init(&w);
-  if (gx_grid_save(grid, &w) != 0 || w.err) { gx_wb_free(&w); SysBeep(); return; }
+  /* no record for this change: older cell records would then land on shifted cells, so drop them all */
+  if (gx_grid_save(grid, &w) != 0 || w.err) { gx_wb_free(&w); gx_hist_clear(&hist); SysBeep(); return; }
   gx_hist_mark(&hist, &w, Place());
 }
 
@@ -690,7 +691,7 @@ static void Mark(void) {                       /* call before changing the docum
 static void MarkCells(const gx_area *a) {
   gx_wbuf w;
   gx_wb_init(&w);
-  if (gx_cells_snap(grid, a, &w) != 0 || w.err) { gx_wb_free(&w); SysBeep(); return; }
+  if (gx_cells_snap(grid, a, &w) != 0 || w.err) { gx_wb_free(&w); gx_hist_clear(&hist); SysBeep(); return; }
   gx_hist_mark(&hist, &w, Place());
 }
 static void CursorAt(gx_u32 at) {
@@ -838,16 +839,17 @@ static void Commit(void) {
   }
   { static char why[80]; const char *p = strstr(v->rule, " ! ");       /* refused: put the old value back */
     strcpy(why, p ? p + 3 : "That value is not allowed here.");
-    refused = 1; SysBeep(); Notice(why); Undo(0); gx_hist_drop_top(&hist, 1); }     /* and nothing to redo */
+    refused = 1; SysBeep(); Notice(why); Undo(0); gx_hist_drop_top(&hist, 1);         /* and nothing to redo */
+    if (manualCalc) { gx_grid_recalc(grid); RedrawAll(); } }   /* the check calculated with the refused value */
 }
 
 static void BeginEdit(int fromCell) {
   if (editing) return;
+  SelHide();                         /* while the anchor still says what is highlighted */
   ancR = selR; ancC = selC;
   editing = 1; entryLen = 0; entry[0] = 0;
   if (fromCell) entryLen = EditText(selR, selC, entry, ENTRY_MAX);
   entryAt = entryLen;
-  SelHide();
   RefreshBar();                      /* the bar and the edit cell */
 }
 

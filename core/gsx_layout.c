@@ -322,6 +322,7 @@ static int layout_impl(const gx_common *c, const gx_wdoc *d, const gx_story *s, 
   out->parline = (gx_u32 *)gx_alloc(PARS_ROOM(s->npars) * (gx_u32)sizeof(gx_u32));
   if (!out->pary || !out->parline) { gx_layout_free(out); return GX_E_NOMEM; }
   out->npar = s->npars;
+  out->nsect = d && s == d->body ? gx_sect_count(d) : 0;
   rc = layout_range(c, d, s, width, page_h, m, ctx, out, depth, 0, s->npars, 0, out->pary, out->parline, NULL);
   if (rc) gx_layout_free(out);
   return rc;
@@ -362,6 +363,8 @@ int gx_layout_update(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx
   if (!l->pary || !l->parline || l->npar == 0 || l->nlines == 0 || np == 0 || s->tlen == 0)
     return update_full(c, d, s, width, m, ctx, l);
   dpar = (long)np - (long)l->npar;
+  /* A section break that came or went changes the width of paragraphs after the edit. Plain typing cannot do that. */
+  if (d && s == d->body && (delta != 1 || dpar) && gx_sect_count(d) != l->nsect) return update_full(c, d, s, width, m, ctx, l);
   if (eoff > s->tlen - 1) eoff = s->tlen - 1;
   last = eoff + (delta > 0 ? (gx_u32)delta : 0); if (last > s->tlen - 1) last = s->tlen - 1;
   pf = gx_story_par_index(s, eoff, NULL); pl = gx_story_par_index(s, last, NULL);

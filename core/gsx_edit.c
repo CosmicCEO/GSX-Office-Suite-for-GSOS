@@ -68,7 +68,7 @@ static void shift_rules(gx_rules *l, const Ed *d) {
 /* merged blocks, tables, validation areas, rules and names follow the cells */
 static void shift_areas(gx_grid *g, gx_sheet *sh, const Ed *d) {
   gx_u32 i, keep;
-  for (i = 0, keep = 0; i < sh->nmerges; i++) { gx_merge m = sh->merges[i]; if (adjust_rect(d, d->target, &m.r1, &m.c1, &m.r2, &m.c2)) sh->merges[keep++] = m; }
+  for (i = 0, keep = 0; i < sh->nmerges; i++) { gx_merge m = sh->merges[i]; if (adjust_rect(d, d->target, &m.r1, &m.c1, &m.r2, &m.c2) && (m.r1 != m.r2 || m.c1 != m.c2)) sh->merges[keep++] = m; }   /* one cell is not a merge: it would not load */
   sh->nmerges = keep;
   for (i = 0, keep = 0; i < sh->ntables; i++) { gx_tbl t = sh->tables[i]; if (adjust_rect(d, d->target, &t.r1, &t.c1, &t.r2, &t.c2)) sh->tables[keep++] = t; }
   sh->ntables = keep;

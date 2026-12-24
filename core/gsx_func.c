@@ -74,6 +74,7 @@ static int matches(gx_ectx *e, gx_val v, gx_val crit) {
   const char *s; int op = T_EQ, cmp; double want, have;
   if (v.t == V_ERR) return 0;
   crit = to_scalar(e, crit);
+  if (crit.t == V_ERR) return 0;
   if (crit.t == V_NUM) return (v.t == V_NUM && v.n == crit.n);
   if (crit.t == V_BOOL) return (v.t == V_BOOL && v.n == crit.n);
   if (crit.t == V_BLANK) return v.t == V_BLANK;

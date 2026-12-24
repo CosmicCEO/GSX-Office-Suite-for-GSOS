@@ -21,5 +21,9 @@
  "write-scroll-open": "dee8dafcc6b9ff79b69b0f382f314c53f4391ee15eb16c7e37ee2ddbd028fc0a",
  "write-scroll-returns": "a469b5fde7dce8d093bbf9c869bbe3a40c36a64377666ce16756c296e628bc18",
  "write-type-open": "dee8dafcc6b9ff79b69b0f382f314c53f4391ee15eb16c7e37ee2ddbd028fc0a",
- "write-type-typed": "5051f563633513ed791987c0df4da4bf0d4f49326f894708847c922358327106"
+ "write-type-typed": "5051f563633513ed791987c0df4da4bf0d4f49326f894708847c922358327106",
+ "write-zoom-back": "20cdf9d933e0de3acfb9ae57e4418fe3d28c4669daceb80f97bdc37fbb9aa3ba",
+ "write-zoom-open": "dee8dafcc6b9ff79b69b0f382f314c53f4391ee15eb16c7e37ee2ddbd028fc0a",
+ "write-zoom-typed": "5051f563633513ed791987c0df4da4bf0d4f49326f894708847c922358327106",
+ "write-zoom-zoomed": "20cdf9d933e0de3acfb9ae57e4418fe3d28c4669daceb80f97bdc37fbb9aa3ba"
 }

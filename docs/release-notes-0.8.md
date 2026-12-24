@@ -52,6 +52,8 @@ The optimiser makes the apps about a fifth smaller (from 1.55 MB to 1.26 MB when
 
 - Slides titles now use the Title style.
 - Choosing a menu command with no document open beeps instead of hanging the machine.
+- Fixed, found in code review of this release: an undo that runs short of memory now changes nothing instead of stopping half way (Write) or later hitting the wrong cell (Grids); a refused entry in manual calculation no longer leaves a wrong result; typing over a selection clears its highlight; removing a section break lays the text out again; unknown data from newer files survives a text replace; sideways slide transitions keep their colours. Write now has an 8 KB stack; it had little margin in 4 KB.
+- Fixed, present before 0.8: `COUNTIF` and related functions with an error value as the criterion crashed; deleting a row inside a two-cell merge saved a file that would not reopen.
 
 ## Still slow or not done
 

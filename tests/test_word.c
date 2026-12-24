@@ -440,4 +440,13 @@ static void test_tabs_margin_zoom(void) {
   gx_layout_zoom = 33; CHECK_EQ(gx_tab_advance(&d->c, b, 0, 184, fixed, NULL), 280 - 184);
   gx_layout_zoom = 100; gx_wdoc_free(d);
 }
-int main(void) { RUN(test_tabs_margin_zoom); RUN(test_write_072); RUN(test_styles_templates); RUN(test_table_tools); RUN(test_cell_shading_and_notes); RUN(test_change_case); RUN(test_table_edit); RUN(test_lists_and_counts); RUN(test_container); RUN(test_worked_example); RUN(test_edit); RUN(test_undo_join); RUN(test_undo_exact); RUN(test_find); RUN(test_justify_slack); RUN(test_serialize_story); RUN(test_utf8); RUN(test_tables_and_text); RUN(test_layout); DONE(); }
+static void test_review_08(void) {
+  gx_story *s = gx_story_new(1, 0);
+  gx_story_set_utf8(s, "one", 3);
+  gx_story_insert(s, 0, (const gx_u8 *)"a", 1);                          /* now there is a history */
+  s->extras = gx_node_new("ZZZZ", 0);
+  gx_story_set_utf8(s, "two", 3); CHECK(s->extras != NULL);              /* unknown chunks outlive a replace */
+  gx_story_undo(s); CHECK(s->extras != NULL);
+  gx_story_free(s);
+}
+int main(void) { RUN(test_review_08); RUN(test_tabs_margin_zoom); RUN(test_write_072); RUN(test_styles_templates); RUN(test_table_tools); RUN(test_cell_shading_and_notes); RUN(test_change_case); RUN(test_table_edit); RUN(test_lists_and_counts); RUN(test_container); RUN(test_worked_example); RUN(test_edit); RUN(test_undo_join); RUN(test_undo_exact); RUN(test_find); RUN(test_justify_slack); RUN(test_serialize_story); RUN(test_utf8); RUN(test_tables_and_text); RUN(test_layout); DONE(); }

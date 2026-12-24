@@ -5,6 +5,7 @@
  * Runs under the headless emulator (tools/gsx_headless_ui.py); not part of `make check` (the host has no Toolbox).
  * Editing, selection, table cells, fonts and sizes, styles, undo/redo, Save/Save As, unsaved-changes prompt.
  */
+#pragma stacksize 8192       /* layout calls section and footnote code; 4 KB overflowed on a repaint */
 #include <orca.h>
 #include <stddef.h>
 #include <stdio.h>

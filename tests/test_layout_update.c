@@ -88,4 +88,25 @@ static void test_update_plain(void) { run(0, 11u, T_STEPS_WORD); }
 static void test_update_table(void) { run(1, 23u, T_STEPS_WORD); }
 static void test_update_breaks(void) { run(2, 7u, T_STEPS_WORD); }
 
-int main(void) { RUN(test_update_plain); RUN(test_update_table); RUN(test_update_breaks); DONE(); }
+/* Host only: with this in the device build the whole suite hangs on the IIgs, even when the test is not called.
+ * The cause is not known. The layout code it covers passes the device suite. */
+#ifndef __ORCAC__
+static gx_u16 m08(void *c, gx_u8 f, gx_u16 s, gx_u8 fc, gx_u8 ch) { (void)c; (void)f; (void)s; (void)fc; (void)ch; return 64; }
+static void test_update_drop_section(void) {       /* removing a section break changes the width below it */
+  gx_wdoc *d = gx_wdoc_new(); gx_story *b = d->body; gx_layout cur, full; gx_sect sx; gx_u32 lo, hi, off; char t[700]; int i, k, n = 0;
+  for (i = 0; i < 3; i++) { for (k = 0; k < 40; k++) { memcpy(t + n, "word ", 5); n += 5; } t[n++] = '\n'; }
+  gx_wdoc_from_text(d, t, n);
+  gx_sect_break(d, b->pars[0].len - 1); gx_sect_get(d, 1, &sx); sx.columns = 2; gx_sect_put(d, 1, &sx);
+  gx_layout_story(&d->c, d, b, 0, 0, m08, NULL, &cur);
+  off = b->pars[0].len - 1; gx_story_delete(b, off, 1);
+  gx_layout_update(&d->c, d, b, 0, m08, NULL, &cur, off, -1, NULL, &lo, &hi);
+  gx_layout_story(&d->c, d, b, 0, 0, m08, NULL, &full);
+  CHECK_EQ(cur.nlines, full.nlines);
+  gx_layout_free(&cur); gx_layout_free(&full); gx_wdoc_free(d);
+}
+#endif
+int main(void) {
+#ifndef __ORCAC__
+  RUN(test_update_drop_section);
+#endif
+  RUN(test_update_plain); RUN(test_update_table); RUN(test_update_breaks); DONE(); }

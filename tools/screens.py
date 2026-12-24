@@ -47,6 +47,8 @@ def apple(c): return lambda m: m.hotkey(c, apple=True)
 SCENARIOS = {
     "write-type": ("GSXWRITE", [("typed", keys("Hello\r"))]),
     "write-scroll": ("GSXWRITE", [("returns", keys("\r" * 12)), ("back", keys("\x7f" * 3 + "end"))]),
+    # A full relayout and repaint. It once overflowed the stack and left the window undrawn, with every suite passing.
+    "write-zoom": ("GSXWRITE", [("typed", keys("Hello\r")), ("zoomed", click((636, 65))), ("back", click((636, 65)))]),
     "write-nodoc": ("GSXWRITE", [("closed", apple("w")), ("menu", menu(310, 0)), ("new", apple("n"))]),
     "grids-type": ("GSXGRIDS", [("value", lambda m: (m.click(*cell("B", 3)), m.type("500\r"))),
                                 ("formula", lambda m: (m.click(*cell("C", 2)), m.type("=B2*2\r")))]),
