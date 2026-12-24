@@ -69,6 +69,10 @@ static gx_pages pages;
 static int hfPage = 0, hfFoot = 0;     /* header or footer being edited: cellStory set, cellTab NULL */
 static gx_u32 fieldPage = 1; static int fieldFmt = 0;     /* what a page number field shows now */
 static int haveLay = 0;
+static gx_u32 dirtyLo = 1, dirtyHi = 0;   /* lo <= hi: the last edit moved no line; these are the lines to repaint */
+static int notesH = -1; static int notesW = 0; static gx_u32 notesMarks = 0;   /* footnote height, -1 = work it out */
+/* The lines as they were before an edit, so that afterwards only what changed is repainted. */
+static gx_line *oldLines = NULL; static gx_u32 oldN = 0, oldPages = 0; static int snapWanted = 0;
 static int docH = 0;                   /* laid-out height in pixels */
 static gx_u32 caret = 0;               /* caret offset in the body story */
 static gx_u32 anchor = 0;               /* other end of the selection; equal to caret when nothing is selected */
@@ -182,21 +186,30 @@ static void Park(void) { if (docWindow) { StartDrawing(docWindow); SetOrigin(0, 
 static void ScrollTo(int x, int y) { Park(); SetContentOrigin(x, y, docWindow); StartDrawing(docWindow); }
 static void DataSize(void) { if (docWindow) { Park(); SetDataSize(DOCW, docH, docWindow); StartDrawing(docWindow); } }
 
+/* The layout about to be dropped is the "before" one an edit asked for: keep its lines instead of copying them. */
+static void TakeOldLines(void) {
+  if (!snapWanted || !haveLay || !lay.nlines) return;
+  oldLines = lay.lines; oldN = lay.nlines; lay.lines = NULL; snapWanted = 0;
+}
+
 /* Flow the lines into pages and tell the window the size. */
 static void FinishLayout(void) {
   gx_layout nl; gx_pages np; gx_u32 i; int w = 0, h;
   SetTextFace(0);
+  TakeOldLines();
   if (haveLay) { gx_layout_free(&lay); haveLay = 0; }
   gx_pages_free(&pages);
   if (gx_paginate(doc, &glay, PAGE_GAP * 8, &nl, &np) != 0) return;
   lay = nl; pages = np; haveLay = 1;
   for (i = 0; i < pages.n; i++) if ((int)(pages.p[i].w / 8) > w) w = (int)(pages.p[i].w / 8);
   w += 8;
-  h = (int)((pages.p[pages.n - 1].y + pages.p[pages.n - 1].h) / 8) + 4 + topPad + Notes(0, 0);
+  if (notesH < 0 || notesW != DOCW || notesMarks != doc->body->nmarks) { notesH = Notes(0, 0); notesW = DOCW; notesMarks = doc->body->nmarks; }
+  h = (int)((pages.p[pages.n - 1].y + pages.p[pages.n - 1].h) / 8) + 4 + topPad + notesH;
   if (h != docH || w != docW) { docH = h; docW = w; DataSize(); }
 }
 
 static void DropLayout(void) {
+  TakeOldLines();
   if (haveGal) { gx_layout_free(&glay); haveGal = 0; }
   if (haveLay) { gx_layout_free(&lay); haveLay = 0; }
   gx_pages_free(&pages);
@@ -205,6 +218,7 @@ static void DropLayout(void) {
 /* Lay the whole document out. Must be called with the window as the port. */
 static void LayoutDocument(void) {
   InvalFace();
+  notesH = -1; dirtyLo = 1; dirtyHi = 0;
   DropLayout();
   if (!doc) return;
   if (gx_layout_story(&doc->c, doc, doc->body, 0, 0, Measure, NULL, &glay) != 0) return;
@@ -214,11 +228,11 @@ static void LayoutDocument(void) {
 
 /* After inserting (delta > 0) or deleting (delta < 0) bytes at eoff: lay out only the paragraphs the edit touched. */
 static void LayoutAfterEdit(gx_u32 eoff, int delta) {
-  gx_layout nl;
   InvalFace();
-  if (haveGal && doc && gx_layout_update(&doc->c, doc, doc->body, 0, Measure, NULL, &glay, eoff, (long)delta, &nl) == 0) {
-    gx_layout_free(&glay); glay = nl;
-    FinishLayout();
+  dirtyLo = 1; dirtyHi = 0;
+  if (haveGal && doc && gx_layout_update(&doc->c, doc, doc->body, 0, Measure, NULL, &glay, eoff, (long)delta,
+                                         haveLay && doc->body->nmarks == notesMarks ? &lay : NULL, &dirtyLo, &dirtyHi) == 0) {
+    if (dirtyLo > dirtyHi) FinishLayout();      /* lines moved: the pages are made again */
   } else {
     LayoutDocument();
   }
@@ -631,9 +645,8 @@ static const gx_layout *Active(int *ox, int *oy) {
 }
 
 static int LineIn(const gx_layout *l, gx_u32 off) {     /* index of the text line holding off, or -1 */
-  gx_u32 i; int last = -1;
-  for (i = 0; i < l->nlines; i++) {
-    const gx_line *ln = &l->lines[i];
+  gx_u32 i; int last = -1; const gx_line *ln = l->lines;
+  for (i = 0; i < l->nlines; i++, ln++) {
     if (ln->table_oid) continue;
     last = (int)i;
     if (off >= ln->start && off < ln->start + ln->len) return (int)i;
@@ -768,16 +781,11 @@ static int EnsureCaretVisible(void) {          /* returns 1 if the window scroll
   return 1;
 }
 
-/* Before an edit: remember the line layout so that afterwards only the lines that changed are repainted. */
-static gx_line *oldLines = NULL; static gx_u32 oldN = 0, oldPages = 0;
 static int typing = 0;       /* the edit is typed text: repaint only the lines that changed */
 
 static void SnapLayout(void) {
   if (oldLines) { free(oldLines); oldLines = NULL; }
-  oldN = 0; oldPages = pages.n;
-  if (!haveLay || lay.nlines == 0) return;
-  oldLines = (gx_line *)malloc(lay.nlines * sizeof(gx_line));
-  if (oldLines) { memcpy(oldLines, lay.lines, lay.nlines * sizeof(gx_line)); oldN = lay.nlines; }
+  oldN = 0; oldPages = pages.n; snapWanted = 1;
 }
 
 /* Relayout, keep the caret in view, and repaint. eoff is where the edit happened, delta the change in length.
@@ -807,6 +815,16 @@ static int ChangedFrom(gx_u32 eoff) {
   if (i >= lay.nlines || i >= oldN) return 0;
   y = (int)(lay.lines[i].y / 8); oy = (int)(oldLines[i].y / 8);
   return (oy < y ? oy : y) + topPad;
+}
+
+static void RepaintLine(const gx_line *n, const Rect *vis) {
+  Rect band; band.v1 = (int)(n->y / 8) + topPad; band.v2 = band.v1 + (int)(n->height / 8) + 1;
+  if (band.v2 < vis->v1 || band.v1 > vis->v2) return;
+  band.h1 = 5; band.h2 = 3 + (int)(pages.p[n->page].w / 8);        /* leave the page's edges */
+  EraseRect(&band);
+  SetField(n->page);
+  DrawLine(n);
+  DrawPageBorder(n->page);                  /* the erased band crossed it */
 }
 
 static void RedrawAfterEdit(gx_u32 eoff, int delta) {
@@ -841,7 +859,13 @@ static void RedrawAfterEdit(gx_u32 eoff, int delta) {
   GetPortRect(&was);
   scrolled = Follow();
   StartDrawing(docWindow);
-  if (!scrolled && !big && oldLines && oldN == lay.nlines && doc->sect.columns <= 1 && gx_sect_count(doc) == 1) {
+  snapWanted = 0;
+  if (!scrolled && !big && doc->sect.columns <= 1 && gx_sect_count(doc) == 1 && delta != 0 && dirtyLo <= dirtyHi) {
+    full = 0;                                   /* the layout was patched: repaint the lines it names */
+    GetPortRect(&vis);
+    for (i = dirtyLo; i < dirtyHi; i++) RepaintLine(&lay.lines[i], &vis);
+    caretShown = 0; DrawRuler(); InvertCaret();
+  } else if (!scrolled && !big && oldLines && oldN == lay.nlines && doc->sect.columns <= 1 && gx_sect_count(doc) == 1) {
     full = 0;
     for (i = 0; i < lay.nlines; i++) {
       const gx_line *n = &lay.lines[i], *o = &oldLines[i];
@@ -855,15 +879,7 @@ static void RedrawAfterEdit(gx_u32 eoff, int delta) {
         gx_u32 expect = (o->start > eoff) ? (gx_u32)((long)o->start + delta) : o->start;
         int touches = (n->start <= eoff + 1 && eoff <= n->start + n->len + 1);
         int dirty = touches || n->start != expect || n->len != o->len || n->x != o->x || n->width != o->width;
-        if (dirty && !n->table_oid) {
-          Rect band; band.v1 = (int)(n->y / 8) + topPad; band.v2 = band.v1 + (int)(n->height / 8) + 1;
-          if (band.v2 < vis.v1 || band.v1 > vis.v2) continue;
-          band.h1 = 5; band.h2 = 3 + (int)(pages.p[n->page].w / 8);        /* leave the page's edges */
-          EraseRect(&band);
-          SetField(n->page);
-          DrawLine(n);
-          DrawPageBorder(n->page);                  /* the erased band crossed it */
-        }
+        if (dirty && !n->table_oid) RepaintLine(n, &vis);
       }
       caretShown = 0;
       DrawRuler();
@@ -872,6 +888,8 @@ static void RedrawAfterEdit(gx_u32 eoff, int delta) {
   }
   if (full) {
     int from = !big && delta != 0 ? ChangedFrom(eoff) : 0;
+    if (!big && delta != 0 && dirtyLo <= dirtyHi && dirtyLo < lay.nlines && doc->sect.columns <= 1 && gx_sect_count(doc) == 1)
+      from = (int)(lay.lines[dirtyLo].y / 8) + topPad;      /* patched in place: nothing above moved */
     if (scrolled) {                          /* the rows the scroll exposed have not been drawn either */
       GetPortRect(&vis);
       if (vis.h1 != was.h1 || vis.v1 < was.v1) from = 0;

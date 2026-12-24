@@ -10,7 +10,8 @@ static int same(const gx_layout *a, const gx_layout *b) {
   for (i = 0; i < a->nlines; i++) {
     const gx_line *x = &a->lines[i], *y = &b->lines[i];
     if (x->start != y->start || x->len != y->len || x->par != y->par || x->x != y->x || x->width != y->width || x->height != y->height
-        || x->y != y->y || x->page != y->page || x->justify != y->justify || x->table_oid != y->table_oid) return 0;
+        || x->y != y->y || x->page != y->page || x->justify != y->justify || x->table_oid != y->table_oid
+        || x->brk != y->brk || x->slack != y->slack || x->row != y->row || x->rep != y->rep) return 0;
   }
   for (i = 0; i < a->npar; i++) if (a->pary[i] != b->pary[i] || a->parline[i] != b->parline[i]) return 0;
   return 1;
@@ -22,12 +23,16 @@ static int in_table_par(const gx_story *s, gx_u32 off) {
   return s->pars[i].len == 2 && s->text[st] == GM_OBJECT;
 }
 static void run(int with_table, unsigned seed, int steps) {
-  gx_wdoc *d = gx_wdoc_new(); gx_story *b = d->body; gx_layout cur, nxt, full; int it, rc;
+  int breaks = with_table > 1;
+  gx_wdoc *d = gx_wdoc_new(); gx_story *b = d->body; gx_layout cur, full, paged, pfull; gx_pages pages; gx_u32 lo, hi, patched = 0; int it, rc;
   const char *txt = "The quick brown fox jumps over the lazy dog and keeps running far away from here\nSecond paragraph with some more words to wrap around the narrow width ok\nThird short\nFourth paragraph that is also fairly long so that it needs several lines of text\n";
   CHECK_EQ(gx_wdoc_from_text(d, txt, (gx_u32)strlen(txt)), 0);
+  if (breaks) { gx_u8 on = 1; gx_sect sx;
+    CHECK_EQ(gx_sect_break(d, 100), 0); gx_sect_get(d, 1, &sx); sx.columns = 2; sx.pageh = 2400; CHECK_EQ(gx_sect_put(d, 1, &sx), 0);
+    d->sect.pageh = 2000; d->sect.present = 1; CHECK_EQ(gx_story_par_prop(b, b->tlen - 2, GP_PAGE_BREAK_BEFORE, &on, 1), 0); }
   if (with_table) { gx_u32 off = 0, i, st; for (i = 0; i < 2; i++) { gx_story_par_index(b, 0, &st); off += b->pars[i].len; } CHECK(gx_wdoc_insert_table(d, off, 2, 2) != NULL); }
-  memset(&cur, 0, sizeof cur);
   CHECK_EQ(gx_layout_story(&d->c, d, b, 1600, 0, meas, NULL, &cur), 0);
+  CHECK_EQ(gx_paginate(d, &cur, 96, &paged, &pages), 0); gx_pages_free(&pages);
   for (it = 0; it < steps; it++) {
     gx_u32 maxc, off; long delta; int del;
     seed = seed * 1103515245u + 12345u;
@@ -43,25 +48,31 @@ static void run(int with_table, unsigned seed, int steps) {
     } else {
       gx_u8 buf[16]; gx_u32 n = 1 + (seed >> 20) % 12, k;           /* insert up to 12 bytes, some of them Returns */
       unsigned sd = seed;
-      for (k = 0; k < n; k++) { sd = sd * 1103515245u + 12345u; buf[k] = ((sd >> 16) % 9 == 0) ? 0x0D : (gx_u8)('a' + (sd >> 12) % 26); }
+      for (k = 0; k < n; k++) { sd = sd * 1103515245u + 12345u; buf[k] = ((sd >> 16) % 9 == 0) ? 0x0D : breaks && (sd >> 16) % 37 == 1 ? 0x0C : breaks && (sd >> 16) % 37 == 2 ? GM_COLBREAK : (gx_u8)('a' + (sd >> 12) % 26); }
       rc = gx_story_insert(b, off, buf, n); delta = (long)n;
     }
     CHECK_EQ(rc, 0);
-    memset(&nxt, 0, sizeof nxt); memset(&full, 0, sizeof full);
-    CHECK_EQ(gx_layout_update(&d->c, d, b, 1600, meas, NULL, &cur, off, delta, &nxt), 0);
+    /* cur and paged are updated in place; both must equal a layout and pagination made from scratch */
+    CHECK_EQ(gx_layout_update(&d->c, d, b, 1600, meas, NULL, &cur, off, delta, &paged, &lo, &hi), 0);
     CHECK_EQ(gx_layout_story(&d->c, d, b, 1600, 0, meas, NULL, &full), 0);
-    if (!same(&nxt, &full)) { CHECK(0); printf("  mismatch at step %d off %u delta %ld npars %u\n", it, off, delta, b->npars); gx_layout_free(&full); gx_layout_free(&nxt); break; }
+    CHECK_EQ(gx_paginate(d, &full, 96, &pfull, &pages), 0); gx_pages_free(&pages);
+    if (lo > hi) { gx_layout_free(&paged); CHECK_EQ(gx_paginate(d, &cur, 96, &paged, &pages), 0); gx_pages_free(&pages); }
+    else patched++;
+    if (!same(&cur, &full) || !same(&paged, &pfull)) { CHECK(0); printf("  mismatch at step %d off %u delta %ld npars %u %s\n", it, off, delta, b->npars, lo > hi ? "" : "(patched)"); gx_layout_free(&full); gx_layout_free(&pfull); break; }
     CHECK(1);
-    gx_layout_free(&full); gx_layout_free(&cur); cur = nxt;
+    gx_layout_free(&full); gx_layout_free(&pfull);
     if (b->tlen > 900) { /* keep the document bounded: remove from the front, then restart from a full layout */
       gx_u32 st; gx_story_par_index(b, 0, &st);
-      if (!in_table_par(b, 0) && b->npars > 6) { gx_story_delete(b, 0, b->pars[0].len); gx_layout_free(&cur); CHECK_EQ(gx_layout_story(&d->c, d, b, 1600, 0, meas, NULL, &cur), 0); }
+      if (!in_table_par(b, 0) && b->npars > 6) { gx_story_delete(b, 0, b->pars[0].len); gx_layout_free(&cur); CHECK_EQ(gx_layout_story(&d->c, d, b, 1600, 0, meas, NULL, &cur), 0);
+        gx_layout_free(&paged); CHECK_EQ(gx_paginate(d, &cur, 96, &paged, &pages), 0); gx_pages_free(&pages); }
     }
   }
-  gx_layout_free(&cur); gx_wdoc_free(d);
+  CHECK(patched > 0);
+  gx_layout_free(&cur); gx_layout_free(&paged); gx_wdoc_free(d);
 }
 
 static void test_update_plain(void) { run(0, 11u, T_STEPS_WORD); }
 static void test_update_table(void) { run(1, 23u, T_STEPS_WORD); }
+static void test_update_breaks(void) { run(2, 7u, T_STEPS_WORD); }
 
-int main(void) { RUN(test_update_plain); RUN(test_update_table); DONE(); }
+int main(void) { RUN(test_update_plain); RUN(test_update_table); RUN(test_update_breaks); DONE(); }
