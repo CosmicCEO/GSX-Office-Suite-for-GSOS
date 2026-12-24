@@ -41,7 +41,7 @@ The point of the large "out" and "preserved" columns: the Craft apps copy a whol
 | 0.7.x | Fixes and open questions | The items in [`0.7.x-open-issues.md`](0.7.x-open-issues.md) |
 | 0.8 | Feature freeze and polish | No new features. Bug fixes, look and About boxes, memory and speed pass (including screen drawing and text optimisation, such as the Grids full-window repaint), bridge coverage for everything marked preserved |
 | 0.9 | Beta | Pictures in Write and Slides from host-made SHR previews (stretch, if they fit), user guide, release candidates for the 1.0 print work |
-| **1.0** | Print and real hardware | **Printing** through the Print Manager for all three apps, page setup and print area (Grids), page layout. The same tests on a real IIgs with a real printer driver (the only gate that needs hardware) |
+| **1.0** | Print, floppies and real hardware | **3.5" floppy release** (800K disks; see decision 4). **Printing** through the Print Manager for all three apps, page setup and print area (Grids), page layout. The same tests on a real IIgs with a real printer driver (the only gate that needs hardware) |
 | 1.x (option) | Ribbon | One-row strip of clickable controls for common commands, showing current state. Not part of the 1.0 MVP. See [Ribbon option](#ribbon-option-1x) |
 | 1.x | Interoperability | Exchange files with other platforms from inside GSX: import and export `.txt`, `.csv`, `.docx`, `.xlsx` and `.pptx` on the IIgs, without the Mac converter. Order and size not yet designed; memory and speed not measured. Recorded 2026-12-23 |
 | 1.x (option) | User journeys | Help with what the user is trying to get done, beyond editing functions. See [User journeys](#user-journeys-option-1x). Not part of the 1.0 MVP. Recorded 2026-12-24 |
@@ -192,6 +192,7 @@ Reference: DeckCraft, 191 checklist features.
 1. **Printing** is a 1.0 deliverable, for all three apps. `docs/ui-decisions.md` (printing not in v1) is superseded.
 2. **Pictures** stay a stretch goal for 0.9, via host-converted SHR previews.
 3. **Spelling** is 1.5 or later.
+4. **3.5" floppies** are in 1.0 scope (2026-12-24): three 800K disks, two as a goal. At 0.8.1 the apps total 1.3 MB, so one disk does not fit. Write, the launcher and the samples fit on one disk; Grids and Slides together are about 18 KB too big for a second. Needed: the launcher asks for the right disk (today it only finds apps on its own), and load times from floppy are measured. Printing will add code. The disks do not include GS/OS.
 
 ## Open decisions
 
