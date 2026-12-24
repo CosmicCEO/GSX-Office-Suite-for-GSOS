@@ -161,7 +161,7 @@ static int swap_step(gx_story *s, gx_ustep *u) {
     void **p; gx_u32 *n, *cap, m; gx_span *a = &u->a[k]; gx_u8 *at;
     story_arrays(s, &p, &n, &cap, k); m = *n - a->pre - a->suf; at = (gx_u8 *)*p + a->pre * ELEM[k];
     if (m) memcpy(old[k], at, m * ELEM[k]);
-    if (m != a->n && a->suf) memmove(at + a->n * ELEM[k], at + m * ELEM[k], a->suf * ELEM[k]);
+    if (m != a->n && a->suf) gx_move(at + a->n * ELEM[k], at + m * ELEM[k], a->suf * ELEM[k]);
     if (a->n) memcpy(at, a->p, a->n * ELEM[k]);
     *n = a->pre + a->n + a->suf;
     gx_free(a->p); a->p = old[k]; a->n = m;
@@ -232,7 +232,7 @@ int gx_story_insert(gx_story *s, gx_u32 off, const void *textv, gx_u32 n) {
     f[0] = off; f[1] = s->tlen - off; f[2] = p; f[3] = s->npars - p - 1; f[4] = prev; f[5] = s->nruns - prev - 1; f[6] = s->nmarks; f[7] = 0;
     if ((rc = begin_edit(s, f))) return rc; }
   if ((rc = ensure_text(s, n))) return rc;
-  memmove(s->text + off + n, s->text + off, s->tlen - off); memcpy(s->text + off, t, n); s->tlen += n;
+  gx_move(s->text + off + n, s->text + off, s->tlen - off); memcpy(s->text + off, t, n); s->tlen += n;
   s->runs[prev].len += n;      /* extend the run to the left of off (or the first run at 0) */
   k = off - pstart;            /* p and pstart: paragraph lengths are still the old ones */
   if (!ncr) { s->pars[p].len += n; return GX_OK; }
@@ -272,7 +272,7 @@ int gx_story_insert_marker(gx_story *s, gx_u32 off, gx_u8 byte, const void *payl
   m.data = NULL; m.len = plen;
   if (plen) { m.data = (gx_u8 *)gx_alloc(plen); if (!m.data) return GX_E_NOMEM; memcpy(m.data, payload, plen); }
   memmove(&s->marks[mi + 1], &s->marks[mi], (s->nmarks - mi) * sizeof(gx_mark)); s->marks[mi] = m; s->nmarks++;
-  memmove(s->text + off + 1, s->text + off, s->tlen - off); s->text[off] = byte; s->tlen++;
+  gx_move(s->text + off + 1, s->text + off, s->tlen - off); s->text[off] = byte; s->tlen++;
   s->runs[r].len++; s->pars[p].len++;
   return GX_OK;
 }
@@ -306,7 +306,7 @@ int gx_story_delete(gx_story *s, gx_u32 off, gx_u32 n) {
     }
     for (i = s->nruns; i-- > 0;) if (!s->runs[i].len) run_remove(s, i);
   }
-  memmove(s->text + off, s->text + off + n, s->tlen - off - n); s->tlen -= n;
+  gx_move(s->text + off, s->text + off + n, s->tlen - off - n); s->tlen -= n;
   return GX_OK;
 }
 

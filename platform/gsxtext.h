@@ -11,9 +11,11 @@ static const Word famNum[6] = { 0, geneva, helvetica, times, courier, venice };
 
 static Word FamOf(gx_u8 font) {
   int i; const gx_common *cm = Common();
+  const char *n;
   if (!cm || font >= cm->nfonts) return 0;
-  for (i = 1; i < 6; i++) if (cm->fonts[font].name[0] == famName[i][0] && strcmp(cm->fonts[font].name, famName[i]) == 0) return famNum[i];
-  return 0;
+  n = cm->fonts[font].name;                     /* runs per character: one index, at most one strcmp */
+  switch (n[0]) { case 'G': i = 1; break; case 'H': i = 2; break; case 'T': i = 3; break; case 'C': i = 4; break; case 'V': i = 5; break; default: return 0; }
+  return strcmp(n, famName[i]) ? 0 : famNum[i];
 }
 
 /* The QuickDraw font is per window, so forget what is selected whenever drawing starts in a window. */

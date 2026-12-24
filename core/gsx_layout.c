@@ -260,43 +260,29 @@ static int layout_range(const gx_common *c, const gx_wdoc *d, const gx_story *s,
     }
     if (!first_on_page || y > 0) y += pe->space_before;
     while (i < pend) {
-      gx_u32 lstart = i, w = 0, lastbrk = 0, wbrk = 0, k, lend, maxsize = 0, lw = 0, forced = 0, pagebreak = 0;
+      gx_u32 lstart = i, w = 0, lastbrk = 0, wbrk = 0, k, lend, maxsize = 0, lw = 0, pagebreak = 0, lwbrk = 0, maxbrk = 0;
       gx_s32 avail; gx_u32 xoff, org; gx_line ln; gx_u32 rr = run, rrs = rs;
       xoff = line_indent(pe, firstline); org = xoff & ~7UL;
       avail = (gx_s32)width - (gx_s32)xoff - (pe->indent_r > 0 ? zoomed(pe->indent_r) : 0);
       if (avail < 16) avail = 16;
       lend = pend;
       const gx_run *rp = s->runs + rr; const gx_ovr *ov = L.ovr + (rr - r0); gx_u32 rend = rrs + rp->len;   /* walk pointers: indexing is a 32-bit multiply per character */
+      /* one pass: w is the width so far, lw without trailing spaces, maxsize the tallest; *brk are those at the last break point */
       for (k = lstart; k < pend; k++) {
-        gx_u8 ch = s->text[k]; gx_u16 cw;
+        gx_u8 ch = s->text[k]; gx_u16 cw, sz; int end;
         while (k >= rend && rr + 1 < s->nruns) { rrs = rend; rr++; rp++; ov++; rend += rp->len; }
         cw = ch == 0x09 && pe->tabn ? gx_tab_advance(c, s, k, org + w, m, ctx) : adv_at(&L, pe, ov, k, org + w);
-        if (ch == GM_CR) { lend = k + 1; forced = 1; break; }
-        if (ch == 0x0B || ch == GM_COLBREAK) { lend = k + 1; forced = 1; break; }
-        if (ch == 0x0C) { lend = k + 1; forced = 1; pagebreak = 1; break; }
-        if ((gx_s32)(w + cw) > avail && k > lstart && ch != ' ') {
-          if (lastbrk > lstart) { lend = lastbrk; w = wbrk; } else lend = k;
+        sz = ov->has_size ? ov->size : pe->size8;
+        end = ch == GM_CR || ch == 0x0B || ch == GM_COLBREAK || ch == 0x0C;
+        if (!end && (gx_s32)(w + cw) > avail && k > lstart && ch != ' ') {
+          if (lastbrk > lstart) { lend = lastbrk; w = wbrk; lw = lwbrk; maxsize = maxbrk; } else lend = k;
           break;
         }
+        if (sz > maxsize) maxsize = sz;
+        if (end) { lend = k + 1; pagebreak = ch == 0x0C; break; }
         w += cw;
-        if (ch == ' ' || ch == '-' || ch == GM_SOFTHYPHEN) { lastbrk = k + 1; wbrk = w; }
-      }
-      (void)forced;
-      /* content width without trailing spaces and the paragraph end */
-      lw = 0; maxsize = 0;
-      { gx_u32 q, tw = 0, rq = run, rqs = rs, widthsofar = 0; gx_u32 last_nonspace_w = 0;
-        const gx_run *qp = s->runs + rq; const gx_ovr *qv = L.ovr + (rq - r0); gx_u32 qend = rqs + qp->len;
-        for (q = lstart; q < lend; q++) {
-          gx_u8 ch = s->text[q]; gx_u16 cw; gx_u16 sz;
-          while (q >= qend && rq + 1 < s->nruns) { rqs = qend; rq++; qp++; qv++; qend += qp->len; }
-          cw = ch == 0x09 && pe->tabn ? gx_tab_advance(c, s, q, org + widthsofar, m, ctx) : adv_at(&L, pe, qv, q, org + widthsofar);
-          sz = qv->has_size ? qv->size : pe->size8;
-          if (sz > maxsize) maxsize = sz;
-          widthsofar += cw;
-          if (ch != ' ' && ch != GM_CR && ch != 0x0B && ch != 0x0C && ch != GM_COLBREAK) last_nonspace_w = widthsofar;
-          (void)tw;
-        }
-        lw = last_nonspace_w;
+        if (ch != ' ') lw = w;
+        if (ch == ' ' || ch == '-' || ch == GM_SOFTHYPHEN) { lastbrk = k + 1; wbrk = w; lwbrk = lw; maxbrk = maxsize; }
       }
       if (!maxsize) maxsize = pe->size8;
       {
@@ -415,7 +401,7 @@ int gx_layout_update(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx
     for (i = 0; i < ntail; i++, q++) q->start = (gx_u32)((long)q->start + delta);
     if (*lo > *hi) *lo = *hi = h;
   }
-  if (ntail && h + nmid != tl) memmove(l->lines + h + nmid, l->lines + tl, ntail * (gx_u32)sizeof(gx_line));
+  if (ntail && h + nmid != tl) gx_move(l->lines + h + nmid, l->lines + tl, ntail * (gx_u32)sizeof(gx_line));
   if (nmid) memcpy(l->lines + h, mid.lines, nmid * (gx_u32)sizeof(gx_line));
   if (ntail && (delta || dpar || dy)) {
     gx_line *q = l->lines + h + nmid;
@@ -424,7 +410,7 @@ int gx_layout_update(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx
   l->nlines = nl;
   if (has_tail) {
     gx_u32 n = np - pl - 1, shift = h + nmid - tl;         /* shift wraps when lines went; the sum does not */
-    if (dpar) { memmove(l->pary + pl + 1, l->pary + next_old, n * (gx_u32)sizeof(gx_u32)); memmove(l->parline + pl + 1, l->parline + next_old, n * (gx_u32)sizeof(gx_u32)); }
+    if (dpar) { gx_move(l->pary + pl + 1, l->pary + next_old, n * (gx_u32)sizeof(gx_u32)); gx_move(l->parline + pl + 1, l->parline + next_old, n * (gx_u32)sizeof(gx_u32)); }
     if (dy || shift) { gx_u32 *y = l->pary + pl + 1, *line = l->parline + pl + 1; for (k = 0; k < n; k++) { *y++ += (gx_u32)dy; *line++ += shift; } }
   }
   for (k = 0; k < mpar; k++) { l->pary[pf + k] = mpary[k]; l->parline[pf + k] = h + mparline[k]; }

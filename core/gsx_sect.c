@@ -187,7 +187,7 @@ int gx_paginate(const gx_wdoc *d, const gx_layout *g, gx_u32 gap, gx_layout *out
   out->pary = (gx_u32 *)gx_alloc((g->npar ? g->npar : 1u) * (gx_u32)sizeof(gx_u32));
   out->parline = (gx_u32 *)gx_alloc((g->npar ? g->npar : 1u) * (gx_u32)sizeof(gx_u32));
   if (!out->lines || !out->pary || !out->parline) { gx_layout_free(out); return GX_E_NOMEM; }
-  memcpy(out->lines, g->lines, n * (gx_u32)sizeof(gx_line));
+  gx_move(out->lines, g->lines, n * (gx_u32)sizeof(gx_line));
   memcpy(out->parline, g->parline, g->npar * (gx_u32)sizeof(gx_u32));
   out->nlines = out->cap = n; out->npar = g->npar;
   memset(&f, 0, sizeof f); f.pg = pg; f.gap = gap; f.s = d->sect;
