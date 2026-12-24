@@ -7,9 +7,34 @@
 #define PANEL_ITEM 710                  /* View > Button Panel */
 #define PANEL_TOP 13                    /* the line under the menu bar */
 #define PANEL_H 14
-#define PN_MAX 16
+#define PN_MAX 24
 
-typedef struct { const char *label; int id; int gap; } pn_item;    /* gap: space, or a rule, before this one */
+enum { PI_NONE, PI_LEFT, PI_CENTER, PI_RIGHT, PI_JUST, PI_DECMORE, PI_DECLESS, PI_SORT, PI_MERGE, PI_TABLE, PI_SHEET, PI_SLIDE,
+       PI_RECT, PI_ELLIPSE, PI_LINE, PI_FILL, PI_LINESTYLE };
+#define PN_DROP  1      /* shows a current value and opens a list; id is the drop-down's number, w its width */
+#define PN_RIGHT 2      /* this and every later button sit at the far right */
+
+/* 16 x 9, one string a row */
+static const char *const pn_art[16][9] = {
+  { "", "############", "", "########", "", "############", "", "########", "" },
+  { "", "############", "", "  ########", "", "############", "", "  ########", "" },
+  { "", "############", "", "    ########", "", "############", "", "    ########", "" },
+  { "", "############", "", "############", "", "############", "", "############", "" },
+  { "    #", "   ##", "  ############", "   ##", "    #", "", "      ###  ###", "      # #  # #", "  ##  ###  ###" },
+  { "           #", "           ##", "  ############", "           ##", "           #", "", "       ###", "       # #", "   ##  ###" },
+  { "  ##        #", " #  #       #", " ####       #", " #  #       #", "            #", " ####     #####", "   #       ###", "  #         #", " ####" },
+  { "################", "#      ##      #", "#  #   ##   #  #", "#   #  ##  #   #", "# #### ## #### #", "#   #  ##  #   #", "#  #   ##   #  #", "#      ##      #", "################" },
+  { "################", "#    #    #    #", "################", "#    #    #    #", "################", "#    #    #    #", "################", "", "" },
+  { "######", "#    #", "################", "#              #", "#      ##      #", "#    ######    #", "#      ##      #", "#              #", "################" },
+  { "################", "#              #", "#      ##      #", "#      ##      #", "#    ######    #", "#      ##      #", "#      ##      #", "#              #", "################" },
+  { "", "##############", "#            #", "#            #", "#            #", "#            #", "#            #", "##############", "" },
+  { "", "    ######", "  ##      ##", " #          #", " #          #", " #          #", "  ##      ##", "    ######", "" },
+  { "            ##", "          ##", "         #", "       ##", "     ##", "    #", "  ##", "##", "" },
+  { "", "############", "############", "############", "############", "############", "############", "############", "" },
+  { "", "##############", "##############", "##############", "", "", "##############", "", "" }
+};
+
+typedef struct { const char *label; int id; int gap; int icon; int flags; int w; } pn_item;    /* gap: space, or a rule, before this one */
 
 static GrafPortPtr pn_win = NULL, pn_popwin = NULL;
 static int pn_on = 1;
@@ -18,22 +43,101 @@ static int pn_nbtn, pn_nlist, pn_wide;
 static int pn_left[PN_MAX], pn_right[PN_MAX];
 static WmTaskRec pn_task;
 
+/* what the program tells the panel: is this button on, what a drop-down shows, and what it lists */
+static int (*pn_pressed)(int id) = NULL;
+static const char *(*pn_value)(int drop) = NULL;
+static int (*pn_fill)(int drop, pn_item *out) = NULL;
+static int pn_was[PN_MAX];              /* was the button drawn pressed */
+static char pn_shown[PN_MAX][24];       /* and what a drop-down was showing */
+static int pn_dirty = 1;
+
 static int pn_top(int plain) { return pn_on ? plain + PANEL_H : plain; }     /* where the document's content starts */
 
-static void pn_draw(void) {
-  int i, x = 4; Rect r;
-  SetRect(&r, 0, 0, 640, PANEL_H); EraseRect(&r);
-  for (i = 0; i < pn_nbtn; i++) {
-    const char *t = pn_btn[i].label; int w;
-    x += pn_btn[i].gap ? 8 : 2;
+static int pn_width(const pn_item *it) {
+  if (it->flags & PN_DROP) return it->w;
+  if (it->icon) return 22;
+  return CStringWidth((Pointer)it->label) + (it->label[1] ? 8 : 14);
+}
+
+static int pn_changed(int i) {
+  const pn_item *it = &pn_btn[i];
+  if (it->flags & PN_DROP) return pn_value && strncmp(pn_value(it->id), pn_shown[i], sizeof pn_shown[i] - 1) != 0;
+  return (pn_pressed ? pn_pressed(it->id) : 0) != pn_was[i];
+}
+
+/* Copied as one image: drawn a line at a time, the icons added half a second to opening a program. */
+static void pn_art_at(int which, int x, int y) {
+  static unsigned char bits[9][8];           /* 640 mode: two bits a pixel, 11 white, 00 black; rows of 8 bytes */
+  static LocInfo img;
+  Rect r; int row, col;
+  memset(bits, 0xFF, sizeof bits);
+  for (row = 0; row < 9; row++) {
+    const char *t = pn_art[which - 1][row];
+    for (col = 0; t[col]; col++) if (t[col] == '#') bits[row][col >> 2] &= (unsigned char)~(0xC0 >> ((col & 3) << 1));
+  }
+  img.portSCB = 0x80; img.ptrToPixImage = (Pointer)bits; img.width = 8;
+  SetRect(&img.boundsRect, 0, 0, 32, 9);
+  SetRect(&r, 0, 0, 16, 9);
+  PPToPort(&img, &r, x, y, modeCopy);
+}
+
+static void pn_one(int i) {
+  const pn_item *it = &pn_btn[i]; Rect r; int x = pn_left[i];
+  SetRect(&r, x, 1, pn_right[i], 12); EraseRect(&r); FrameRect(&r);
+  pn_was[i] = !(it->flags & PN_DROP) && pn_pressed ? pn_pressed(it->id) : 0;
+  if (it->flags & PN_DROP) {
+    static char t[24]; int room = it->w - 18, k;
+    strncpy(t, pn_value ? pn_value(it->id) : "", sizeof t - 1); t[sizeof t - 1] = 0;
+    strcpy(pn_shown[i], t);
+    for (k = strlen(t); k && CStringWidth((Pointer)t) > room; ) t[--k] = 0;
+    MoveTo(x + 4, 10); DrawCString(t);
+    for (k = 0; k < 4; k++) { MoveTo(pn_right[i] - 11 + k, 5 + k); LineTo(pn_right[i] - 5 - k, 5 + k); }
+  }
+  else if (it->icon) pn_art_at(it->icon, x + 3, 2);
+  else {
+    const char *t = it->label;
     if (!t[1]) SetTextFace(t[0] == 'B' ? 1 : t[0] == 'I' ? 2 : 0);    /* B I U look like what they do */
-    w = CStringWidth((Pointer)t);
-    pn_left[i] = x; x += w + (t[1] ? 8 : 14); pn_right[i] = x;
-    SetRect(&r, pn_left[i], 1, pn_right[i], 12); FrameRect(&r);
-    MoveTo(pn_left[i] + (t[1] ? 4 : 7), 10); DrawCString((char *)t);
-    if (t[0] == 'U' && !t[1]) { MoveTo(pn_left[i] + 7, 11); LineTo(pn_left[i] + 6 + w, 11); }
+    MoveTo(x + (t[1] ? 4 : 7), 10); DrawCString((char *)t);
+    if (t[0] == 'U' && !t[1]) { MoveTo(x + 7, 11); LineTo(x + 6 + CStringWidth((Pointer)t), 11); }
     SetTextFace(0);
   }
+  if (!(it->flags & PN_DROP) && pn_was[i]) { SetRect(&r, x + 1, 2, pn_right[i] - 1, 11); InvertRect(&r); }
+}
+
+static void pn_draw(void) {
+  int i, k, x = 4; Rect r;
+  SetRect(&r, 0, 0, 640, PANEL_H); EraseRect(&r);
+  for (i = 0; i < pn_nbtn; i++) {
+    x += pn_btn[i].gap ? 8 : 2;
+    if (pn_btn[i].flags & PN_RIGHT) {
+      int need = 0;
+      for (k = i; k < pn_nbtn; k++) need += pn_width(&pn_btn[k]) + (k == i ? 0 : pn_btn[k].gap ? 8 : 2);
+      if (636 - need > x) x = 636 - need;
+    }
+    pn_left[i] = x; x += pn_width(&pn_btn[i]); pn_right[i] = x;
+    pn_one(i);
+  }
+}
+
+/* redraw only the buttons whose state changed; the caller's port is left as it was */
+static void pn_sync(void) {
+  GrafPortPtr was; int i, drawing = 0;
+  if (!pn_win) return;
+  was = GetPort();
+  for (i = 0; i < pn_nbtn; i++) {
+    if (!pn_changed(i)) continue;
+    if (!drawing) { StartDrawing(pn_win); drawing = 1; }
+    pn_one(i);
+  }
+  if (drawing) SetPort(was);
+}
+
+/* Call once a pass of the event loop. The panel catches up a quarter second after the last event, when the
+ * program has finished its own drawing, so typing and cursor movement are not slowed. */
+static void pn_idle(int event) {
+  static LongWord last = 0;
+  if (event) { pn_dirty = 1; last = TickCount(); }
+  else if (pn_dirty && TickCount() - last >= 15) { pn_sync(); pn_dirty = 0; }
 }
 
 static void pn_open(GrafPortPtr behind) {          /* NULL: in front of whatever is there */
@@ -49,15 +153,28 @@ static void pn_open(GrafPortPtr behind) {          /* NULL: in front of whatever
   if (pn_win) { SetContentDraw((VoidProcPtr)pn_draw, pn_win); StartDrawing(pn_win); pn_draw(); }
 }
 
-static void pn_init(const pn_item *b, int n) { pn_btn = b; pn_nbtn = n; CheckMItem(1, PANEL_ITEM); pn_open(NULL); }
+static void pn_init(const pn_item *b, int n, int (*pressed)(int), const char *(*value)(int), int (*fill)(int, pn_item *)) {
+  pn_btn = b; pn_nbtn = n; pn_pressed = pressed; pn_value = value; pn_fill = fill;
+  CheckMItem(1, PANEL_ITEM); pn_open(NULL);
+}
 
-/* A click in the panel, held until the button is let go over it. Returns the menu item, or 0. */
-static int pn_click(Point where) {
+/* A click in the panel, held until the button is let go over it (a drop-down opens at once). Returns the menu item, or 0. */
+static int pn_popup(GrafPortPtr doc, const pn_item *list, int n, Point at);
+
+static int pn_click(Point where, GrafPortPtr doc) {
   int i; Rect r; Point q; int in, was = 0;
   StartDrawing(pn_win);
   GlobalToLocal(&where);
   for (i = 0; i < pn_nbtn; i++) if (where.h >= pn_left[i] && where.h < pn_right[i]) break;
   if (i == pn_nbtn) return 0;
+  if (pn_btn[i].flags & PN_DROP) {
+    static pn_item list[PN_MAX]; int n; Point at;
+    if (!doc || !pn_fill) { SysBeep(); return 0; }
+    memset(list, 0, sizeof list);
+    n = pn_fill(pn_btn[i].id, list);
+    at.h = pn_left[i]; at.v = PANEL_TOP + PANEL_H - 1;
+    return n ? pn_popup(doc, list, n, at) : 0;
+  }
   SetRect(&r, pn_left[i] + 1, 2, pn_right[i] - 1, 11);
   do {
     GetMouse(&q);

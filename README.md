@@ -2,7 +2,7 @@
 
 A native office suite for the Apple IIgs (65816, GS/OS 6): a word processor, a spreadsheet and a presentation app on the stock Toolbox. They share one document core and one compact file format, and a host-side bridge converts to and from `.docx`, `.xlsx` and `.pptx`.
 
-> **Status: 0.8 (pre-release). All three apps run in an emulator (CiderGS/KEGS, ROM 03, System 6.0.1). Nothing has been tested on real IIgs hardware.** Real hardware and printing gate 1.0.
+> **Status: 0.8.1 (pre-release). All three apps run in an emulator (CiderGS/KEGS, ROM 03, System 6.0.1). Nothing has been tested on real IIgs hardware.** Real hardware and printing gate 1.0.
 
 
 https://github.com/user-attachments/assets/1d2a41fa-44d3-4793-8a59-d136fa6ffd25
@@ -11,23 +11,30 @@ Using Bernie Unleashed 4.2.0 emulator (www.bernie.gs)
 
 ## Download
 
-Get `GSX-OFFICE-0.8.2mg` (or `.po`, or the `.zip`) from [Releases](https://github.com/CosmicCEO/GSX-Office-Suite-for-GSOS/releases). Mount it next to your GS/OS 6.0.x system, or copy the files to a hard disk, and run `GSXOFFICE`. Keep the volume name `GSX.OFFICE` so the samples open at start-up. The volume holds the apps only, not System software.
+Get `GSX-OFFICE-0.8.1.2mg` (or `.po`, or the `.zip`) from [Releases](https://github.com/CosmicCEO/GSX-Office-Suite-for-GSOS/releases). Mount it next to your GS/OS 6.0.x system, or copy the files to a hard disk, and run `GSXOFFICE`. Keep the volume name `GSX.OFFICE` so the samples open at start-up. The volume holds the apps only, not System software.
 
 ## What the apps do
 
-| App | In 0.8 |
+| App | In 0.8.1 |
 |---|---|
 | **GSX-Write** | Styled text, named and custom styles, colour and highlight, paragraph layout, bullets and numbering, tables with styles, sort and formulas, headers, footers, page numbers, page setup, sections and columns, footnotes, ruler, zoom, symbols, borders and shading, tab stops, multilevel lists, formatting marks, page borders, insert date, find and replace, templates, document properties, undo and redo |
 | **GSX-Grids** | Formulas with more than 100 functions, defined names, number formats, fonts, merge and cell styles, tables, data validation, filter, remove duplicates, text to columns, fill series, custom sort, multiple sheets, freeze panes, zoom, header and footer, properties, typed money and dates, date, custom and accounting formats, colours and borders, conditional formatting, column filter, format painter, copy sheet, undo and redo |
 | **GSX-Slides** | Layouts and masters, themes, slide sorter, text boxes with the Write text engine, shapes with align and distribute, tables, speaker notes and handouts, footer and slide numbers, date and time field, line styles, transparency, size and position by number, replace fonts, format painter, outline import, links, properties, full-screen show with transitions, undo and redo |
 | **GSX Office** | Start screen that launches each app; Apple-Q in an app returns to it |
 
-Write, Grids and Slides have a button panel under the menu bar (View > Button Panel hides it) and a context menu on Control-click.
-<img width="1408" height="1048" alt="Sample Documents from 0 7 4" src="https://github.com/user-attachments/assets/72886485-1571-4a4a-9e07-306ee599919f" />
+Write, Grids and Slides have a panel under the menu bar with a style or layout list, format controls and each app's own tools (View > Button Panel hides it), and a context menu on Control-click.
+| GSX-Write | GSX-Grids |
+|---|---|
+| ![GSX-Write with a sample business plan](docs/screenshots/write.png) | ![GSX-Grids with sample planning figures](docs/screenshots/grids.png) |
+
+| GSX-Slides | Style list in the panel |
+|---|---|
+| ![GSX-Slides with a sample deck](docs/screenshots/slides.png) | ![The style list open in GSX-Write](docs/screenshots/write-list.png) |
+
+*0.8.1 in an emulator (CiderGS). The sample company is fictional.*
 
 ## Known limits
 
-- **Open data-loss and crash bugs** ([0.8 issues](https://github.com/CosmicCEO/GSX-Office-Suite-for-GSOS/issues)): a document saved over 60,000 bytes cannot be reopened, saving to a full disk destroys the previous copy, Write crashes if you type after closing the document, and deeply nested formulas crash Grids. Keep a second copy of important documents.
 - **Emulator only.** No real hardware, no other System version.
 - No printing (1.0). No pictures.
 - Undo in Grids and Slides keeps up to 16 copies of the whole document, 64 KB in all, so large files get fewer steps.
@@ -36,7 +43,8 @@ Write, Grids and Slides have a button panel under the menu bar (View > Button Pa
 - Slides has no pictures or emoji. Hyperlinks are shown, not opened. Table cells take character formatting but not paragraph formatting.
 - The apps are large (GSX-Write is about 550 KB), so the release volume is 2 MB. Copy the apps to a hard disk.
 - Memory: all four apps start and take input with the emulator's expansion memory set to 1 MB (ROM 03); less was not tried for 0.7, and large documents were not tried. 2 MB or more recommended.
-- Speed: much faster than 0.7; times are in [`docs/release-notes-0.8.md`](docs/release-notes-0.8.md). Some actions on large documents still take tens of seconds.
+- Formulas can be nested 16 deep.
+- Speed: much faster than 0.7; times are in [`docs/release-notes-0.8.md`](docs/release-notes-0.8.md) and [`docs/release-notes-0.8.1.md`](docs/release-notes-0.8.1.md). Some actions on large documents still take tens of seconds.
 - The bridge does not carry all formatting; what it drops is listed in a loss report.
 
 ## How it was checked

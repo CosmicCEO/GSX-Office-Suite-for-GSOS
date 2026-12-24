@@ -154,7 +154,6 @@
 #define edit_PasteFmt 477
 
 #define SAMPLE_PATH ":GSX.OFFICE:SAMPLES:INTRO"
-#define MAX_FILE    60000L
 #define LIST_ROW    12
 #define LIST_W      168
 #define TEXT_LINE   11
@@ -164,6 +163,7 @@ static int done;
 static WmTaskRec lastEvent;
 static GrafPortPtr docWindow = NULL;    /* the editor window */
 #include "gsxpanel.h"
+#include "gsxfile.h"
 #define DOC_TOP 26             /* the editor window's content, without the panel */
 static void PanelCommand(int item);
 static GrafPortPtr showWindow = NULL;   /* the show window, while a show runs */
@@ -247,16 +247,16 @@ static void Mark(void) {                       /* call before changing the deck 
 static void MarkText(void) { if (!textMarked) { Mark(); textMarked = 1; } }
 
 static void LoadDeck(const char *path) {
-  FILE *f; unsigned char *buf; size_t n; gx_deck *d = NULL; int rc;
+  FILE *f; unsigned char *buf; long size; size_t n; gx_deck *d = NULL; int rc;
   FreeDeck();
   f = fopen(path, "rb");
   if (!f) { message = "Could not open that file."; return; }
-  { long size;                                  /* ask for only what the file needs: memory is short */
-    if (fseek(f, 0L, SEEK_END) || (size = ftell(f)) < 0 || size > MAX_FILE) size = MAX_FILE;
+  {                                             /* ask for only what the file needs: memory is short */
+    if (fseek(f, 0L, SEEK_END) || (size = ftell(f)) < 0) size = 0;
     rewind(f);
     buf = (unsigned char *)malloc((size_t)size + 1); }
   if (!buf) { fclose(f); message = "Out of memory."; return; }
-  n = fread(buf, 1, (size_t)MAX_FILE, f);
+  n = fread(buf, 1, (size_t)size, f);
   fclose(f);
   rc = gx_deck_load(buf, (gx_u32)n, &d);
   free(buf);
@@ -2079,16 +2079,12 @@ static void ListKey(int c, unsigned mods) {
 /* ---- files ---------------------------------------------------------------------------------------- */
 
 static int WriteTo(const char *path) {
-  gx_wbuf w; FILE *f; size_t n, want;
+  gx_wbuf w; int saved;
   gx_wb_init(&w);
   if (gx_deck_save(deck, &w) != 0 || w.err) { gx_wb_free(&w); return 0; }
-  f = fopen(path, "wb");
-  if (!f) { gx_wb_free(&w); return 0; }
-  want = w.len;                       /* gx_wb_free clears the length */
-  n = fwrite(w.p, 1, want, f);
-  fclose(f);
+  saved = sf_write(path, w.p, w.len);
   gx_wb_free(&w);
-  return n == want;
+  return saved;
 }
 
 static int SaveAs(void) {
@@ -2103,14 +2099,14 @@ static int SaveAs(void) {
   memcpy(path, reply.fullPathname + 1, (size_t)n);
   path[n] = 0;
   if (WriteTo(path)) { strncpy(curPath, path, sizeof curPath - 1); curPath[sizeof curPath - 1] = 0; dirty = 0; return 1; }
-  SysBeep();
+  sf_failed();
   return 0;
 }
 
 static int DoSave(void) {
   if (!deck) return 1;
   if (curPath[0] == 0) return SaveAs();                /* new decks and the sample */
-  if (!WriteTo(curPath)) { SysBeep(); return 0; }
+  if (!WriteTo(curPath)) { sf_failed(); return 0; }
   dirty = 0;
   return 1;
 }
@@ -3642,6 +3638,21 @@ static void InitMenus(void) {
   DrawMenuBar();
 }
 
+/* None, Bullets, Numbering from the panel: set, not toggle */
+static void SetList(int kind) {
+  gx_u8 v[2];
+  if (!EditStory() && !SelBox()) { SysBeep(); return; }
+  v[0] = (gx_u8)kind; v[1] = 0;
+  ParFormat(GP_LIST, v, 2);
+}
+
+/* the Layout drop-down: the current slide takes another layout, keeping its text */
+static void SetSlideLayout(int i) {
+  if (!deck || mview.open || cur >= deck->nslides || i >= (int)deck->nlayouts) { SysBeep(); return; }
+  Mark();
+  if (gx_deck_set_layout(deck, cur, deck->layouts[i].oid) == GX_OK) Changed(cur); else SysBeep();
+}
+
 static void HandleMenu(int item) {
   int menu = (int)(lastEvent.wmTaskData >> 16);      /* Ask runs its own event loop: copy first */
   if (showWindow) { HiliteMenu(0, menu); return; }
@@ -3652,7 +3663,9 @@ static void HandleMenu(int item) {
   if (sorter && ((item >= ins_Rect && item <= ins_Text) || item == slide_Table || item == ins_Draw || item == ins_Symbol)) { sorter = 0; RedrawWindow(); }
   if (sorter && (item == edit_Find || item == edit_Next || item == edit_Replace)) { sorter = 0; RedrawWindow(); }
   /* Apple-D duplicates the selected object; chosen from the Slide menu, Duplicate is the slide's */
-  if (item == slide_Dup && !sorter && SelBox() && (lastEvent.modifiers & 0x0100)) DupObjects();
+  if (item >= 720 && item <= 722) SetList(item == 720 ? GL_NONE : item == 721 ? GL_BULLET : GL_NUMBER);
+  else if (item >= 740 && item < 752) SetSlideLayout(item - 740);
+  else if (item == slide_Dup && !sorter && SelBox() && (lastEvent.modifiers & 0x0100)) DupObjects();
   else if (item >= slide_New && item <= slide_DelBox) { if (deck) SlideCommand(item); }
   else if (item >= dsn_Footer && item <= dsn_Notes) Design(item);
   else if (item >= tran_Kind && item <= tran_Kind + GT_MAXKIND) { if (!mview.open) SetTransition(item); else SysBeep(); }
@@ -3735,16 +3748,69 @@ static void HandleMenu(int item) {
     case edit_PasteFmt: PasteFormat(); break;
     case file_Close:   EndShow(); if (MayDiscard()) { CloseEditWindow(); FreeDeck(); } break;
     case file_Quit:    if (MayDiscard()) done = 1; break;
-    case apple_About:  message = "GSX-Slides 0.8 - part of the GSX Office Suite (MIT)."; ShowDeck(); message = NULL; break;
+    case apple_About:  message = "GSX-Slides 0.8.1 - part of the GSX Office Suite (MIT)."; ShowDeck(); message = NULL; break;
     default: break;
   }
   HiliteMenu(0, menu);
 }
 
-static const pn_item slideButtons[11] = {
-  { "New", file_New, 0 }, { "Open", file_OpenDlg, 0 }, { "Save", file_Save, 0 },
-  { "Cut", 251, 1 }, { "Copy", 252, 0 }, { "Paste", 253, 0 }, { "Undo", edit_Undo, 1 },
-  { "New Slide", slide_New, 1 }, { "Text Box", ins_Text, 0 }, { "Rectangle", ins_Rect, 0 }, { "Start Show", show_Start, 1 } };
+static const pn_item slideButtons[] = {
+  { "", 0, 0, 0, PN_DROP, 148 },
+  { "B", 370, 1 }, { "I", 371, 0 }, { "U", 372, 0 },
+  { "", 390, 1, PI_LEFT }, { "", 391, 0, PI_CENTER }, { "", 392, 0, PI_RIGHT }, { "", 417, 0, PI_JUST },
+  { "", 1, 1, 0, PN_DROP, 40 },
+  { "", slide_New, 0, PI_SLIDE, PN_RIGHT }, { "T", ins_Text, 0 }, { "", ins_Rect, 0, PI_RECT }, { "", 351, 0, PI_ELLIPSE },
+  { "", 352, 0, PI_LINE }, { "", slide_Table, 0, PI_TABLE }, { "", 364, 1, PI_FILL }, { "", 473, 0, PI_LINESTYLE } };
+
+/* the text the format buttons speak of: the box being typed in, else the selected text box */
+static const gx_story *PanelText(gx_u32 *at) {
+  const gx_story *st; gx_box *b;
+  *at = 0;
+  if (!docWindow || !deck) return NULL;
+  st = EditStory();
+  if (st) { *at = SelLo(); return st; }
+  b = SelBox();
+  return b && b->kind == GB_TEXT ? gx_deck_box_story(deck, b) : NULL;
+}
+
+static int PanelPressed(int id) {
+  gx_u32 at; const gx_story *st = PanelText(&at); static gx_eff e;
+  if (!st) return 0;
+  if (id >= 370 && id <= 372) {
+    if (EditStory() && anchor == caret) { if (pendFace >= 0) e.face = (gx_u8)pendFace; else { if (at) at--; gx_eff_par(&deck->c, st, at, &e); gx_eff_char(&deck->c, st, at, &e); } }
+    else { gx_eff_par(&deck->c, st, at, &e); gx_eff_char(&deck->c, st, at, &e); }
+    return (e.face & (id == 370 ? GF_BOLD : id == 371 ? GF_ITALIC : GF_UNDERLINE)) != 0;
+  }
+  if (id != 390 && id != 391 && id != 392 && id != 417) return 0;
+  gx_eff_par(&deck->c, st, at, &e);
+  return e.align == (id == 390 ? GA_LEFT : id == 391 ? GA_CENTER : id == 392 ? GA_RIGHT : GA_JUSTIFY);
+}
+
+static const char *PanelValue(int drop) {
+  gx_u32 at, i; const gx_story *st; static gx_eff e;
+  if (drop == 1) {
+    st = PanelText(&at);
+    if (!st) return "\xA5";
+    gx_eff_par(&deck->c, st, at, &e);
+    return e.list == GL_NUMBER || e.list == GL_OUTLINE ? "1." : "\xA5";
+  }
+  if (docWindow && deck && !mview.open && cur < deck->nslides)
+    for (i = 0; i < deck->nlayouts; i++) if (deck->layouts[i].oid == deck->slides[cur].layout_oid) return gx_deck_layout_name(deck, i);
+  return "Layout";
+}
+
+static int PanelList(int drop, pn_item *out) {
+  gx_u32 i, n;
+  if (drop == 0) {
+    if (!deck || mview.open || cur >= deck->nslides || gx_deck_std_layouts(deck) != GX_OK) { SysBeep(); return 0; }
+    n = deck->nlayouts > 12 ? 12 : deck->nlayouts;
+    for (i = 0; i < n; i++) { out[i].label = gx_deck_layout_name(deck, i); out[i].id = 740 + (int)i; }
+    return (int)n;
+  }
+  out[0].label = "None"; out[0].id = 720; out[1].label = "Bullets"; out[1].id = 721; out[2].label = "Numbering"; out[2].id = 722;
+  out[3].label = "Increase Level"; out[3].id = 418; out[3].gap = 1; out[4].label = "Decrease Level"; out[4].id = 419;
+  return 5;
+}
 
 /* a panel button or a Control-click menu line: run it as if chosen from the menu bar */
 static void PanelCommand(int item) {
@@ -3761,19 +3827,20 @@ int main(void) {
   RefreshDesktop(NULL);                            /* clear what the launcher left around the window */
   lastEvent.wmTaskMask = 0x1F7FL;   /* not 0x80: a click in the button panel must not take the front from the document */
   ShowCursor();
-  pn_init(slideButtons, 11);
+  pn_init(slideButtons, sizeof slideButtons / sizeof slideButtons[0], PanelPressed, PanelValue, PanelList);
   LoadDeck(SAMPLE_PATH);
   ShowDeck();
   done = 0;
   do {
     event = TaskMaster(0x076E, &lastEvent);
+    if (!showWindow) pn_idle(event);
     switch (event) {
       case wInSpecial:
       case wInMenuBar:  HandleMenu((int)lastEvent.wmTaskData); break;
       case wInGoAway:   if (MayDiscard()) { CloseEditWindow(); FreeDeck(); } break;
       case wInContent:
         if (showWindow) ShowClick();
-        else if ((GrafPortPtr)lastEvent.wmTaskData == pn_win) { int id = pn_click(lastEvent.where); if (id) PanelCommand(id); }
+        else if ((GrafPortPtr)lastEvent.wmTaskData == pn_win) { int id = pn_click(lastEvent.where, docWindow); if (id) PanelCommand(id); }
         else ClickInWindow();
         break;
       case keyDownEvt:

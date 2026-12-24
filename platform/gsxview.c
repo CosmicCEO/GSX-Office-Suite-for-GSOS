@@ -41,7 +41,6 @@
 #define SAMPLE_PATH ":GSX.OFFICE:SAMPLES:WELCOME"
 #define TPL_DIR "9:"                      /* templates live beside the application */
 #define DEFAULT_TPL "9:NORMAL.TPL"        /* what New starts from, once set */
-#define MAX_FILE    60000L    /* v0 reads the whole file into one buffer */
 #define LINE_H      10
 
 static int done;                       /* set when the program should stop */
@@ -96,6 +95,7 @@ static gx_u32 docGen = 1;              /* counts documents, so a formatted clip 
 
 #include "gsxtext.h"
 #include "gsxpanel.h"
+#include "gsxfile.h"
 
 #define DOC_TOP 25             /* the document window's content, without the panel */
 static void PanelCommand(int item);
@@ -128,16 +128,16 @@ static int curIsSample = 0;
 static int dirty = 0;                   /* the document has changes that are not saved */
 
 static void LoadDocument(const char *path) {
-  FILE *f; unsigned char *buf; size_t n; gx_wdoc *d = NULL; int rc;
+  FILE *f; unsigned char *buf; long size; size_t n; gx_wdoc *d = NULL; int rc;
   FreeDocument();
   f = fopen(path, "rb");
   if (!f) { SetDocText("Could not open that file.", 1); return; }
-  { long size;                                  /* ask for only what the file needs: memory is short */
-    if (fseek(f, 0L, SEEK_END) || (size = ftell(f)) < 0 || size > MAX_FILE) size = MAX_FILE;
+  {                                             /* ask for only what the file needs: memory is short */
+    if (fseek(f, 0L, SEEK_END) || (size = ftell(f)) < 0) size = 0;
     rewind(f);
     buf = (unsigned char *)malloc((size_t)size + 1); }
   if (!buf) { fclose(f); SetDocText("Out of memory.", 1); return; }
-  n = fread(buf, 1, (size_t)MAX_FILE, f);
+  n = fread(buf, 1, (size_t)size, f);
   fclose(f);
   rc = gx_wdoc_load(buf, (gx_u32)n, &d);
   free(buf);
@@ -1121,7 +1121,7 @@ static void Promote(int dir);
 static void ListLevel(int dir);
 static void TypeKey(int c, unsigned mods) {
   gx_u8 b; Rect r; int li, ext = (mods & 0x0200) != 0 || extMode, arrow = c == 0x08 || c == 0x15 || c == 0x0A || c == 0x0B;
-  if (!Editable()) return;
+  if (!docWindow || !Editable()) return;   /* the document stays loaded after Close */
   if (extMode && c == 0x1B) { extMode = 0; SetCaret(caret, 0); return; }
   if (!arrow) extMode = 0;
   if (colMode && !arrow && c != 0x7F && c != 0x06) { colMode = 0; CheckMItem(0, 632); if (anchor != caret) SetCaret(caret, 0); ext = (mods & 0x0200) != 0; }
@@ -2275,19 +2275,15 @@ static void TableCommand(int item) {
 /* ---- save ------------------------------------------------------------------------------- */
 
 static int WriteTo(const char *path) {
-  gx_wbuf w; FILE *f; size_t n, want; gx_meta m;
+  gx_wbuf w; int saved; gx_meta m;
   RecalcTable(cellTab);
   gx_meta_get(&doc->c, &m);                     /* dates are kept once the document has properties */
   if (m.created) { m.modified = (gx_u32)time(NULL); gx_meta_put(&doc->c, &m); }
   gx_wb_init(&w);
   if (gx_wdoc_save(doc, &w) != 0 || w.err) { gx_wb_free(&w); return 0; }
-  f = fopen(path, "wb");
-  if (!f) { gx_wb_free(&w); return 0; }
-  want = w.len;                       /* gx_wb_free clears the length, so keep it for the comparison */
-  n = fwrite(w.p, 1, want, f);
-  fclose(f);
+  saved = sf_write(path, w.p, w.len);
   gx_wb_free(&w);
-  return n == want;
+  return saved;
 }
 
 static int SaveAs(void) {
@@ -2303,14 +2299,14 @@ static int SaveAs(void) {
   memcpy(path, reply.fullPathname + 1, (size_t)n);
   path[n] = 0;
   if (WriteTo(path)) { strncpy(curPath, path, sizeof curPath - 1); curPath[sizeof curPath - 1] = 0; curIsSample = 0; dirty = 0; return 1; }
-  SysBeep();
+  sf_failed();
   return 0;
 }
 
 static int DoSave(void) {                  /* returns 1 if the document is now saved */
   if (!Editable()) return 0;
   if (curIsSample || curPath[0] == 0) return SaveAs();   /* never overwrite the sample by accident */
-  if (!WriteTo(curPath)) { SysBeep(); return 0; }
+  if (!WriteTo(curPath)) { sf_failed(); return 0; }
   dirty = 0;
   return 1;
 }
@@ -2472,7 +2468,7 @@ static gx_wdoc *NewDefault(void) {             /* the user's default template, e
   FILE *f; unsigned char *buf; long size; gx_wdoc *d = NULL;
   f = fopen(DEFAULT_TPL, "rb");
   if (f) {
-    if (!fseek(f, 0L, SEEK_END) && (size = ftell(f)) > 0 && size <= MAX_FILE && (buf = (unsigned char *)malloc((size_t)size)) != NULL) {
+    if (!fseek(f, 0L, SEEK_END) && (size = ftell(f)) > 0 && (buf = (unsigned char *)malloc((size_t)size)) != NULL) {
       rewind(f);
       if (fread(buf, 1, (size_t)size, f) == (size_t)size && gx_wdoc_load(buf, (gx_u32)size, &d) != 0) d = NULL;
       free(buf);
@@ -3365,6 +3361,12 @@ static int Submenu(int item) {
   return item;
 }
 
+/* None, Bullets, Numbering from the panel: set, not toggle */
+static void SetList(int kind) {
+  if (!Editable() || cellStory) { SysBeep(); return; }
+  if (gx_story_set_list(&doc->c, ES(), SelLo(), SelHi(), kind)) RefreshAll();
+}
+
 static void HandleMenu(int item) {
   int menu = (int)(lastEvent.wmTaskData >> 16);   /* read now: the save dialog reuses lastEvent */
   /* with no document open the other commands would use a document that is not there, which hangs the machine */
@@ -3374,6 +3376,7 @@ static void HandleMenu(int item) {
   if (item >= tab_Insert && item <= tab_AutoFit) { TableCommand(item); HiliteMenu(0, menu); return; }
   switch (item) {
     case 306:        DoList(GL_BULLET); break;
+    case 720: case 721: case 722: SetList(item == 720 ? GL_NONE : item == 721 ? GL_BULLET : GL_NUMBER); break;
     case 307:        DoList(GL_NUMBER); break;
     case 313:        DoPageBreak(); break;
     case 385:        PageWidth(); break;
@@ -3501,7 +3504,7 @@ static void HandleMenu(int item) {
     case file_Quit:  if (ConfirmClose()) done = 1; break;
     case 264:        DoRedo(); break;
     case apple_About:
-      SetDocText("GSX-Write 0.8 - part of the GSX Office Suite (MIT).", 1);
+      SetDocText("GSX-Write 0.8.1 - part of the GSX Office Suite (MIT).", 1);
       OpenDocWindow();
       if (docWindow) { StartDrawing(docWindow); DrawContents(); }
       break;
@@ -3519,11 +3522,43 @@ static void PanelCommand(int item) {
 
 /* ---- main ---------------------------------------------------------------------------------- */
 
-static const pn_item writeButtons[14] = {
-  { "New", 263, 0 }, { "Open", file_OpenDlg, 0 }, { "Save", 261, 0 },
-  { "Cut", 251, 1 }, { "Copy", 252, 0 }, { "Paste", 253, 0 }, { "Undo", 265, 1 },
+static const pn_item writeButtons[] = {
+  { "", 0, 0, 0, PN_DROP, 96 },
   { "B", 270, 1 }, { "I", 271, 0 }, { "U", 272, 0 },
-  { "Left", 274, 1 }, { "Center", 275, 0 }, { "Right", 276, 0 }, { "Bullets", 306, 1 } };
+  { "", 274, 1, PI_LEFT }, { "", 275, 0, PI_CENTER }, { "", 276, 0, PI_RIGHT }, { "", 277, 0, PI_JUST },
+  { "", 1, 1, 0, PN_DROP, 44 },
+  { "", tab_Insert, 0, PI_TABLE, PN_RIGHT } };
+static const struct { const char *name; int id; } parStyle[7] = {
+  { "Normal", 320 }, { "Heading 1", 321 }, { "Heading 2", 322 }, { "Heading 3", 326 }, { "Title", 323 }, { "Strong", 324 }, { "Emphasis", 325 } };
+
+static int PanelPressed(int id) {
+  gx_u8 face;
+  if (!docWindow || !Editable()) return 0;
+  if (id >= 274 && id <= 277)
+    return EffAt(ES(), SelLo())->align == (id == 274 ? GA_LEFT : id == 275 ? GA_CENTER : id == 276 ? GA_RIGHT : GA_JUSTIFY);
+  if (id < 270 || id > 272) return 0;
+  face = (pendFace >= 0 && anchor == caret) ? (gx_u8)pendFace
+       : EffAt(ES(), anchor != caret ? SelLo() : caret > 0 ? caret - 1 : 0)->face;
+  return (face & (id == 270 ? GF_BOLD : id == 271 ? GF_ITALIC : GF_UNDERLINE)) != 0;
+}
+
+static const char *PanelValue(int drop) {
+  int on = docWindow && Editable(); gx_u32 ps, i; gx_u8 id;
+  if (drop == 1) { int list = on ? EffAt(ES(), SelLo())->list : GL_NONE; return list == GL_NUMBER || list == GL_OUTLINE ? "1." : "\xA5"; }
+  if (!on) return "Normal";
+  id = ES()->pars[gx_story_par_index(ES(), SelLo(), &ps)].style;
+  for (i = 0; i < doc->c.nstyles; i++) if (doc->c.styles[i].id == id) return doc->c.styles[i].name;
+  return "Normal";
+}
+
+static int PanelList(int drop, pn_item *out) {
+  int i;
+  if (drop == 0) { for (i = 0; i < 7; i++) { out[i].label = parStyle[i].name; out[i].id = parStyle[i].id; } return 7; }
+  out[0].label = "None"; out[0].id = 720; out[1].label = "Bullets"; out[1].id = 721; out[2].label = "Numbering"; out[2].id = 722;
+  out[3].label = "Multilevel List..."; out[3].id = 703;
+  out[4].label = "Increase Indent"; out[4].id = 300; out[4].gap = 1; out[5].label = "Decrease Indent"; out[5].id = 301;
+  return 6;
+}
 
 int main(void) {
   int event; LongWord lastBlink = 0;
@@ -3538,13 +3573,14 @@ int main(void) {
   InitMenus();
   lastEvent.wmTaskMask = 0x1F7FL;   /* not 0x80: a click in the button panel must not take the front from the document */
   ShowCursor();
-  pn_init(writeButtons, sizeof writeButtons / sizeof writeButtons[0]);
+  pn_init(writeButtons, sizeof writeButtons / sizeof writeButtons[0], PanelPressed, PanelValue, PanelList);
   LoadDocument(SAMPLE_PATH);
   OpenDocWindow();
   done = 0;
   do {
     Park();
     event = TaskMaster(0x076E, &lastEvent);
+    pn_idle(event);
     if (topPad && docWindow && Editable()) {        /* a scroll moves only the pixels: redraw the ruler */
       Rect vis; StartDrawing(docWindow); GetPortRect(&vis);
       if (vis.h1 != orgX || vis.v1 != orgY) { CaretOff(); StartDrawing(docWindow); DrawFrom(vis.h1 != orgX ? 0 : vis.v2); }
@@ -3554,7 +3590,7 @@ int main(void) {
       case wInMenuBar:  HandleMenu((int)lastEvent.wmTaskData); break;
       case wInGoAway:   if (ConfirmClose()) CloseDocWindow(); break;
       case wInContent:
-        if ((GrafPortPtr)lastEvent.wmTaskData == pn_win) { int id = pn_click(lastEvent.where); if (id) PanelCommand(id); }
+        if ((GrafPortPtr)lastEvent.wmTaskData == pn_win) { int id = pn_click(lastEvent.where, docWindow); if (id) PanelCommand(id); }
         else ClickInContent();
         break;
       case keyDownEvt:

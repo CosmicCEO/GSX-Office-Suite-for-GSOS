@@ -53,7 +53,6 @@
 #define CLIP_MAX     8000
 
 #define SAMPLE_PATH ":GSX.OFFICE:SAMPLES:BUDGET"
-#define MAX_FILE    60000L
 #define COL_W       64        /* pixels per column */
 #define ROW_H       12
 #define HDR_W       28        /* row-number gutter */
@@ -72,6 +71,7 @@ static int done;
 static WmTaskRec lastEvent;
 static GrafPortPtr docWindow = NULL;
 #include "gsxpanel.h"
+#include "gsxfile.h"
 #define DOC_TOP 25             /* the document window's content, without the panel */
 static void PanelCommand(int item);
 static char winTitle[] = "\pGSX-Grids";
@@ -143,17 +143,17 @@ static void FreeGrid(void) {
 }
 
 static void LoadGrid(const char *path) {
-  FILE *f; unsigned char *buf; size_t n; gx_grid *g = NULL; int rc;
+  FILE *f; unsigned char *buf; long size; size_t n; gx_grid *g = NULL; int rc;
   FreeGrid();
   message = NULL;
   f = fopen(path, "rb");
   if (!f) { message = "Could not open that file."; return; }
-  { long size;                                  /* ask for only what the file needs: memory is short */
-    if (fseek(f, 0L, SEEK_END) || (size = ftell(f)) < 0 || size > MAX_FILE) size = MAX_FILE;
+  {                                             /* ask for only what the file needs: memory is short */
+    if (fseek(f, 0L, SEEK_END) || (size = ftell(f)) < 0) size = 0;
     rewind(f);
     buf = (unsigned char *)malloc((size_t)size + 1); }
   if (!buf) { fclose(f); message = "Out of memory."; return; }
-  n = fread(buf, 1, (size_t)MAX_FILE, f);
+  n = fread(buf, 1, (size_t)size, f);
   fclose(f);
   rc = gx_grid_load(buf, (gx_u32)n, &g);
   free(buf);
@@ -1396,14 +1396,16 @@ static void Look(gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2, int face, int pt, i
   }
 }
 
+/* the built-in cell styles: Normal, Title, Heading, Good, Bad, Neutral, Input, Total */
+static const int csFace[8] = { 0, GF_BOLD, GF_BOLD, 0, 0, 0, 0, GF_BOLD }, csPt[8] = { 10, 14, 10, 10, 10, 10, 10, 10 };
+static const int csFg[8] = { -1, 0x007, -1, 0x070, 0x700, -1, 0x007, -1 }, csBg[8] = { -1, -1, -1, 0x7F7, 0xF77, 0xFF7, 0xFF7, -1 };
+static const int csBorder[8] = { 0, 0, 2, 0, 0, 0, 1, 2 };
+
 static void CellStyle(int which) {              /* Normal, Title, Heading, Good, Bad, Neutral, Input, Total */
-  static const int face[8] = { 0, GF_BOLD, GF_BOLD, 0, 0, 0, 0, GF_BOLD }, pt[8] = { 10, 14, 10, 10, 10, 10, 10, 10 };
-  static const int fg[8] = { -1, 0x007, -1, 0x070, 0x700, -1, 0x007, -1 }, bg[8] = { -1, -1, -1, 0x7F7, 0xF77, 0xFF7, 0xFF7, -1 };
-  static const int border[8] = { 0, 0, 2, 0, 0, 0, 1, 2 };
   gx_u32 r;
   if (!grid) return;
-  if (pt[which] > 10 && RoomForRows((int)R2())) for (r = R1(); r <= R2(); r++) if (RawRowH((int)r) < pt[which] + 3) sheet->rowh[r] = (gx_u16)((pt[which] + 3) * 8);
-  Look(R1(), C1(), R2(), C2(), face[which], pt[which], fg[which], bg[which], border[which]);
+  if (csPt[which] > 10 && RoomForRows((int)R2())) for (r = R1(); r <= R2(); r++) if (RawRowH((int)r) < csPt[which] + 3) sheet->rowh[r] = (gx_u16)((csPt[which] + 3) * 8);
+  Look(R1(), C1(), R2(), C2(), csFace[which], csPt[which], csFg[which], csBg[which], csBorder[which]);
   Changed();
 }
 
@@ -2229,16 +2231,12 @@ static void ClickInContent(void) {
 /* ---- files ---------------------------------------------------------------------------------- */
 
 static int WriteTo(const char *path) {
-  gx_wbuf w; FILE *f; size_t n, want;
+  gx_wbuf w; int saved;
   gx_wb_init(&w);
   if (gx_grid_save(grid, &w) != 0 || w.err) { gx_wb_free(&w); return 0; }
-  f = fopen(path, "wb");
-  if (!f) { gx_wb_free(&w); return 0; }
-  want = w.len;                       /* gx_wb_free clears the length */
-  n = fwrite(w.p, 1, want, f);
-  fclose(f);
+  saved = sf_write(path, w.p, w.len);
   gx_wb_free(&w);
-  return n == want;
+  return saved;
 }
 
 static int SaveAs(void) {
@@ -2254,14 +2252,14 @@ static int SaveAs(void) {
   memcpy(path, reply.fullPathname + 1, (size_t)n);
   path[n] = 0;
   if (WriteTo(path)) { strncpy(curPath, path, sizeof curPath - 1); curPath[sizeof curPath - 1] = 0; curIsSample = 0; dirty = 0; return 1; }
-  SysBeep();
+  sf_failed();
   return 0;
 }
 
 static int DoSave(void) {
   if (!grid) return 1;
   if (curIsSample || curPath[0] == 0) return SaveAs();
-  if (!WriteTo(curPath)) { SysBeep(); return 0; }
+  if (!WriteTo(curPath)) { sf_failed(); return 0; }
   dirty = 0;
   return 1;
 }
@@ -2578,7 +2576,7 @@ static void CloseDoc(void) {
 static int Changes(int item) {
   return item == 253 || item == 260 || item == 264 || item == 265 || (item >= 270 && item <= 286) || (item >= 300 && item <= 314)
       || item == 400 || item == 401 || (item >= 440 && item <= 457) || (item >= 490 && item <= 493)
-      || (item >= 500 && item <= 516) || (item >= 530 && item <= 537) || item == 610;
+      || (item >= 500 && item <= 516) || (item >= 530 && item <= 537) || item == 610 || (item >= 720 && item <= 722);
 }
 
 /* One of the sixteen screen colours, or none, as a palette index; -1: cancelled or the palette is full. */
@@ -2880,6 +2878,9 @@ static void HandleMenu(int item) {
     case 272: Restyle(GX_XF_FACE, GF_UNDERLINE); break;
     case 273: case 274: case 275: case 276: Restyle(GX_XF_HALIGN, (gx_u32)(item - 273)); break;
     case 280: SetFormat("General"); break;
+    case 720: SetFormat("_($* #,##0.00_);_($* (#,##0.00);_($* \"-\"??_);_(@_)"); break;
+    case 721: SetFormat("m/d/yyyy"); break;
+    case 722: SetFormat("h:mm AM/PM"); break;
     case 281: SetFormat("0.00"); break;
     case 282: SetFormat("#,##0.00"); break;
     case 283: SetFormat("$#,##0.00"); break;
@@ -2948,7 +2949,7 @@ static void HandleMenu(int item) {
     case apple_About:
       if (!MayDiscard()) break;
       FreeGrid();
-      message = "GSX-Grids 0.8 - part of the GSX Office Suite (MIT).";
+      message = "GSX-Grids 0.8.1 - part of the GSX Office Suite (MIT).";
       CloseDocWindow();
       OpenDocWindow();
       if (docWindow) RedrawAll();
@@ -2958,10 +2959,53 @@ static void HandleMenu(int item) {
   HiliteMenu(0, menu);
 }
 
-static const pn_item gridButtons[13] = {
-  { "New", file_New, 0 }, { "Open", file_OpenDlg, 0 }, { "Save", file_Save, 0 },
-  { "Cut", 251, 1 }, { "Copy", 252, 0 }, { "Paste", 253, 0 }, { "Undo", 250, 1 },
-  { "B", 270, 1 }, { "I", 271, 0 }, { "Currency", 283, 1 }, { "Percent", 284, 0 }, { "Sum", 308, 1 }, { "Sort", 400, 1 } };
+static const pn_item gridButtons[] = {
+  { "", 0, 0, 0, PN_DROP, 84 }, { "", 1, 1, 0, PN_DROP, 100 }, { "", 285, 0, PI_DECMORE }, { "", 286, 0, PI_DECLESS },
+  { "B", 270, 1 }, { "I", 271, 0 },
+  { "\xB7", 308, 1, 0, PN_RIGHT }, { "", 400, 0, PI_SORT }, { "", 502, 0, PI_MERGE }, { "", 482, 1, PI_SHEET }, { "", 550, 0, PI_TABLE } };
+static const char *const cellStyleName[8] = { "Normal", "Title", "Heading", "Good", "Bad", "Neutral", "Input", "Total" };
+static const struct { const char *name, *code; int id; } panelFmt[8] = {
+  { "General", "General", 280 }, { "Number", "0.00", 281 }, { "Comma", "#,##0.00", 282 }, { "Currency", "$#,##0.00", 283 },
+  { "Accounting", "_($* #,##0.00_);_($* (#,##0.00);_($* \"-\"??_);_(@_)", 720 }, { "Percent", "0%", 284 },
+  { "Date", "m/d/yyyy", 721 }, { "Time", "h:mm AM/PM", 722 } };
+
+static const gx_xf *PanelXf(void) {
+  const gx_gcell *cell;
+  if (!docWindow || !grid || message) return NULL;
+  cell = gx_sheet_cell(sheet, selR, selC);
+  return &grid->xfs[cell ? cell->xf : 0];
+}
+
+static int SameColor(int at, int rgb) {
+  return rgb < 0 ? at == GX_NOCOLOR : at != GX_NOCOLOR && at < grid->c.npalette && grid->c.palette[at] == rgb;
+}
+
+static int PanelPressed(int id) {
+  const gx_xf *x = PanelXf();
+  if (!x || (id != 270 && id != 271)) return 0;
+  return (x->face & (id == 270 ? GF_BOLD : GF_ITALIC)) != 0;
+}
+
+/* cells keep the look, not the style's name: name the style that gives this look */
+static const char *PanelValue(int drop) {
+  const gx_xf *x = PanelXf(); int i;
+  if (drop == 1) {
+    const char *code = x ? grid->fmts[x->numfmt] : "General";
+    for (i = 0; i < 8; i++) if (!strcmp(code, panelFmt[i].code)) return panelFmt[i].name;
+    return "Custom";
+  }
+  if (x) for (i = 1; i < 8; i++)
+    if (x->face == csFace[i] && x->size8 == csPt[i] * 8 && x->borders == csBorder[i] && SameColor(x->fg, csFg[i]) && SameColor(x->bg, csBg[i])) return cellStyleName[i];
+  return "Normal";
+}
+
+static int PanelList(int drop, pn_item *out) {
+  int i;
+  if (drop == 0) { for (i = 0; i < 8; i++) { out[i].label = cellStyleName[i]; out[i].id = 530 + i; } return 8; }
+  for (i = 0; i < 8; i++) { out[i].label = panelFmt[i].name; out[i].id = panelFmt[i].id; }
+  out[8].label = "More..."; out[8].id = 600; out[8].gap = 1;
+  return 9;
+}
 
 /* a panel button or a Control-click menu line: run it as if chosen from the menu bar */
 static void PanelCommand(int item) {
@@ -2983,7 +3027,7 @@ int main(void) {
   InitMenus();
   lastEvent.wmTaskMask = 0x1F7FL;   /* not 0x80: a click in the button panel must not take the front from the document */
   ShowCursor();
-  pn_init(gridButtons, 13);
+  pn_init(gridButtons, sizeof gridButtons / sizeof gridButtons[0], PanelPressed, PanelValue, PanelList);
   LoadGrid(SAMPLE_PATH);
   OpenDocWindow();
   if (docWindow) RedrawAll();
@@ -2991,12 +3035,13 @@ int main(void) {
   do {
     Park();
     event = TaskMaster(0x076E, &lastEvent);
+    pn_idle(event);
     switch (event) {
       case wInSpecial:
       case wInMenuBar:  HandleMenu((int)lastEvent.wmTaskData); break;
       case wInGoAway:   CloseDoc(); break;
       case wInContent:
-        if ((GrafPortPtr)lastEvent.wmTaskData == pn_win) { int id = pn_click(lastEvent.where); if (id) PanelCommand(id); }
+        if ((GrafPortPtr)lastEvent.wmTaskData == pn_win) { int id = pn_click(lastEvent.where, docWindow); if (id) PanelCommand(id); }
         else ClickInContent();
         break;
       case keyDownEvt:

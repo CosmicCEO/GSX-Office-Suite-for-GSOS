@@ -89,6 +89,34 @@ static int title_style(const gx_deck *d) {
   gx_u32 k; for (k = 0; k < d->c.nstyles; k++) if (!strcmp(d->c.styles[k].name, "Title")) return d->c.styles[k].id;
   return -1;
 }
+static int placed(gx_u8 role) { return role == GR_TITLE || role == GR_BODY || role == GR_SUBTITLE || role == GR_TEXT || role == GR_IMAGE || role == GR_TABLEPH; }
+static int like(gx_u8 a, gx_u8 b) { return a == b || ((a == GR_BODY || a == GR_SUBTITLE) && (b == GR_BODY || b == GR_SUBTITLE)); }
+int gx_deck_set_layout(gx_deck *d, gx_u32 i, gx_u32 oid) {
+  gx_slide *s; const gx_layout_def *l = gx_deck_find_layout(d, oid); gx_u32 p, k; gx_u8 used[GX_MAX_BOXES];
+  if (i >= d->nslides || !l) return GX_E_FORMAT;
+  s = &d->slides[i];
+  memset(used, 0, sizeof used);
+  for (p = 0; p < l->nph; p++) {
+    const gx_ph *h = &l->ph[p]; gx_box *b = NULL;
+    for (k = 0; k < s->nboxes; k++) if (!used[k] && like(s->boxes[k].role, h->role)) { used[k] = 1; b = &s->boxes[k]; break; }
+    if (!b) {
+      int rc = gx_deck_add_box(d, s, h->role == GR_TABLEPH ? GB_TABLE : h->role == GR_IMAGE ? GB_RECT : GB_TEXT, h->x, h->y, h->w, h->h, &b);
+      if (rc) return rc;
+      used[s->nboxes - 1] = 1;
+      if (b->kind == GB_TABLE) gx_story_set_utf8(gx_deck_box_story(d, b), "\t\t\n\t\t\n\t\t", 8);
+    }
+    b->role = h->role; b->x = h->x; b->y = h->y; b->w = h->w; b->h = h->h;
+  }
+  for (k = s->nboxes; k-- > 0; ) {          /* a placeholder the new layout does not have goes only if it is empty */
+    const gx_story *st;
+    if (used[k] || !placed(s->boxes[k].role) || s->boxes[k].kind != GB_TEXT) continue;
+    st = gx_deck_box_story(d, &s->boxes[k]);
+    if (!st || st->tlen <= 1) gx_deck_delete_box(d, s, k);
+  }
+  s->layout_oid = oid;
+  gx_deck_defaults(d);
+  return GX_OK;
+}
 int gx_deck_reset_slide(gx_deck *d, gx_u32 i) {
   gx_slide *s; const gx_layout_def *l; gx_u32 p, k; gx_u8 used[GX_MAX_BOXES];
   if (i >= d->nslides) return GX_E_FORMAT;

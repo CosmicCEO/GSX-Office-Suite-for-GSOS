@@ -12,3 +12,4 @@ bridge-rs/target/
 .DS_Store
 *.dSYM/
 tests/test_sect
+tests/test_savefile

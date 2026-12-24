@@ -94,6 +94,7 @@ int  gx_deck_layout_index(const gx_deck *d, gx_u32 oid);
 int  gx_deck_insert_layout(gx_deck *d, const char *name);             /* a title-and-content layout at the end; its index */
 int  gx_deck_rename_layout(gx_deck *d, gx_u32 i, const char *name);
 int  gx_deck_delete_layout(gx_deck *d, gx_u32 i);                     /* refused while a slide uses it, or for the last one */
+int  gx_deck_set_layout(gx_deck *d, gx_u32 slide, gx_u32 layout_oid);  /* move the slide to another layout, keeping its text */
 int  gx_deck_reset_slide(gx_deck *d, gx_u32 i);                       /* placeholders back to the layout's places and looks */
 
 /* Master view: the slides are swapped for one editable page per master: slide master, each layout, notes master,

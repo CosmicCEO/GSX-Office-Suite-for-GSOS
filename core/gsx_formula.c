@@ -58,7 +58,8 @@ void gx_col_name(gx_u16 col, char out[4]) {
 }
 
 /* ================= compile ================= */
-typedef struct { const char *s; size_t i; gx_grid *g; gx_wbuf *o; int err; size_t errpos; } P;
+typedef struct { const char *s; size_t i; gx_grid *g; gx_wbuf *o; int err; size_t errpos; int depth; } P;
+#define MAX_NEST 16      /* brackets, calls and signs inside each other: each level uses IIgs stack */
 static void fail(P *p) { if (!p->err) { p->err = 1; p->errpos = p->i; } }
 static void skipws(P *p) { while (p->s[p->i] == ' ' || p->s[p->i] == '\t') p->i++; }
 static void e_ref(gx_wbuf *o, gx_u16 col, gx_u32 row, gx_u8 fl) { gx_wb_u16(o, col); gx_wb_u16(o, (gx_u16)row); gx_wb_u8(o, fl); }
@@ -76,6 +77,36 @@ static int parse_cellref(P *p, gx_u16 *col, gx_u32 *row, gx_u8 *fl, size_t *save
   *col = (gx_u16)(c - 1); *row = r - 1; p->i = i; return 1;
 }
 static void expr(P *p);
+static int name_char(char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.'; }
+
+/* apart from call(), so the name buffer is not on the stack while the arguments are parsed */
+static void emit_call(P *p, size_t st, size_t end, int argc) {
+  char up[80]; size_t q, n = end - st; const FuncDef *fd;
+  if (n > 79) n = 79;
+  for (q = 0; q < n; q++) { char c = p->s[st + q]; up[q] = (char)((c >= 'a' && c <= 'z') ? c - 32 : c); }
+  up[n] = 0;
+  fd = func_by_name(up);
+  if (fd) { if (argc < fd->minargs || (fd->maxargs >= 0 && argc > fd->maxargs)) { fail(p); return; } gx_wb_u8(p->o, T_FUNC); gx_wb_u16(p->o, fd->id); gx_wb_u8(p->o, (gx_u8)argc); }
+  else { gx_wb_u8(p->o, T_FUNCN); gx_wb_pstr(p->o, up); gx_wb_u8(p->o, (gx_u8)argc); }
+}
+
+static void call(P *p, size_t end) {      /* p->i is at the name, end at its bracket */
+  const char *s = p->s; size_t st = p->i; int argc = 0;
+  p->i = end + 1; skipws(p);
+  if (s[p->i] == ')') p->i++;
+  else for (;;) {
+    skipws(p);
+    if (s[p->i] == ',' || s[p->i] == ')') gx_wb_u8(p->o, T_MISSING); else expr(p);
+    argc++; skipws(p);
+    if (p->err) return;
+    if (s[p->i] == ',') { p->i++; continue; }
+    if (s[p->i] == ')') { p->i++; break; }
+    fail(p); return;
+  }
+  emit_call(p, st, end, argc);
+}
+
+static void reference(P *p);
 static void primary(P *p) {
   const char *s = p->s; skipws(p);
   if (p->err) return;
@@ -100,8 +131,15 @@ static void primary(P *p) {
     for (k = 0; k < 7; k++) if (!strncmp(s + p->i, E[k], strlen(E[k]))) { p->i += strlen(E[k]); gx_wb_u8(p->o, T_ERR); gx_wb_u8(p->o, (gx_u8)k); return; }
     fail(p); return;
   }
+  { size_t j = p->i; while (name_char(s[j])) j++;
+    if (j > p->i && s[j] == '(') { call(p, j); return; } }
+  reference(p);
+}
+
+/* identifier or sheet-qualified reference */
+static void reference(P *p) {
+  const char *s = p->s;
   {
-    /* identifier, sheet-qualified reference, or function */
     size_t st = p->i, j = st; char name[80]; int sheet = -1; gx_u16 c1, c2; gx_u32 r1, r2; gx_u8 f1, f2; size_t sv;
     if (s[j] == '\'') {
       size_t k = 0; j++;
@@ -119,24 +157,6 @@ static void primary(P *p) {
         gx_u32 q; for (q = 0; q < p->g->nsheets; q++) if (!strcmp(p->g->sheets[q]->name, name)) sheet = (int)q;
         if (sheet < 0) { fail(p); return; }
         p->i = j + 1;
-      } else if (s[j] == '(') {
-        char up[80]; size_t q; const FuncDef *fd; int argc = 0;
-        for (q = 0; name[q]; q++) up[q] = (char)((name[q] >= 'a' && name[q] <= 'z') ? name[q] - 32 : name[q]); up[q] = 0;
-        p->i = j + 1; skipws(p);
-        if (s[p->i] == ')') p->i++;
-        else for (;;) {
-          skipws(p);
-          if (s[p->i] == ',' || s[p->i] == ')') gx_wb_u8(p->o, T_MISSING); else expr(p);
-          argc++; skipws(p);
-          if (p->err) return;
-          if (s[p->i] == ',') { p->i++; continue; }
-          if (s[p->i] == ')') { p->i++; break; }
-          fail(p); return;
-        }
-        fd = func_by_name(up);
-        if (fd) { if (argc < fd->minargs || (fd->maxargs >= 0 && argc > fd->maxargs)) { fail(p); return; } gx_wb_u8(p->o, T_FUNC); gx_wb_u16(p->o, fd->id); gx_wb_u8(p->o, (gx_u8)argc); }
-        else { gx_wb_u8(p->o, T_FUNCN); gx_wb_pstr(p->o, up); gx_wb_u8(p->o, (gx_u8)argc); }
-        return;
       } else {
         char up[80]; size_t q;
         for (q = 0; name[q]; q++) up[q] = (char)((name[q] >= 'a' && name[q] <= 'z') ? name[q] - 32 : name[q]); up[q] = 0;
@@ -154,11 +174,14 @@ static void primary(P *p) {
     gx_wb_u8(p->o, T_REF); e_ref(p->o, c1, r1, f1);
   }
 }
-static void unary(P *p) {
+static void unary(P *p) {          /* every way of nesting passes through here */
   skipws(p);
+  if (p->depth > MAX_NEST) { fail(p); return; }
+  p->depth++;
   if (p->s[p->i] == '-') { p->i++; unary(p); gx_wb_u8(p->o, T_NEG); }
   else if (p->s[p->i] == '+') { p->i++; unary(p); gx_wb_u8(p->o, T_POS); }
   else primary(p);
+  p->depth--;
 }
 static void pct(P *p) { unary(p); for (;;) { skipws(p); if (p->s[p->i] == '%' && !p->err) { p->i++; gx_wb_u8(p->o, T_PCT); } else break; } }
 static void powr(P *p) { pct(p); for (;;) { skipws(p); if (p->s[p->i] == '^' && !p->err) { p->i++; pct(p); gx_wb_u8(p->o, T_POW); } else break; } }
@@ -186,7 +209,7 @@ static void expr(P *p) {
   }
 }
 int gx_formula_compile(gx_grid *g, const char *text, gx_wbuf *tok, int *errpos) {
-  P p; p.s = text; p.i = 0; p.g = g; p.o = tok; p.err = 0; p.errpos = 0;
+  P p; p.s = text; p.i = 0; p.g = g; p.o = tok; p.err = 0; p.errpos = 0; p.depth = 0;
   expr(&p); skipws(&p);
   if (!p.err && text[p.i]) fail(&p);
   if (tok->err) return tok->err;

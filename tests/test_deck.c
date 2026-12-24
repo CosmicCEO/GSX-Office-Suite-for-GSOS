@@ -346,4 +346,20 @@ static void test_073(void) {
   gx_deck_free(d);
 }
 
-int main(void) { RUN(test_073); RUN(test_line_geometry); RUN(test_072); RUN(test_dtable); RUN(test_layouts_reset_align_size); RUN(test_master_view); RUN(test_themes); RUN(test_text_extras); RUN(test_tabs); RUN(test_objects); RUN(test_history); RUN(test_tables_master_layouts); RUN(test_duplicate); RUN(test_build); RUN(test_title_style); RUN(test_roundtrip); RUN(test_outline); RUN(test_hostile); DONE(); }
+static void test_set_layout(void) {      /* 0.8.1: the Layout drop-down changes the current slide */
+  gx_deck *d = gx_deck_new(); gx_slide *s; gx_eff ef; gx_u8 v = GF_BOLD;
+  CHECK_EQ(gx_deck_std_layouts(d), 0);
+  CHECK_EQ(gx_deck_add_slide(d, d->layouts[0].oid, 0, NULL), 0); s = &d->slides[0];
+  gx_story_insert(gx_deck_box_story(d, &s->boxes[0]), 0, "Hi", 2); gx_story_format(gx_deck_box_story(d, &s->boxes[0]), 0, 2, GP_FACE, &v, 1);
+  gx_story_insert(gx_deck_box_story(d, &s->boxes[1]), 0, "Sub", 3);
+  CHECK_EQ(gx_deck_set_layout(d, 0, d->layouts[1].oid), 0); s = &d->slides[0];          /* subtitle text becomes the body */
+  CHECK(s->layout_oid == d->layouts[1].oid && s->nboxes == 2 && s->boxes[1].role == GR_BODY && gx_deck_box_story(d, &s->boxes[1])->tlen >= 3);
+  CHECK(s->boxes[1].y == d->layouts[1].ph[1].y && s->boxes[1].h == d->layouts[1].ph[1].h);
+  gx_eff_char(&d->c, gx_deck_box_story(d, &s->boxes[0]), 0, &ef); CHECK(ef.face == GF_BOLD);       /* formatting stays */
+  CHECK_EQ(gx_deck_set_layout(d, 0, d->layouts[3].oid), 0); CHECK_EQ(d->slides[0].nboxes, 2);      /* Blank keeps text */
+  gx_deck_add_slide(d, d->layouts[1].oid, 1, NULL);
+  CHECK_EQ(gx_deck_set_layout(d, 1, d->layouts[3].oid), 0); CHECK_EQ(d->slides[1].nboxes, 0);      /* empty boxes go */
+  CHECK(gx_deck_set_layout(d, 1, 999999u) != 0); CHECK(gx_deck_set_layout(d, 9, d->layouts[0].oid) != 0);
+  gx_deck_free(d);
+}
+int main(void) { RUN(test_set_layout); RUN(test_073); RUN(test_line_geometry); RUN(test_072); RUN(test_dtable); RUN(test_layouts_reset_align_size); RUN(test_master_view); RUN(test_themes); RUN(test_text_extras); RUN(test_tabs); RUN(test_objects); RUN(test_history); RUN(test_tables_master_layouts); RUN(test_duplicate); RUN(test_build); RUN(test_title_style); RUN(test_roundtrip); RUN(test_outline); RUN(test_hostile); DONE(); }

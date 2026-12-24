@@ -766,6 +766,22 @@ static void test_073(void) {
   CHECK(S()->cond.v[S()->cond.n - 1].c1 == 7);
   gx_brush_free(&br); gx_grid_free(G);
 }
+/* 0.8.1 (#3): nesting is limited, so the parser cannot overflow the IIgs stack */
+static void test_nesting_limit(void) {
+  static const char *open_[4] = { "(", "ABS(", "-", "IF(1," };
+  static const char *shut[4] = { ")", ")", "", ")" };
+  static char f[1400]; int k, n, i, ep = 0;
+  G = gx_grid_new();
+  for (k = 0; k < 4; k++) for (n = 8; n <= 208; n += 200) {
+    f[0] = 0;
+    for (i = 0; i < n; i++) strcat(f, open_[k]);
+    strcat(f, "1");
+    for (i = 0; i < n; i++) strcat(f, shut[k]);
+    if (n == 8) CHECK_EQ(gx_grid_set_formula(G, S(), 0, 0, f, &ep), 0);
+    else CHECK(gx_grid_set_formula(G, S(), 0, 0, f, &ep) != 0);
+  }
+  gx_grid_free(G);
+}
 static void test_review_08(void) {
   gx_wbuf w; gx_grid *back = NULL;
   G = gx_grid_new(); IN("A1", "=1/0"); IN("A3", "x"); F("B1", "COUNTIF(A1:A3,A1)"); gx_grid_recalc(G);
@@ -775,4 +791,4 @@ static void test_review_08(void) {
   gx_wb_init(&w); CHECK_EQ(gx_grid_save(G, &w), 0); CHECK_EQ(gx_grid_load(w.p, w.len, &back), 0);
   gx_wb_free(&w); gx_grid_free(back); gx_grid_free(G);
 }
-int main(void) { RUN(test_review_08); RUN(test_073); RUN(test_rules_filter_paint); RUN(test_copy_sheet_refs); RUN(test_copy_replace); RUN(test_cell_styles); RUN(test_format_choices); RUN(test_typed); RUN(test_func_set_c); RUN(test_071); RUN(test_library); RUN(test_names_tables); RUN(test_cells_merge_series); RUN(test_history); RUN(test_incremental); RUN(test_sheet_ops); RUN(test_replace); RUN(test_arith); RUN(test_func_set_a); RUN(test_func_set_b); RUN(test_edit_ops); RUN(test_decimals); RUN(test_chain); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }
+int main(void) { RUN(test_review_08); RUN(test_nesting_limit); RUN(test_073); RUN(test_rules_filter_paint); RUN(test_copy_sheet_refs); RUN(test_copy_replace); RUN(test_cell_styles); RUN(test_format_choices); RUN(test_typed); RUN(test_func_set_c); RUN(test_071); RUN(test_library); RUN(test_names_tables); RUN(test_cells_merge_series); RUN(test_history); RUN(test_incremental); RUN(test_sheet_ops); RUN(test_replace); RUN(test_arith); RUN(test_func_set_a); RUN(test_func_set_b); RUN(test_edit_ops); RUN(test_decimals); RUN(test_chain); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }

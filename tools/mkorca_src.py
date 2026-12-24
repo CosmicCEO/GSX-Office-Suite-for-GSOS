@@ -91,6 +91,7 @@ def main():
     srcs.append(os.path.join(ROOT, "platform", "gsxtext.h"))
     srcs.append(os.path.join(ROOT, "platform", "gsxcolor.h"))
     srcs.append(os.path.join(ROOT, "platform", "gsxpanel.h"))
+    srcs.append(os.path.join(ROOT, "platform", "gsxfile.h"))
     checked = srcs + [os.path.join(ROOT, "platform", f) for f in ("gsxview.c", "gsxgrid.c", "gsxslides.c", "gsxoffice.c")]
     bad = [m for p in checked for m in lint(os.path.relpath(p, ROOT), open(p).read())]
     if bad: sys.exit("\n".join(bad))

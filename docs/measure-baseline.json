@@ -1,11 +1,11 @@
 {
  "grids.arrow": {
-  "median": 0.13,
+  "median": 0.15,
   "runs": 3,
   "spread": 0.0
  },
  "grids.launch": {
-  "median": 8.28,
+  "median": 8.55,
   "runs": 3,
   "spread": 0.0
  },
@@ -15,7 +15,7 @@
   "spread": 0.0
  },
  "grids.return": {
-  "median": 0.3,
+  "median": 0.33,
   "runs": 3,
   "spread": 0.0
  },
@@ -25,7 +25,7 @@
   "spread": 0.0
  },
  "slides.launch": {
-  "median": 6.67,
+  "median": 7.23,
   "runs": 3,
   "spread": 0.0
  },
@@ -35,12 +35,12 @@
   "spread": 0.0
  },
  "slides.select": {
-  "median": 0.95,
+  "median": 1.22,
   "runs": 3,
   "spread": 0.0
  },
  "slides.show": {
-  "median": 1.43,
+  "median": 1.38,
   "runs": 3,
   "spread": 0.0
  },
@@ -50,7 +50,7 @@
   "spread": 0.0
  },
  "write.launch": {
-  "median": 9.1,
+  "median": 9.37,
   "runs": 3,
   "spread": 0.0
  },

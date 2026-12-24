@@ -10,7 +10,7 @@ Paths come from options or the environment: CGH_DIR, CGH_ROM, CGH_BOOT_DISK, CGH
 """
 import argparse, json, os, statistics, sys
 
-ZOOM_BOX, START_SHOW, SLIDE_2 = (636, 65), (574, 39), (67, 119)      # 640x400 screen pixels
+ZOOM_BOX, SLIDE_2 = (636, 65), (67, 119)      # 640x400 screen pixels
 RIGHT_ARROW = 0x3C                               # ADB key code
 
 
@@ -23,7 +23,7 @@ SCRIPTS = {
     "write":  ("GSXWRITE", [("keystroke", key("a"), 100), ("return", key("\r"), 60), ("repaint", click(ZOOM_BOX), 60)]),
     "grids":  ("GSXGRIDS", [("arrow", lambda m: m.key(RIGHT_ARROW), 60), ("type", key("1"), 30),
                             ("return", key("\r"), 60), ("repaint", click(ZOOM_BOX), 60)]),
-    "slides": ("GSXSLIDES", [("select", click(SLIDE_2), 200), ("show", click(START_SHOW), 60), ("next", key(" "), 60)]),
+    "slides": ("GSXSLIDES", [("select", click(SLIDE_2), 200), ("show", lambda m: m.hotkey("g", apple=True), 60), ("next", key(" "), 60)]),
 }
 
 

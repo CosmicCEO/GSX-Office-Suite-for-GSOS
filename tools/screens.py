@@ -49,11 +49,16 @@ SCENARIOS = {
     "write-scroll": ("GSXWRITE", [("returns", keys("\r" * 12)), ("back", keys("\x7f" * 3 + "end"))]),
     # A full relayout and repaint. It once overflowed the stack and left the window undrawn, with every suite passing.
     "write-zoom": ("GSXWRITE", [("typed", keys("Hello\r")), ("zoomed", click((636, 65))), ("back", click((636, 65)))]),
-    "write-nodoc": ("GSXWRITE", [("closed", apple("w")), ("menu", menu(310, 0)), ("new", apple("n"))]),
+    "write-nodoc": ("GSXWRITE", [("closed", apple("w")), ("menu", menu(310, 0)), ("typed", keys("a\r\x7f")), ("new", apple("n"))]),
     "grids-type": ("GSXGRIDS", [("value", lambda m: (m.click(*cell("B", 3)), m.type("500\r"))),
                                 ("formula", lambda m: (m.click(*cell("C", 2)), m.type("=B2*2\r")))]),
     "grids-nodoc": ("GSXGRIDS", [("closed", apple("w")), ("menu", menu(310, 0)), ("new", apple("n"))]),
-    "slides-show": ("GSXSLIDES", [("show", click((574, 39))), ("next", keys(" "))]),
+    "slides-show": ("GSXSLIDES", [("show", apple("g")), ("next", keys(" "))]),
+    # the panel's drop-downs: open one, then choose a line
+    "write-panel": ("GSXWRITE", [("list", click((53, 39))), ("chosen", click((28, 90)))]),
+    "grids-panel": ("GSXGRIDS", [("list", click((148, 39))), ("chosen", click((165, 178)))]),
+    "slides-panel": ("GSXSLIDES", [("list", click((63, 39))), ("chosen", click((60, 90))), ("undone", apple("z"))]),
+    "write-hidden": ("GSXWRITE", [("off", menu(118, 6)), ("on", menu(118, 6))]),
     "slides-nodoc": ("GSXSLIDES", [("closed", apple("w")), ("menu", menu(310, 0)), ("new", apple("n"))]),
 }
 

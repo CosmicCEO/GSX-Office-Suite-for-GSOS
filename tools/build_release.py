@@ -26,7 +26,7 @@ def main():
     ap.add_argument("--cgh", required=True); ap.add_argument("--rom", required=True)
     ap.add_argument("--boot-disk", required=True); ap.add_argument("--orca-disk", required=True)
     ap.add_argument("--work", required=True); ap.add_argument("--apps", default="gsxoffice,gsxwrite,gsxgrids,gsxslides")
-    ap.add_argument("--size", default="2M"); ap.add_argument("--version", default="0.8")
+    ap.add_argument("--size", default="2M"); ap.add_argument("--version", default="0.8.1")
     ap.add_argument("--suites", action="store_true", help="also build and run the on-device test suites; each must report 0 failed")
     ap.add_argument("--reuse-build", action="store_true", help="skip the emulator; use exes already in WORK/exe")
     a = ap.parse_args()
