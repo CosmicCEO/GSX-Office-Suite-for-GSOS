@@ -355,8 +355,8 @@ static int update_full(const gx_common *c, const gx_wdoc *d, const gx_story *s, 
 }
 static int grow(void **p, gx_u32 n, gx_u32 size) { void *np = gx_realloc(*p, n * size); if (np) *p = np; return np != NULL; }
 
-int gx_layout_update(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx_u16 width, gx_measure_fn m, void *ctx,
-                     gx_layout *l, gx_u32 eoff, long delta, gx_layout *paged, gx_u32 *lo, gx_u32 *hi) {
+static int update_range(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx_u16 width, gx_measure_fn m, void *ctx,
+                        gx_layout *l, gx_u32 eoff, gx_u32 added, long delta, gx_layout *paged, gx_u32 *lo, gx_u32 *hi) {
   gx_u32 np = s->npars, pf, pl, last, k, h, tl, ntail = 0, nmid, mpar, i, nl; long dpar, dy = 0, next_old = -1;
   gx_layout mid; gx_u32 *mpary, *mparline, yend = 0; int rc, has_tail, same;
   if (paged) { *lo = 1; *hi = 0; }
@@ -366,7 +366,7 @@ int gx_layout_update(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx
   /* A section break that came or went changes the width of paragraphs after the edit. Plain typing cannot do that. */
   if (d && s == d->body && (delta != 1 || dpar) && gx_sect_count(d) != l->nsect) return update_full(c, d, s, width, m, ctx, l);
   if (eoff > s->tlen - 1) eoff = s->tlen - 1;
-  last = eoff + (delta > 0 ? (gx_u32)delta : 0); if (last > s->tlen - 1) last = s->tlen - 1;
+  last = eoff + added; if (last > s->tlen - 1) last = s->tlen - 1;
   pf = gx_story_par_index(s, eoff, NULL); pl = gx_story_par_index(s, last, NULL);
   if (pf >= l->npar || pf > pl) return update_full(c, d, s, width, m, ctx, l);
   has_tail = (pl + 1 < np);
@@ -424,4 +424,13 @@ int gx_layout_update(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx
 done:
   gx_free(mpary); gx_free(mparline); gx_layout_free(&mid);
   return rc;
+}
+
+int gx_layout_update(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx_u16 width, gx_measure_fn m, void *ctx,
+                     gx_layout *l, gx_u32 eoff, long delta, gx_layout *paged, gx_u32 *lo, gx_u32 *hi) {
+  return update_range(c, d, s, width, m, ctx, l, eoff, delta > 0 ? (gx_u32)delta : 0, delta, paged, lo, hi);
+}
+int gx_layout_splice(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx_u16 width, gx_measure_fn m, void *ctx,
+                     gx_layout *l, gx_u32 eoff, gx_u32 added, long delta) {
+  return update_range(c, d, s, width, m, ctx, l, eoff, added, delta, NULL, NULL, NULL);
 }

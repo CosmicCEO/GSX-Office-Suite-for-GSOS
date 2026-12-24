@@ -166,6 +166,52 @@ nomem:
   for (q = u; q; q = q->joined ? q->next : NULL) for (k = 0; k < 4; k++) { gx_free(q->a[k].spare); q->a[k].spare = NULL; }
   return GX_E_NOMEM;
 }
+/* 2: the two items are the same. 1: paragraphs or runs that differ in length only, so their first *both characters
+ * still look alike. 0: different. */
+static int same_item(int k, const void *a, const void *b, gx_u32 *both) {
+  gx_u32 x, y;
+  switch (k) {
+    case 1: { const gx_par *p = (const gx_par *)a, *q = (const gx_par *)b; if (p->style != q->style || !gx_props_equal(&p->props, &q->props)) return 0; x = p->len; y = q->len; break; }
+    case 2: { const gx_run *p = (const gx_run *)a, *q = (const gx_run *)b; if (p->style != q->style || !gx_props_equal(&p->props, &q->props)) return 0; x = p->len; y = q->len; break; }
+    default: { const gx_mark *p = (const gx_mark *)a, *q = (const gx_mark *)b; return p->len == q->len && (!p->len || !memcmp(p->data, q->data, p->len)) ? 2 : 0; }
+  }
+  if (x == y) return 2;
+  *both = x < y ? x : y; return 1;
+}
+/* Characters covered by the first n items of array k. */
+static gx_u32 chars_in(const gx_story *s, int k, gx_u32 n) {
+  gx_u32 i, pos = 0;
+  if (k == 0) return n;
+  if (k == 1) { for (i = 0; i < n; i++) pos += s->pars[i].len; return pos; }
+  if (k == 2) { for (i = 0; i < n; i++) pos += s->runs[i].len; return pos; }
+  for (i = 0; n && i < s->tlen; i++) if (gx_is_marker(s->text[i])) n--;      /* just past marker n-1 */
+  return i;
+}
+/* Narrow chg_head and chg_tail by what a swap changed. A step often records the whole story (formatting), so the
+ * items that came out equal are trimmed from both ends. u now holds the old ones. */
+static void note_change(gx_story *s, const gx_ustep *u) {
+  int k;
+  for (k = 0; k < 4; k++) {
+    void **p; gx_u32 *n, *cap, m, was, cp = 0, cs = 0, from, to, t, head = 0, tail = 0; const gx_span *a = &u->a[k]; const gx_u8 *now, *old = (const gx_u8 *)a->p;
+    story_arrays(s, &p, &n, &cap, k); m = *n - a->pre - a->suf; was = a->n; now = (const gx_u8 *)*p + a->pre * ELEM[k];
+    if (!k) {                                   /* the text: a call and a 32-bit multiply per byte take seconds */
+      const gx_u8 *a1 = now, *b1 = old; gx_u32 lim = m < was ? m : was;
+      while (cp < lim && *a1++ == *b1++) cp++;
+      lim -= cp; a1 = now + m; b1 = old + was;
+      while (cs < lim && *--a1 == *--b1) cs++;
+    } else {
+      while (cp < m && cp < was && same_item(k, now + cp * ELEM[k], old + cp * ELEM[k], &head) == 2) cp++;
+      while (cs < m - cp && cs < was - cp && same_item(k, now + (m - 1 - cs) * ELEM[k], old + (was - 1 - cs) * ELEM[k], &tail) == 2) cs++;
+    }
+    if (cp == m && cp == was) continue;
+    from = a->pre + cp; to = a->pre + m - cs;                               /* items that differ, as they are now */
+    if (k == 3) { t = 0; if (from) t = chars_in(s, k, from); from = t; }    /* up to the next marker: just past the one before */
+    else from = chars_in(s, k, from);
+    from += head; t = s->tlen - chars_in(s, k, to) + tail;
+    if (from < s->chg_head) s->chg_head = from;
+    if (t < s->chg_tail) s->chg_tail = t;
+  }
+}
 /* Put u's middles into s and the ones they replace into u, so that u then takes the change back. */
 static void swap_step(gx_story *s, gx_ustep *u) {
   int k;
@@ -198,13 +244,17 @@ static int begin_edit(gx_story *s, const gx_u32 *f) {
 static int step(gx_story *s, gx_ustep **from, gx_ustep **to) {
   int first = 1, prev = 0, more, rc;
   if ((rc = reserve(s, *from))) return rc;
+  s->chg_head = s->chg_tail = (gx_u32)-1;
   do {
     gx_ustep *u = *from;
     swap_step(s, u);
+    note_change(s, u);
     *from = u->next; more = u->joined && *from;
     u->joined = first ? 0 : prev; prev = more; first = 0;
     u->next = *to; *to = u;
   } while (more);
+  if (s->chg_head > s->tlen) s->chg_head = s->tlen;                 /* nothing differed */
+  if (s->chg_tail > s->tlen - s->chg_head) s->chg_tail = s->tlen - s->chg_head;
   return GX_OK;
 }
 int gx_story_undo(gx_story *s) {
@@ -552,7 +602,7 @@ int gx_story_set_utf8(gx_story *s, const char *utf8, gx_u32 n) {
   if (!s->undo) { free_steps(&s->redo, &s->nredo); s->edits++; }
   {
     gx_story keep;
-    if (s->undo) { gx_node *x = s->extras; s->extras = tmp->extras; tmp->extras = x; }   /* unknown chunks stay: undo does not record them */
+    { gx_node *x = s->extras; s->extras = tmp->extras; tmp->extras = x; }   /* unknown chunks stay: undo does not record them */
     keep = *s;
     free_content(s);
     *s = *tmp; s->undo = keep.undo; s->redo = keep.redo; s->nundo = keep.nundo; s->nredo = keep.nredo; s->undo_on = keep.undo_on; s->edits = keep.edits;

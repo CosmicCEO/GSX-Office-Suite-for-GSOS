@@ -88,6 +88,43 @@ static void test_update_plain(void) { run(0, 11u, T_STEPS_WORD); }
 static void test_update_table(void) { run(1, 23u, T_STEPS_WORD); }
 static void test_update_breaks(void) { run(2, 7u, T_STEPS_WORD); }
 
+/* after undo and redo of any edit, relaying only the reported range equals a full layout */
+static void run_undo(unsigned seed, int steps) {
+  gx_wdoc *d = gx_wdoc_new(); gx_story *b = d->body; gx_layout cur, full; int it, k;
+  const char *txt = "The quick brown fox jumps over the lazy dog and keeps running far away from here\nSecond paragraph with some more words to wrap around the narrow width ok\nThird short\nFourth paragraph that is also fairly long so that it needs several lines of text\n";
+  CHECK_EQ(gx_wdoc_from_text(d, txt, (gx_u32)strlen(txt)), 0);
+  b->undo_on = 0; b->undo_on = 1;
+  CHECK_EQ(gx_layout_story(&d->c, d, b, 1600, 0, meas, NULL, &cur), 0);
+  for (it = 0; it < steps; it++) {
+    gx_u32 off, len, j, was; gx_u8 buf[16], v; int op;
+    seed = seed * 1103515245u + 12345u; op = (int)((seed >> 16) % 6);
+    off = (seed >> 3) % b->tlen; len = 1 + (seed >> 9) % 9; v = (gx_u8)(1 + (seed >> 11) % 3);
+    for (j = 0; j < len; j++) buf[j] = (gx_u8)((seed >> j) % 5 == 0 ? '\r' : 'a' + (seed >> j) % 26);
+    switch (op) {
+      case 0: gx_story_insert(b, off, buf, len); break;
+      case 1: gx_story_delete(b, off, len * 3); break;
+      case 2: gx_story_format(b, off, len * 2, GP_FACE, &v, 1); break;
+      case 3: { gx_u8 in[2] = { 200, 0 }; gx_story_par_prop(b, off, GP_INDENT_L, in, 2); } break;
+      case 4: gx_story_insert(b, off, buf, len); gx_story_format(b, off, len, GP_FACE, &v, 1); gx_story_undo_join(b); break;
+      default: gx_story_insert(b, off, "\r", 1); break;
+    }
+    if (!b->undo) continue;
+    gx_layout_free(&cur); CHECK_EQ(gx_layout_story(&d->c, d, b, 1600, 0, meas, NULL, &cur), 0);
+    for (k = 0; k < 3; k++) {                       /* undo, redo, undo */
+      was = b->tlen;
+      CHECK_EQ(k == 1 ? gx_story_redo(b) : gx_story_undo(b), 0);
+      CHECK_EQ(gx_layout_splice(&d->c, d, b, 1600, meas, NULL, &cur, b->chg_head, b->tlen - b->chg_head - b->chg_tail, (long)b->tlen - (long)was), 0);
+      CHECK_EQ(gx_layout_story(&d->c, d, b, 1600, 0, meas, NULL, &full), 0);
+      if (!same(&cur, &full)) { CHECK(0); printf("  splice mismatch at step %d op %d k %d head %u tail %u\n", it, op, k, b->chg_head, b->chg_tail); }
+      gx_layout_free(&full);
+    }
+    CHECK_EQ(gx_story_redo(b), 0);
+    if (b->tlen > 900) gx_story_delete(b, 0, b->pars[0].len);
+  }
+  gx_layout_free(&cur); gx_wdoc_free(d);
+}
+static void test_update_undo(void) { run_undo(31u, T_STEPS_WORD); }
+
 /* Host only: with this in the device build the whole suite hangs on the IIgs, even when the test is not called.
  * The cause is not known. The layout code it covers passes the device suite. */
 #ifndef __ORCAC__
@@ -109,4 +146,4 @@ int main(void) {
 #ifndef __ORCAC__
   RUN(test_update_drop_section);
 #endif
-  RUN(test_update_plain); RUN(test_update_table); RUN(test_update_breaks); DONE(); }
+  RUN(test_update_plain); RUN(test_update_table); RUN(test_update_breaks); RUN(test_update_undo); DONE(); }
