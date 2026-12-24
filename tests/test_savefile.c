@@ -4,6 +4,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "t.h"
+#include "../core/gsx_base.h"
 #include "../platform/gsxfile.h"
 
 static int reads(const char *p, const char *want) {
@@ -24,4 +25,15 @@ static void test_failed_save_keeps_old(void) {
   chmod("build/sf", 0755);
   CHECK(reads("build/sf/DOC", "two!"));
 }
-int main(void) { mkdir("build", 0755); mkdir("build/sf", 0755); RUN(test_save_replaces); RUN(test_failed_save_keeps_old); DONE(); }
+/* memory is short on the IIgs: nested groups are written into one buffer of exactly the final size */
+static void test_serialize_one_buffer(void) {
+  gx_node *g = gx_node_new("GRID", GX_F_GROUP), *s = gx_node_new("SHET", GX_F_GROUP), *c = gx_node_new("CELL", 0), *back = NULL;
+  static unsigned char data[100]; gx_wbuf w;
+  gx_node_set(c, data, sizeof data); gx_node_add_kid(s, c); gx_node_add_kid(g, s);
+  gx_wb_init(&w);
+  CHECK(!gx_serialize(g, &w)); CHECK(w.cap == w.len);
+  CHECK(w.len == 8 + 8 + 8 + 8 + 100 + 8);
+  CHECK(!gx_parse(w.p, w.len, &back) && back && back->kids && back->kids->kids && back->kids->kids->len == 100);
+  gx_node_free_list(back); gx_node_free_list(g); gx_wb_free(&w);
+}
+int main(void) { mkdir("build", 0755); mkdir("build/sf", 0755); RUN(test_save_replaces); RUN(test_failed_save_keeps_old); RUN(test_serialize_one_buffer); DONE(); }
