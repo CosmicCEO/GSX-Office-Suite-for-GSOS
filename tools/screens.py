@@ -39,6 +39,10 @@ def menu(x, item):
 
 
 def click(p): return lambda m: m.click(*p)
+def arrows(code, n):                             # ADB key code, one at a time so each scroll is drawn
+    def act(m):
+        for _ in range(n): m.key(code); m.run(seconds=1)
+    return act
 def keys(s): return lambda m: m.type(s)
 def apple(c): return lambda m: m.hotkey(c, apple=True)
 
@@ -52,6 +56,9 @@ SCENARIOS = {
     "write-nodoc": ("GSXWRITE", [("closed", apple("w")), ("menu", menu(310, 0)), ("typed", keys("a\r\x7f")), ("new", apple("n"))]),
     "grids-type": ("GSXGRIDS", [("value", lambda m: (m.click(*cell("B", 3)), m.type("500\r"))),
                                 ("formula", lambda m: (m.click(*cell("C", 2)), m.type("=B2*2\r")))]),
+    # a scroll draws only what moved into view: "repainted" (Calculate Now) must show the same picture
+    "grids-scroll": ("GSXGRIDS", [("down", arrows(0x3D, 12)), ("repainted", apple("k")),
+                                  ("right", arrows(0x3C, 10)), ("again", apple("k"))]),
     "grids-nodoc": ("GSXGRIDS", [("closed", apple("w")), ("menu", menu(310, 0)), ("new", apple("n"))]),
     "slides-show": ("GSXSLIDES", [("show", apple("g")), ("next", keys(" "))]),
     # the panel's drop-downs: open one, then choose a line
