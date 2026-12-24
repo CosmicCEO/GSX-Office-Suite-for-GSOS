@@ -209,7 +209,8 @@ int gx_wdoc_load(const void *data, gx_u32 len, gx_wdoc **out) {
   if (!seen_head) { rc = GX_E_FORMAT; goto bad; }
   for (i = 0; i < d->c.nstories && !d->body; i++) if (d->c.stories[i]->role == 0) d->body = d->c.stories[i];
   if (!d->body) { rc = GX_E_FORMAT; goto bad; }
-  for (i = 0; i < d->c.nstories; i++) for (j = i + 1; j < d->c.nstories; j++) if (d->c.stories[i]->oid == d->c.stories[j]->oid) { rc = GX_E_FORMAT; goto bad; }
+  for (i = 1; i < d->c.nstories && d->c.stories[i]->oid > d->c.stories[i - 1]->oid; i++) ;     /* as written: rising, so no two alike */
+  if (i < d->c.nstories) for (i = 0; i < d->c.nstories; i++) for (j = i + 1; j < d->c.nstories; j++) if (d->c.stories[i]->oid == d->c.stories[j]->oid) { rc = GX_E_FORMAT; goto bad; }
   for (i = 0; i < d->ntables; i++) for (j = 0; j < d->tables[i]->rows * d->tables[i]->cols; j++)
     if (!gx_common_find_story(&d->c, d->tables[i]->cells[j].story_oid)) { rc = GX_E_FORMAT; goto bad; }
   gx_node_free_list(list); *out = d; return GX_OK;

@@ -84,14 +84,12 @@ int gx_story_check(const gx_story *s) {
   sum = 0; for (i = 0; i < s->nruns; i++) { if (!s->runs[i].len) return 4; sum += s->runs[i].len; }
   if (sum != s->tlen) return 5;
   { gx_u32 pos = 0; for (i = 0; i < s->npars; i++) { pos += s->pars[i].len; if (s->text[pos - 1] != GM_CR) return 6; } }
-  for (i = 0; i < s->tlen; i++) {
-    if (s->text[i] == GM_CR && i != s->tlen - 1) { /* must coincide with a paragraph end */
-      gx_u32 pos = 0, k, ok = 0;
-      for (k = 0; k < s->npars; k++) { pos += s->pars[k].len; if (pos - 1 == i) { ok = 1; break; } }
-      if (!ok) return 7;
+  { const gx_u8 *t = s->text; gx_u32 crs = 0;        /* every paragraph ends in a CR (above), so as many CRs as paragraphs */
+    for (i = 0; i < s->tlen; i++, t++) {
+      if (*t == GM_CR) crs++;
+      else if (*t <= GM_FIELD && gx_is_marker(*t)) mk++;
     }
-    if (gx_is_marker(s->text[i])) mk++;
-  }
+    if (crs != s->npars) return 7; }
   if (mk != s->nmarks) return 8;
   return 0;
 }

@@ -24,8 +24,12 @@ gx_story *gx_common_new_story(gx_common *c, gx_u8 role) {
   }
   c->stories[c->nstories++] = s; return s;
 }
+/* Table cells are asked for in the order their stories are kept, so look just after the last answer first: a search
+ * from the start for each of a few hundred cells took 20 s at 2.8 MHz. */
 gx_story *gx_common_find_story(const gx_common *c, gx_u32 oid) {
-  gx_u32 i; for (i = 0; i < c->nstories; i++) if (c->stories[i]->oid == oid) return c->stories[i];
+  static gx_u32 next = 0; gx_u32 i; gx_story **p;
+  if (next < c->nstories && c->stories[next]->oid == oid) return c->stories[next++];
+  for (i = 0, p = c->stories; i < c->nstories; i++, p++) if ((*p)->oid == oid) { next = i + 1; return *p; }
   return NULL;
 }
 int gx_common_add_font(gx_common *c, const char *name) {

@@ -731,7 +731,10 @@ static void InvertCaret(void) {       /* inverts the caret, or the selection; th
     } else for (i = 0; i < l->nlines; i++) {
       const gx_line *ln = &l->lines[i];
       gx_u32 s0, e0;
+      Rect vis;
       if (ln->table_oid) continue;
+      GetPortRect(&vis);                  /* only lines in the window are measured: Select All took 18 s without this */
+      if (oy + (int)(ln->y / 8) > vis.v2 || oy + (int)((ln->y + ln->height) / 8) + 1 < vis.v1) continue;
       s0 = lo > ln->start ? lo : ln->start;
       e0 = hi < ln->start + ln->len ? hi : ln->start + ln->len;
       if (s0 >= e0) continue;
