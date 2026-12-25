@@ -214,6 +214,7 @@ static void Picked(gx_u32 *m);
 static void ToggleSel(int k);
 static void DrawSorter(void);
 static void SorterClick(Point p, int clicks);
+static void SorterSelect(gx_u32 i);
 static void DrawTableDrag(Point from);
 static void HideSlide(void);
 static void SlideCommand(int item);
@@ -2406,10 +2407,10 @@ static void ListKey(int c, unsigned mods) {
   if (!deck) return;
   if (c == 0x1B && drawTable) { drawTable = 0; RedrawWindow(); return; }
   if (sorter) {
-    if (c == 0x08 && cur > 0) { cur--; RedrawWindow(); }
-    else if (c == 0x15 && cur + 1 < deck->nslides) { cur++; RedrawWindow(); }
-    else if (c == 0x0B && cur >= SORT_COLS) { cur -= SORT_COLS; RedrawWindow(); }
-    else if (c == 0x0A && cur + SORT_COLS < deck->nslides) { cur += SORT_COLS; RedrawWindow(); }
+    if (c == 0x08 && cur > 0) SorterSelect(cur - 1);
+    else if (c == 0x15 && cur + 1 < deck->nslides) SorterSelect(cur + 1);
+    else if (c == 0x0B && cur >= SORT_COLS) SorterSelect(cur - SORT_COLS);
+    else if (c == 0x0A && cur + SORT_COLS < deck->nslides) SorterSelect(cur + SORT_COLS);
     else if (c == 0x0D) SetView(0);
     else if (c == 0x7F) SlideCommand(slide_Delete);
     else if (c == 'h' || c == 'H') HideSlide();
@@ -2801,10 +2802,22 @@ static void DrawSorter(void) {
     ClipRect(&r); DrawSlideAt(i, &r, 0, 0, 1); ClipRect(&port);
     FrameRect(&r);
     if (hidden) { MoveTo(r.h1, r.v1); LineTo(r.h2, r.v2); }
-    UseFont(0, 0);
-    n = sprintf(t, "%lu%s", (unsigned long)(i + 1), hidden ? " (hidden)" : "");
-    MoveTo(r.h1 + 2, r.v2 + 8); DrawText((Pointer)t, n);
-    if (i == cur) { InsetRect(&r, -3, -2); SetPenSize(2, 1); FrameRect(&r); SetPenSize(1, 1); }
+static void SorterLabel(gx_u32 i, const Rect *r) {
+  char t[24]; int n = sprintf(t, "%lu%s", (unsigned long)(i + 1), gx_props_u8(&deck->slides[i].p, SL_HIDDEN, 0) ? " (hidden)" : "");
+  UseFont(0, 0);
+  MoveTo(r->h1 + 2, r->v2 + 8); DrawText((Pointer)t, n);
+}
+static void SorterFrame(Rect r) { InsetRect(&r, -3, -2); SetPenSize(2, 1); FrameRect(&r); SetPenSize(1, 1); }
+static void SorterSelect(gx_u32 i) {
+  Rect r;
+  if (i == cur) return;
+  if (message || i < top || i >= top + SORT_COLS * SORT_ROWS) { cur = i; RedrawWindow(); return; }
+  StartDrawing(docWindow); curFont = -1;
+  SorterCell(cur, &r); SetSolidPenPat(15); SorterFrame(r); SetSolidPenPat(0); SorterLabel(cur, &r);
+  cur = i; SorterCell(cur, &r); SorterFrame(r);
+}
+    SorterLabel(i, &r);
+    if (i == cur) SorterFrame(r);
   }
   n = sprintf(t, "%lu slides", (unsigned long)deck->nslides);
   MoveTo(port.h2 - 100, port.v2 - 3); DrawText((Pointer)t, n);
@@ -2815,7 +2828,7 @@ static void SorterClick(Point p, int clicks) {
     SorterCell(i, &r);
     if (!PtInRect(&p, &r)) continue;
     if (i == cur && clicks == 2) { SetView(0); return; }
-    cur = i; from = i; RedrawWindow();
+    from = i; SorterSelect(i);
     q = p;
     StartDrawing(docWindow);
     while (StillDown(0)) GetMouse(&q);                  /* dragged onto another: it moves there */
