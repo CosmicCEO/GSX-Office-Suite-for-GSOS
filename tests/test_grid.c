@@ -377,9 +377,9 @@ static void test_incremental(void) {
     seed = seed * 25173u + 13849u; ref = at[(seed >> 4) % 8];
     seed = seed * 25173u + 13849u; text = put[(seed >> 4) % (i < 40 ? 9 : 14)];
     gx_grid_parse_ref(ref, &r, &c); a.sheet = 0; a.r1 = a.r2 = r; a.c1 = a.c2 = c;
-    if (i % 17 == 16) { gx_wb_init(&w); gx_cells_snap(G, &a, &w); IN(ref, text); gx_wb_free(&w); gx_grid_recalc(G); continue; }
+    if (i % 17 == 16) { gx_wb_init(&w); gx_cells_snap(G, &a, 0, &w); IN(ref, text); gx_wb_free(&w); gx_grid_recalc(G); continue; }
     m = fx_take(before);
-    gx_wb_init(&w); CHECK_EQ(gx_cells_snap(G, &a, &w), 0);
+    gx_wb_init(&w); CHECK_EQ(gx_cells_snap(G, &a, 0, &w), 0);
     IN(ref, text);
     if (G->calc_ok) incr++;
     CHECK_EQ(gx_grid_recalc_area(G, &a), 0);
@@ -395,7 +395,7 @@ static void test_incremental(void) {
     }
     same_as_full();
     gx_wb_free(&w); if (i % 3) continue;
-    gx_wb_init(&w); gx_cells_snap(G, &a, &w); gx_hist_mark(&h, &w, 0); IN(ref, "9"); gx_grid_recalc_area(G, &a); same_as_full(); steps++;
+    gx_wb_init(&w); gx_cells_snap(G, &a, 0, &w); gx_hist_mark(&h, &w, 0); IN(ref, "9"); gx_grid_recalc_area(G, &a); same_as_full(); steps++;
   }
   CHECK(incr > 20); CHECK(steps > 8);
   /* undo every kept step, then redo them: the values come back exactly */
@@ -403,11 +403,11 @@ static void test_incremental(void) {
   for (i = 0; i < 8; i++) {
     gx_u32 r; gx_u16 c; gx_wbuf w; gx_grid_parse_ref(at[i], &r, &c);
     a.sheet = 0; a.r1 = a.r2 = r; a.c1 = a.c2 = c;
-    gx_wb_init(&w); gx_cells_snap(G, &a, &w); gx_hist_mark(&h, &w, 0);
+    gx_wb_init(&w); gx_cells_snap(G, &a, 0, &w); gx_hist_mark(&h, &w, 0);
     IN(at[i], i == 2 ? "" : i == 4 ? "=D1*3" : i == 6 ? "new text" : "100"); gx_grid_recalc_area(G, &a);
   }
   a.sheet = 0; a.r1 = 0; a.r2 = 7; a.c1 = 0; a.c2 = 2;                           /* clear a block */
-  { gx_wbuf w; gx_u32 r; gx_u16 c; gx_wb_init(&w); gx_cells_snap(G, &a, &w); gx_hist_mark(&h, &w, 0);
+  { gx_wbuf w; gx_u32 r; gx_u16 c; gx_wb_init(&w); gx_cells_snap(G, &a, 0, &w); gx_hist_mark(&h, &w, 0);
     for (r = 0; r <= 7; r++) for (c = 0; c <= 2; c++) gx_sheet_clear(S(), r, c);
     gx_grid_recalc_area(G, &a); same_as_full(); }
   m = fx_take(last);
@@ -494,7 +494,7 @@ static void test_stored_results(void) {
   for (i = 0; i < (int)(sizeof fixed / sizeof fixed[0]); i++) CHECK_EQ(gx_grid_set_formula(G, S(), (gx_u32)i, 3, fixed[i], NULL), 0);
   gx_grid_recalc(G); CHECK_EQ(reloaded(), 1); CHECK(numat("D7") == 5.875);
   memset(&f, 0, sizeof f); f.r2 = 3; f.op = GX_OP_GT; strcpy(f.a, "5"); CHECK_EQ(gx_rules_add(&S()->filt, &f), 0);
-  CHECK_EQ(gx_grid_apply_filters(G, S()), 0); CHECK_EQ(reloaded(), 0);              /* hidden rows: SUBTOTAL has to be worked out again */
+  CHECK_EQ(gx_grid_apply_filters(G, S()), 0);
   gx_grid_recalc(G); CHECK(numat("D7") != 5.875); CHECK_EQ(reloaded(), 1);
   G->calc_ok = 0; CHECK_EQ(reloaded(), 0);                                          /* saved in manual mode */
   gx_grid_recalc(G); gx_wb_init(&w); CHECK_EQ(gx_grid_save(G, &w), 0);              /* other rules, or a file from before 0.8.2 */
@@ -503,6 +503,74 @@ static void test_stored_results(void) {
   gx_wb_free(&w); gx_grid_free(G);
   for (i = 0; i < T_STEPS_GRID / 40; i++) { rnd_doc(i & 1); if (reloaded() == 1) part++; gx_grid_free(G); }
   CHECK(part > i / 3);
+}
+/* Everything a user can see of the sheets, as the file holds it (the string and format tables only grow). */
+static void sheets_of(gx_wbuf *out) {
+  gx_wbuf w; gx_node *list = NULL, *n, *k;
+  gx_wb_init(&w); gx_wb_init(out); CHECK_EQ(gx_grid_save(G, &w), 0); CHECK_EQ(gx_parse(w.p, w.len, &list), 0);
+  for (n = list; n; n = n->next) if (!memcmp(n->tag, "GRID", 4))
+    for (k = n->kids; k; k = k->next) if (!memcmp(k->tag, "SHET", 4)) { gx_node *next = k->next; k->next = NULL; CHECK_EQ(gx_serialize(k, out), 0); k->next = next; }
+  gx_node_free_list(list); gx_wb_free(&w);
+}
+static int same_bytes(const gx_wbuf *a, const gx_wbuf *b) { return a->len == b->len && !memcmp(a->p, b->p, (size_t)a->len); }
+/* One change inside a, of the kinds the menus offer. */
+static void block_change(gx_sheet *sh, const gx_area *a, int kind) {
+  gx_u32 r; gx_u16 c; gx_crule f;
+  memset(&f, 0, sizeof f); f.r1 = a->r1; f.r2 = a->r2; f.c1 = a->c1; f.c2 = a->c2; f.op = GX_OP_GT; strcpy(f.a, "2"); f.bg = 1;
+  switch (kind) {
+    case 0: gx_grid_restyle(G, sh, a->r1, a->c1, a->r2, a->c2, GX_XF_FACE, GF_BOLD); break;
+    case 1: gx_grid_unmerge(sh, a->r1, a->c1, a->r2, a->c2);
+      for (r = a->r1; r <= a->r2; r++) for (c = a->c1; c <= a->c2; c++) if (r != a->r1 || c != a->c1) gx_sheet_clear(sh, r, c);
+      gx_grid_set_merge(sh, a->r1, a->c1, a->r2, a->c2); break;
+    case 2: if (a->r2 >= sh->nrowh) { gx_u16 *p = (gx_u16 *)gx_realloc(sh->rowh, (a->r2 + 1) * 2u); if (!p) break; memset(p + sh->nrowh, 0, (size_t)(a->r2 + 1 - sh->nrowh) * 2); sh->rowh = p; sh->nrowh = a->r2 + 1; }
+      for (r = a->r1; r <= a->r2; r++) sh->rowh[r] = (gx_u16)(rnd(2) ? 160 : 96 | GX_HIDDEN); break;
+    case 3: for (c = a->c1; c <= a->c2; c++) sh->colw[c] = (gx_u16)(rnd(2) ? 700 : GX_HIDDEN); break;
+    case 4: for (r = a->r1; r <= a->r2; r++) for (c = a->c1; c <= a->c2; c++) if (rnd(3)) gx_grid_set_number(G, sh, r, c, (double)rnd(5)); else gx_sheet_clear(sh, r, c); break;
+    case 5: gx_grid_fill_series(G, sh, a->r1, a->c1, a->r2, a->c2, 1); break;
+    case 6: gx_rules_add(&sh->cond, &f); break;
+    case 7: gx_grid_sort(G, sh, a->r1, a->c1, a->r2, a->c2, a->c1, (int)rnd(2)); break;
+    case 8: sh->frozen_rows = rnd(4); sh->frozen_cols = rnd(3); break;
+    case 9: gx_grid_unmerge(sh, a->r1, a->c1, a->r2, a->c2); gx_rules_remove(&sh->cond, a->r1, a->c1, a->r2, a->c2); break;
+    default: if (a->c2 > a->c1) gx_grid_copy_cell(G, sh, a->r1, a->c1, a->r2, a->c2);
+  }
+}
+static const gx_area *rows2(gx_area *a) { a->sheet = 0; a->r1 = 0; a->r2 = 1; a->c1 = a->c2 = 0; return a; }
+static void test_block_undo(void) {
+  static gx_wbuf state[7]; static gx_hist h; int i, k, n, bad = 0, small = 0, cells = 0; gx_wbuf w, inv, now; gx_area a; const gx_snap *t;
+  for (i = 0; i < T_STEPS_GRID / 40; i++) {
+    rnd_doc(i & 1); gx_hist_clear(&h);
+    for (n = 0; n < 6; n++) {
+      a.sheet = rnd(4) == 0; a.r1 = rnd(16) + (rnd(5) ? 0 : 20); a.c1 = (gx_u16)rnd(9); a.r2 = a.r1 + rnd(4); a.c2 = (gx_u16)(a.c1 + rnd(3));
+      sheets_of(&state[n]); gx_wb_init(&w); CHECK_EQ(gx_cells_snap(G, &a, 1, &w), 0); gx_hist_mark(&h, &w, 0);
+      block_change(G->sheets[a.sheet], &a, (int)rnd(11)); gx_grid_recalc(G);
+    }
+    sheets_of(&state[6]);
+    for (k = 0; k < 4; k++) for (n = 0; n < 6; n++) {                   /* back, forth, back, forth */
+      t = gx_hist_top(&h, k & 1); CHECK(t != NULL); if (!t) break;
+      gx_wb_init(&inv); CHECK_EQ(gx_cells_swap(G, t->p, t->n, &inv, &a), 0);
+      { gx_area b; gx_u32 m = gx_cells_head(t->p, t->n, &b); CHECK(m > 0 && m <= t->n); if (m <= inv.len && !memcmp(inv.p, t->p, (size_t)m)) cells++; }
+      gx_hist_swap(&h, k & 1, &inv, 0);
+      if (a.r1 > a.r2) small++;
+      CHECK_EQ(gx_grid_recalc_area(G, &a), 0);
+      sheets_of(&now); if (!same_bytes(&now, &state[k & 1 ? n + 1 : 5 - n])) bad++;
+      gx_wb_free(&now);
+      if (G->calc_ok) same_as_full();
+    }
+    CHECK_EQ(bad, 0);
+    for (n = 0; n < 7; n++) gx_wb_free(&state[n]);
+    if (i % 10 == 0) {                                                  /* a damaged record changes nothing */
+      gx_u32 cut; a.sheet = 0; a.r1 = 0; a.r2 = 9; a.c1 = 0; a.c2 = 4; gx_wb_init(&w); gx_cells_snap(G, &a, 1, &w); sheets_of(&state[0]);
+      for (cut = 0; cut < w.len; cut += 37) { gx_wb_init(&inv); if (!gx_cells_swap(G, w.p, cut, &inv, &a)) bad++; gx_wb_free(&inv); }
+      sheets_of(&now); CHECK(same_bytes(&now, &state[0])); CHECK_EQ(bad, 0); gx_wb_free(&now); gx_wb_free(&state[0]); gx_wb_free(&w);
+    }
+    gx_hist_clear(&h); gx_grid_free(G);
+  }
+  CHECK(small > i);                                                     /* looks alone: nothing to calculate */
+  CHECK(cells > i && cells < i * 24);                                   /* some changed nothing but cells */
+  G = gx_grid_new(); IN("A1", "3"); IN("A2", "4"); F("C1", "SUBTOTAL(109,A1:A2)"); block_change(S(), rows2(&a), 2); S()->rowh[0] = 96; S()->rowh[1] = 96; gx_grid_recalc(G);
+  gx_wb_init(&w); CHECK_EQ(gx_cells_snap(G, &a, 1, &w), 0); S()->rowh[1] |= GX_HIDDEN; gx_grid_recalc(G); CHECK(numat("C1") == 3);
+  gx_wb_init(&inv); CHECK_EQ(gx_cells_swap(G, w.p, w.len, &inv, &a), 0); CHECK(a.r1 == 1 && a.r2 == 1); CHECK_EQ(gx_grid_recalc_area(G, &a), 0); CHECK(numat("C1") == 7);
+  gx_wb_free(&w); gx_wb_free(&inv); gx_grid_free(G);
 }
 static double val(const char *formula) {          /* calculate in a scratch cell */
   F("Z90", formula); gx_grid_recalc(G); return numat("Z90");
@@ -870,4 +938,4 @@ static void test_review_08(void) {
   gx_wb_init(&w); CHECK_EQ(gx_grid_save(G, &w), 0); CHECK_EQ(gx_grid_load(w.p, w.len, &back), 0);
   gx_wb_free(&w); gx_grid_free(back); gx_grid_free(G);
 }
-int main(void) { RUN(test_review_08); RUN(test_nesting_limit); RUN(test_073); RUN(test_rules_filter_paint); RUN(test_copy_sheet_refs); RUN(test_copy_replace); RUN(test_cell_styles); RUN(test_format_choices); RUN(test_typed); RUN(test_func_set_c); RUN(test_071); RUN(test_library); RUN(test_names_tables); RUN(test_cells_merge_series); RUN(test_history); RUN(test_incremental); RUN(test_moved); RUN(test_stored_results); RUN(test_sheet_ops); RUN(test_replace); RUN(test_arith); RUN(test_func_set_a); RUN(test_func_set_b); RUN(test_edit_ops); RUN(test_decimals); RUN(test_chain); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }
+int main(void) { RUN(test_review_08); RUN(test_nesting_limit); RUN(test_073); RUN(test_rules_filter_paint); RUN(test_copy_sheet_refs); RUN(test_copy_replace); RUN(test_cell_styles); RUN(test_format_choices); RUN(test_typed); RUN(test_func_set_c); RUN(test_071); RUN(test_library); RUN(test_names_tables); RUN(test_cells_merge_series); RUN(test_history); RUN(test_incremental); RUN(test_moved); RUN(test_stored_results); RUN(test_block_undo); RUN(test_sheet_ops); RUN(test_replace); RUN(test_arith); RUN(test_func_set_a); RUN(test_func_set_b); RUN(test_edit_ops); RUN(test_decimals); RUN(test_chain); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }

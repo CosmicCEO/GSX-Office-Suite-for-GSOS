@@ -91,10 +91,12 @@ int  gx_grid_recalc_area(gx_grid *g, const gx_area *a);
  * last used row, and a blank cell that only has a format counts as used. */
 int  gx_grid_recalc_look(gx_grid *g, const gx_area *a, gx_u32 last);
 gx_u32 gx_sheet_last(const gx_sheet *sh);                                            /* the last row with a cell; 0 if none */
-/* Undo of a few cells without saving the document. snap: one cell is kept even if absent, a block keeps the cells that exist.
- * swap: put a record back, writing what was there to inverse. */
-int  gx_cells_snap(const gx_grid *g, const gx_area *a, gx_wbuf *w);
+/* Undo of a change inside a block of cells without saving the document. whole: also what the sheet holds besides cells (sizes,
+ * merges, rules, tables, frozen rows); else only the block's column widths.
+ * swap: put a record back, writing what was there to inverse. done: where values changed, to recalculate; r1 > r2 if nowhere. */
+int  gx_cells_snap(const gx_grid *g, const gx_area *a, int whole, gx_wbuf *w);
 int  gx_cells_swap(gx_grid *g, const gx_u8 *rec, gx_u32 n, gx_wbuf *inverse, gx_area *done);
+gx_u32 gx_cells_head(const gx_u8 *rec, gx_u32 n, gx_area *a);  /* a: its block. Two records that are equal up to the result differ only in cells */
 #define GX_IS_CELLS(p) ((p)[0] == 'c')     /* a cell record, not a saved document */
 int  gx_grid_formula_text(const gx_grid *g, const gx_gcell *c, gx_wbuf *w);          /* unparse (no '=') */
 int  gx_grid_display(const gx_grid *g, const gx_sheet *sh, const gx_gcell *c, gx_wbuf *w);  /* formatted text of the value */
@@ -139,7 +141,7 @@ int  gx_rules_add(gx_rules *list, const gx_crule *rule);                 /* GX_E
 int  gx_rules_remove(gx_rules *list, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2);
 int  gx_grid_rule_number(const char *text, double *out);                 /* the number a rule's text means; 0: it is text */
 void gx_grid_cond_look(const gx_grid *g, const gx_sheet *sh, gx_u32 row, gx_u16 col, int *fg, int *bg);   /* sets what the matching rules ask for */
-int  gx_grid_apply_filters(gx_grid *g, gx_sheet *sh);                    /* hides and shows the rows of the filtered list */
+int  gx_grid_apply_filters(gx_grid *g, gx_sheet *sh);                    /* hides and shows the rows of the filtered list; then recalculate those rows (SUBTOTAL) */
 int  gx_grid_clear_filters(gx_sheet *sh);                                /* shows filtered rows and forgets the filters */
 /* Format painter: repeats the srows x scols block of formats over the target. */
 int  gx_grid_paint(gx_grid *g, gx_sheet *sh, const gx_u32 *xf, gx_u32 srows, gx_u32 scols, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2);

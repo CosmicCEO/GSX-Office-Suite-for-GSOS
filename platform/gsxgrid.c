@@ -835,21 +835,38 @@ static void Mark(void) {                       /* call before changing the docum
   gx_hist_mark(&hist, &w, Place());
 }
 
-/* Undo step for an edit of the cells in a only: much quicker than saving the document. */
-static void MarkCells(const gx_area *a) {
+/* Undo step for an edit of the cells in a only: much quicker than saving the document. whole: and of the sheet's sizes, merges, rules. */
+static void MarkCells(const gx_area *a, int whole) {
   gx_wbuf w;
   gx_wb_init(&w);
-  if (gx_cells_snap(grid, a, &w) != 0 || w.err) { gx_wb_free(&w); gx_hist_clear(&hist); SysBeep(); return; }
+  if (gx_cells_snap(grid, a, whole, &w) != 0 || w.err) { gx_wb_free(&w); gx_hist_clear(&hist); SysBeep(); return; }
   gx_hist_mark(&hist, &w, Place());
 }
+static gx_area selA; static gx_u32 lastRow;         /* the block that is being changed, and the last used row before that */
+/* Call before and after a change of looks: a format cannot change a value. */
+static void LookAt(void) { selA.sheet = cur; selA.r1 = R1(); selA.r2 = R2(); selA.c1 = C1(); selA.c2 = C2(); lastRow = gx_sheet_last(sheet); }
+static void LookDone(void) {
+  if (!manualCalc) gx_grid_recalc_look(grid, &selA, lastRow); else if (gx_sheet_last(sheet) != lastRow) grid->calc_ok = 0;
+  Shown();
+}
+/* The undo step for a command that changes cells of one block, and nothing else but this sheet's sizes, merges and rules. */
+static void MarkArea(gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2) {
+  LookAt(); selA.r1 = r1; selA.c1 = c1; selA.r2 = r2 < NROWS ? r2 : NROWS - 1; selA.c2 = c2 < NCOLS ? c2 : NCOLS - 1;
+  MarkCells(&selA, 1);
+}
+static void MarkSel(void) { MarkArea(R1(), C1(), R2(), C2()); }
+/* After it, if values may have changed in the block, or rows were hidden or shown there (SUBTOTAL skips hidden rows). */
+static void Touched(void) { RecalcArea(&selA); Shown(); }
+static void RowsTouched(gx_u32 r1, gx_u32 r2) { LookAt(); selA.r1 = r1; selA.r2 = r2; selA.c1 = 0; selA.c2 = NCOLS - 1; Touched(); }
+
 static void CursorAt(gx_u32 at) {
   cur = at >> 24; if (cur >= grid->nsheets) cur = 0;
   sheet = grid->sheets[cur];
   selC = ancC = (gx_u16)((at >> 16) & 0xFF); selR = ancR = at & 0xFFFFUL;
 }
 
-/* A step is either a cell record (typing, Clear) or a saved copy of the whole document (everything else).
- * shortcut: the latter are saved and reloaded whole, so undoing a paste or a format is slow on big documents. */
+/* A step is either a record of one block (typing, formats, paste, sizes) or a saved copy of the whole document.
+ * shortcut: the latter (inserting, deleting, sheets, names, tables, Replace) are saved and reloaded whole, slow on big documents. */
 static void Undo(int redo) {
   const gx_snap *top; gx_wbuf w; gx_u8 *p; gx_u32 n, at; gx_grid *g = NULL; gx_area a;
   if (!grid || message) return;
@@ -869,7 +886,7 @@ static void Undo(int redo) {
     gx_hist_swap(&hist, redo, &w, Place());
     SelHide();
     CursorAt(at);
-    RecalcArea(&a);
+    if (a.r1 <= a.r2) RecalcArea(&a);             /* else only looks came back */
     Shown();
   } else {
     if (!gx_hist_step(&hist, redo, &w, Place(), &p, &n, &at)) { SysBeep(); return; }
@@ -970,7 +987,7 @@ static void Commit(void) {
   StartDrawing(docWindow);
   part = Unpinned(selR, selC) && Relook(0);
   a.sheet = cur; a.r1 = a.r2 = selR; a.c1 = a.c2 = selC;
-  MarkCells(&a);
+  MarkCells(&a, 0);
   entry[entryLen] = 0;
   if (gx_grid_set_input(grid, sheet, selR, selC, entry) == 0) { dirty = 1; NoteUsed(entry); RecalcArea(&a); FitTyped(); Layout(); }
   else SysBeep();
@@ -1005,7 +1022,7 @@ static void ClearSelection(void) {
   gx_u32 r; gx_u16 c; gx_area a;
   if (!grid) return;
   a.sheet = cur; a.r1 = R1(); a.r2 = R2(); a.c1 = C1(); a.c2 = C2();
-  MarkCells(&a);
+  MarkCells(&a, 0);
   for (r = R1(); r <= R2(); r++) for (c = C1(); c <= C2(); c++) {
     gx_gcell *cell = gx_sheet_cell(sheet, r, c);
     if (!cell) continue;
@@ -1013,14 +1030,6 @@ static void ClearSelection(void) {
     else gx_sheet_clear(sheet, r, c);
   }
   RecalcArea(&a);
-  Shown();
-}
-
-static gx_area selA; static gx_u32 lastRow;
-/* Call before and after a change of looks: a format cannot change a value. */
-static void LookAt(void) { selA.sheet = cur; selA.r1 = R1(); selA.r2 = R2(); selA.c1 = C1(); selA.c2 = C2(); lastRow = gx_sheet_last(sheet); }
-static void LookDone(void) {
-  if (!manualCalc) gx_grid_recalc_look(grid, &selA, lastRow); else if (gx_sheet_last(sheet) != lastRow) grid->calc_ok = 0;
   Shown();
 }
 
@@ -1067,6 +1076,12 @@ static void DoPaste(void) {
   HLock(h);
   src = (char *)*h;
   own = clipLen >= 0 && size == (LongWord)clipLen && !memcmp(src, clip, (size_t)clipLen);
+  { gx_u32 r2 = R1(); gx_u16 k = C1(), c2 = C1();                /* what it will cover */
+    for (i = 0; i + 1 < size; i++) {
+      if (src[i] == 9) { if (++k > c2) c2 = k; } else if (src[i] == 13 || src[i] == 10) { r2++; k = C1(); }
+    }
+    if (src[size - 1] == 9 && ++k > c2) c2 = k;
+    MarkArea(R1(), C1(), r2, c2); }
   r = R1(); c = C1();
   for (i = 0; i <= size; i++) {
     unsigned char ch = i < size ? (unsigned char)src[i] : 13;
@@ -1087,7 +1102,7 @@ static void DoPaste(void) {
     } else if (ch >= 32 && ch < 127 && n < ENTRY_MAX) one[n++] = (char)ch;
   }
   HUnlock(h);
-  Changed();
+  Touched();
 }
 
 static void DoCut(void) { if (DoCopy()) ClearSelection(); }
@@ -1099,7 +1114,7 @@ static void DoFill(int right) {
     if (right) { if (c > C1()) gx_grid_copy_cell(grid, sheet, r, C1(), r, c); }
     else if (r > R1()) gx_grid_copy_cell(grid, sheet, R1(), c, r, c);
   }
-  Changed();
+  Touched();
 }
 
 static void Restyle(int what, gx_u32 value) {
@@ -1152,7 +1167,7 @@ static void Resize(int columns, int delta, int exact) {
       sheet->rowh[i] = (gx_u16)(px * 8);
     }
   }
-  if (bared) Changed(); else Shown();
+  if (bared) RowsTouched(R1(), R2()); else Shown();
 }
 static int AskText(const char *prompt, char *buf);
 /* Column Width or Row Height as a number of pixels, for every selected column or row. */
@@ -1164,7 +1179,7 @@ static void SetSize(int columns) {
   if (!AskText(columns ? "Column width in pixels (16-240):" : "Row height in pixels (8-120):", text)) return;
   v = strtol(text, &end, 10);
   if (end == text || *end || v < (columns ? 16 : 8) || v > (columns ? 240 : 120)) { SysBeep(); return; }
-  Mark();
+  MarkSel();
   Resize(columns, (int)v - (columns ? RawColW(C1()) : RawRowH((int)R1())), (int)v);
 }
 
@@ -1182,14 +1197,14 @@ static void AutoSum(void) {
   }
   ancR = selR; ancC = selC;
   gx_grid_set_input(grid, sheet, selR, selC, text);
-  Changed();
+  Touched();
 }
 
 /* Sorts the selected rows; the active cell's column is the key. */
 static void Sort(int descending) {
   if (!grid) return;
   if (R1() == R2() || gx_grid_sort(grid, sheet, R1(), C1(), R2(), C2(), selC, descending) != 0) { SysBeep(); return; }
-  dirty = 1; Changed();
+  Touched();
 }
 
 static void DoFont(int which) {               /* -1: back to the default font and size */
@@ -1328,6 +1343,8 @@ static void Step(int dr, int dc, int ext) {
 static void PasteValues(void) {
   int i = 0, k; gx_u32 r = selR; gx_u16 c = selC; char one[ENTRY_MAX + 2];
   if (!grid || clipLen < 0) { SysBeep(); return; }
+  for (k = 0; k < clipValLen; k++) if (clipVal[k] == 13) r++;
+  MarkArea(selR, selC, r, (gx_u16)(selC + clipCols - 1)); r = selR;
   while (i <= clipValLen) {
     for (k = 0; i < clipValLen && clipVal[i] != 9 && clipVal[i] != 13 && k < ENTRY_MAX; ) one[k++] = clipVal[i++];
     one[k] = 0;
@@ -1335,7 +1352,7 @@ static void PasteValues(void) {
     if (i >= clipValLen) break;
     if (clipVal[i++] == 9) c++; else { c = selC; r++; }
   }
-  Changed();
+  Touched();
 }
 
 static void ShowSheet(gx_u32 n) {
@@ -1412,7 +1429,7 @@ static int RoomForRows(int last) {                              /* make sure row
 }
 
 static void Hide(int columns) {
-  int i;
+  int i; gx_u32 r1 = R1(), r2 = R2();
   if (!grid) return;
   if (columns) {
     if (C2() - C1() + 1 >= NCOLS) { SysBeep(); return; }
@@ -1423,15 +1440,18 @@ static void Hide(int columns) {
     for (i = (int)R1(); i <= (int)R2(); i++) sheet->rowh[i] |= GX_HIDDEN;
     ancR = selR = R2() + 1 < NROWS ? R2() + 1 : R1() - 1;
   }
-  if (columns) Shown(); else Changed();
+  if (columns) Shown(); else RowsTouched(r1, r2);
 }
 
 static void Unhide(int columns) {
-  gx_u32 i;
+  gx_u32 i, r1 = 0, r2 = 0;
   if (!grid) return;
   if (columns) for (i = 0; i < NCOLS; i++) sheet->colw[i] &= (gx_u16)~GX_HIDDEN;
-  else { for (i = 0; i < sheet->nrowh; i++) sheet->rowh[i] &= (gx_u16)~(GX_HIDDEN | GX_FILTERED); sheet->filt.n = 0; }
-  if (columns) Shown(); else Changed();
+  else {
+    for (i = sheet->nrowh; i--; ) if (sheet->rowh[i] & GX_HIDDEN) { r1 = i; if (!r2) r2 = i; sheet->rowh[i] &= (gx_u16)~(GX_HIDDEN | GX_FILTERED); }
+    sheet->filt.n = 0;
+  }
+  if (columns) Shown(); else RowsTouched(r1, r2);
 }
 
 /* Columns as wide as their longest shown text; rows as tall as their largest font or their wrapped lines. */
@@ -1470,7 +1490,7 @@ static void AutoFit(int columns) {
     }
   }
   curFont = -1; UseFont(0, 0);
-  if (bared) Changed(); else Shown();
+  if (bared) RowsTouched(R1(), R2()); else Shown();
 }
 
 /* ---- cells: indent, merge, styles, shifting, filling, clearing, sorting, zoom -------------- */
@@ -1482,7 +1502,7 @@ static void FillBack(int right) {               /* Fill Up (right = 0) or Fill L
     if (right) { if (c < C2()) gx_grid_copy_cell(grid, sheet, r, C2(), r, c); }
     else if (r < R2()) gx_grid_copy_cell(grid, sheet, R2(), c, r, c);
   }
-  Changed();
+  Touched();
 }
 
 static void Series(void) {
@@ -1505,7 +1525,7 @@ static void Merge(int center) {
   if (gx_grid_set_merge(sheet, R1(), C1(), R2(), C2()) != 0) SysBeep();
   if (center) gx_grid_restyle(grid, sheet, R1(), C1(), R1(), C1(), GX_XF_HALIGN, 2);
   selR = R1(); selC = C1(); ancR = selR; ancC = selC;
-  Changed();
+  Touched();
 }
 
 static void Unmerge(void) {
@@ -1530,7 +1550,7 @@ static void ClearCells(int contents) {          /* Clear All (contents too) or C
     if (!x) continue;
     if (contents || x->type == GC_BLANK) gx_sheet_clear(sheet, r, c); else x->xf = 0;
   }
-  if (contents) { RecalcArea(&selA); Shown(); } else LookDone();
+  if (contents) Touched(); else LookDone();
 }
 
 /* Palette index for a $0RGB colour, or none. */
@@ -1565,7 +1585,7 @@ static void CellStyle(int which) {              /* Normal, Title, Heading, Good,
   if (csPt[which] > 10 && RoomForRows((int)R2())) for (r = R1(); r <= R2(); r++) if (RawRowH((int)r) < csPt[which] + 3) { bared |= sheet->rowh[r]; sheet->rowh[r] = (gx_u16)((csPt[which] + 3) * 8); }
   LookAt();
   Look(R1(), C1(), R2(), C2(), csFace[which], csPt[which], csFg[which], csBg[which], csBorder[which]);
-  if (bared & GX_HIDDEN) Changed(); else LookDone();
+  if (bared & GX_HIDDEN) RowsTouched(R1(), R2()); else LookDone();
 }
 
 static void FormatAsTable(void) {               /* a heading row and banded rows */
@@ -1599,10 +1619,10 @@ static void CustomSort(void) {
   }
   top = R1() + head;
   if (!n || R2() <= top) { SysBeep(); return; }
-  Mark();
+  MarkSel();
   while (n--)                                   /* the sort keeps ties in order: last key first */
     if (gx_grid_sort(grid, sheet, top, C1(), R2(), C2(), col[n], desc[n]) != 0) { SysBeep(); break; }
-  dirty = 1; Changed();
+  Touched();
 }
 
 static void SetZoom(int percent) {
@@ -1980,7 +2000,7 @@ static void TableOption(int which) {                    /* Header, Total, Banded
   static const int bit[6] = { GX_TB_HEADER, GX_TB_TOTAL, GX_TB_BANDR, GX_TB_FIRST, GX_TB_LAST, GX_TB_BANDC };
   gx_tbl *t = CurTable();
   if (!t) return;
-  Mark();
+  if (which < 2) Mark(); else MarkSel();
   if (which == 1) {
     if (!(t->flags & GX_TB_TOTAL) && t->r2 + 1 >= NROWS) { SysBeep(); return; }
     if (gx_grid_table_total(grid, sheet, t, !(t->flags & GX_TB_TOTAL))) { Notice("No room for a total row."); return; }
@@ -1994,7 +2014,7 @@ static void TableStyle(void) {
   for (i = 0; i < NSTYLES; i++) pickItem[i] = styleName[i];
   i = Pick("Table Styles", NSTYLES);
   if (i < 0) return;
-  Mark(); t->style = (gx_u8)i; Shown();
+  MarkSel(); t->style = (gx_u8)i; Shown();
 }
 
 /* ---- data tools -------------------------------------------------------------------------------- */
@@ -2095,8 +2115,8 @@ static void TextToColumns(void) {
     if (!AskLine("Overwrite the cells to the right? (y/n)", yes, 4) || tolower((unsigned char)yes[0]) != 'y') return;
     r = r2; break;
   }
-  Mark();
-  if (gx_grid_split(grid, sheet, R1(), r2, C1(), fixed ? NULL : delims, widths, nw, 0) < 0) { SysBeep(); Changed(); } else Shown();
+  MarkArea(R1(), C1(), r2, (gx_u16)(C1() + wide - 1));
+  if (gx_grid_split(grid, sheet, R1(), r2, C1(), fixed ? NULL : delims, widths, nw, 0) < 0) { SysBeep(); Touched(); } else Shown();
 }
 static void Validation(void) {
   static char *kind[8] = { "Any value", "Whole number", "Decimal", "List", "Date", "Time", "Text length", "Custom formula" };
@@ -2125,7 +2145,7 @@ static void Validation(void) {
     sprintf(rule, "%s %s%s%s%s%s", word[i], cond, hint[0] ? " ? " : "", hint, why[0] ? " ! " : "", why);
   } else strcpy(rule, "any");
   if (strlen(rule) >= sizeof v->rule) { Notice("Rule and messages are too long together."); return; }
-  Mark();
+  MarkSel();
   if (gx_grid_set_dval(sheet, R1(), C1(), R2(), C2(), rule)) { Notice("That condition is not understood."); return; }
   Shown();
 }
@@ -2202,7 +2222,7 @@ static void HeaderFooter(void) {
     if (i != 0 && i != 1) return;
     strcpy(text, i ? sheet->footer : sheet->header);
     if (!AskLine("left|center|right - &P page, &N pages, &D date, &A sheet:", text, 63)) continue;
-    Mark(); strcpy(i ? sheet->footer : sheet->header, text); dirty = 1;
+    MarkSel(); strcpy(i ? sheet->footer : sheet->header, text); dirty = 1;
   }
 }
 
@@ -2268,8 +2288,7 @@ static void Paint(void) {
   if (r2 >= NROWS) r2 = NROWS - 1;
   if (c2 >= NCOLS) c2 = NCOLS - 1;
   StopPainting();
-  Mark();
-  LookAt(); selA.r2 = r2; selA.c2 = c2;
+  MarkArea(R1(), C1(), r2, c2);
   if (gx_grid_brush_paint(grid, sheet, &brush, R1(), C1(), r2, c2)) Notice("Not all of it could be painted.");
   LookDone();
 }
@@ -2758,7 +2777,7 @@ static void CellColor(int what) {
   if (editing) Commit();
   v = ChooseColor(what);
   if (v < 0) return;
-  Mark();
+  MarkSel();
   Restyle(what, (gx_u32)v);
 }
 
@@ -2788,7 +2807,7 @@ static void Conditional(void) {
   if (k < 0) return;
   if (k >= 5) {
     if (!sheet->cond.n) { SysBeep(); return; }
-    Mark();
+    MarkSel();
     if (k == 6) sheet->cond.n = 0;
     else {                                                     /* only the selected cells lose their rules */
       i = gx_rules_remove(&sheet->cond, R1(), C1(), R2(), C2());
@@ -2806,7 +2825,7 @@ static void Conditional(void) {
   if (i != 0) { ink = ChooseColor(GX_XF_FG); if (ink < 0) return; }
   if (!fill && !ink) return;                                 /* a rule that does nothing */
   rule.r1 = R1(); rule.r2 = R2(); rule.c1 = C1(); rule.c2 = C2(); rule.bg = (gx_u8)fill; rule.fg = (gx_u8)ink;
-  Mark();
+  MarkSel();
   if (gx_rules_add(&sheet->cond, &rule)) { Notice("No room for another rule."); return; }
   Shown();
 }
@@ -2818,12 +2837,13 @@ static void CellValueText(gx_u32 r, gx_u16 c, char *out) { CellText(r, c, out, G
 
 /* Replace column col's conditions with `add` (n of them) and show what passes every column. */
 static void SetColumnFilter(Block b, int head, gx_u16 col, const gx_crule *add, int n) {
-  gx_u32 i, keep = 0; int k, same;
+  gx_u32 i, keep = 0, r1, r2; int k, same;
   same = sheet->filt.n && sheet->filt.v[0].r1 == b.r1 && sheet->filt.v[0].r2 == b.r2;   /* one list at a time */
   if (same) { for (i = 0; i < sheet->filt.n; i++) if (sheet->filt.v[i].c1 != col) keep++; }
   if (keep + n > GX_MAX_RULES) { Notice("Too many filter conditions."); return; }
-  Mark();
-  if (!same) gx_grid_clear_filters(sheet);
+  MarkSel();
+  r1 = b.r1; r2 = b.r2;
+  if (!same) { if (sheet->filt.n) { if (sheet->filt.v[0].r1 < r1) r1 = sheet->filt.v[0].r1; if (sheet->filt.v[0].r2 > r2) r2 = sheet->filt.v[0].r2; } gx_grid_clear_filters(sheet); }
   for (i = 0, keep = 0; i < sheet->filt.n; i++) if (sheet->filt.v[i].c1 != col) sheet->filt.v[keep++] = sheet->filt.v[i];
   sheet->filt.n = keep;
   if (!RoomForRows((int)b.r2)) return;
@@ -2831,7 +2851,7 @@ static void SetColumnFilter(Block b, int head, gx_u16 col, const gx_crule *add, 
   for (k = 0; k < n; k++) if (gx_rules_add(&sheet->filt, &add[k])) { Notice("Too many filter conditions."); break; }
   if (gx_grid_apply_filters(grid, sheet)) SysBeep();
   selR = ancR = b.r1; selC = ancC = col;
-  dirty = 1; Changed();
+  RowsTouched(r1, r2);
   EnsureSelVisible();
 }
 
@@ -2917,10 +2937,12 @@ static void FilterColumn(void) {
 }
 
 static void ClearFilter(void) {
+  gx_u32 r1, r2;
   if (!grid || message) return;
   if (editing) Commit();
   if (!sheet->filt.n) { SysBeep(); return; }
-  Mark(); gx_grid_clear_filters(sheet); dirty = 1; Changed(); EnsureSelVisible();
+  MarkSel(); r1 = sheet->filt.v[0].r1; r2 = sheet->filt.v[0].r2;
+  gx_grid_clear_filters(sheet); RowsTouched(r1, r2); EnsureSelVisible();
 }
 
 /* Borders and vertical alignment are picked the same way. */
@@ -2931,7 +2953,7 @@ static void CellBorders(void) {
   for (i = 0; i < 8; i++) pickItem[i] = (char *)name[i];
   k = Pick("Borders", 8);
   if (k < 0) return;
-  Mark();
+  MarkSel();
   if (k < 2 || k == 7) { Restyle(GX_XF_BORDERS, k == 7 ? GX_BD_HEAVY_BOTTOM : k == 1 ? GX_BD_ALL : 0); return; }
   LookAt();
   if (k == 2 || k == 4) gx_grid_restyle(grid, sheet, r1, c1, r1, c2, GX_XF_EDGE, GX_BD_TOP);
@@ -2948,7 +2970,7 @@ static void CellVAlign(void) {
   for (i = 0; i < 3; i++) pickItem[i] = (char *)name[i];
   k = Pick("Vertical Alignment", 3);
   if (k < 0) return;
-  Mark();
+  MarkSel();
   Restyle(GX_XF_VALIGN, (gx_u32)(k + GX_VA_TOP));
 }
 
@@ -2973,7 +2995,7 @@ static void NumberFormat(void) {
     if (cell) strncat(custom, grid->fmts[grid->xfs[cell->xf].numfmt], FIND_MAX - 1);
     if (!AskText("Format code (0 # , . $ % m d y h):", custom) || !custom[0]) return;
   }
-  Mark();
+  MarkSel();
   SetFormat(k == NFMT - 1 ? custom : code[k]);
 }
 
@@ -2997,7 +3019,11 @@ static void HandleMenu(int item) {
     if (item == 414) FilterColumn(); else if (item == 415) ClearFilter(); else if (item == 615) FormatPainter(); else Conditional();
     HiliteMenu(0, menu); return;
   }
-  if (Changes(item) && grid && !message) { if (editing) Commit(); Mark(); }
+  if (Changes(item) && grid && !message) {
+    if (editing) Commit();
+    if ((item >= 300 && item <= 303) || (item >= 506 && item <= 509)) Mark();       /* inserting and deleting move references everywhere */
+    else if (item != 253 && item != 265) MarkSel();                                  /* pasting marks what it covers */
+  }
   switch (item) {
     case 610: Restyle(GX_XF_FACE, GF_STRIKE); break;
     case 710: pn_toggle(docWindow, DOC_TOP); if (docWindow) RedrawAll(); break;

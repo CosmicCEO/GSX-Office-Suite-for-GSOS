@@ -407,6 +407,11 @@ int gx_grid_shift_cells(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r
   return recalc_moved(g, &d);
 }
 
+static int recalc_block(gx_grid *g, const gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2) {
+  gx_area a; a.sheet = 0; a.r1 = r1; a.r2 = r2; a.c1 = c1; a.c2 = c2;
+  while (g->sheets[a.sheet] != sh) a.sheet++;
+  return gx_grid_recalc_area(g, &a);
+}
 int gx_grid_fill_series(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2, int down) {
   gx_u32 line, nlines = down ? (gx_u32)(c2 - c1) + 1 : r2 - r1 + 1, len = down ? r2 - r1 + 1 : (gx_u32)(c2 - c1) + 1, k; int done = 0;
   for (line = 0; line < nlines; line++) {
@@ -423,7 +428,7 @@ int gx_grid_fill_series(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r
       done = 1;
     }
   }
-  return done ? gx_grid_recalc(g) : GX_E_FORMAT;
+  return done ? recalc_block(g, sh, r1, c1, r2, c2) : GX_E_FORMAT;
 }
 
 /* ---------- tables ---------- */
@@ -610,7 +615,7 @@ int gx_grid_split(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u32 r2, gx_u16 col, co
     }
     if (k > widest) widest = k;
   }
-  if (!dry && widest) gx_grid_recalc(g);
+  if (!dry && widest) recalc_block(g, sh, r1, col, r2, (gx_u16)(col + widest - 1));
   return widest;
 }
 
@@ -804,7 +809,6 @@ int gx_grid_apply_filters(gx_grid *g, gx_sheet *sh) {
     if (!np) return GX_E_NOMEM;
     memset(np + sh->nrowh, 0, (size_t)(last + 1 - sh->nrowh) * 2); sh->rowh = np; sh->nrowh = last + 1;
   }
-  g->calc_ok = 0;                                           /* SUBTOTAL skips the rows this hides */
   for (r = first; r <= last; r++) {
     int pass = 1;
     if ((sh->rowh[r] & (GX_HIDDEN | GX_FILTERED)) == GX_HIDDEN) continue;
