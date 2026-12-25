@@ -83,6 +83,9 @@ SCENARIOS = {
     "grids-panel": ("GSXGRIDS", [("list", click((148, 39))), ("chosen", click((165, 178)))]),
     "slides-panel": ("GSXSLIDES", [("list", click((63, 39))), ("chosen", click((60, 90))), ("undone", apple("z"))]),
     "write-hidden": ("GSXWRITE", [("off", menu(118, 6)), ("on", menu(118, 6))]),
+    # what a command on the paragraph with the caret leaves on the screen must be what "repainted" draws
+    "write-pars": ("GSXWRITE", [("typed", lambda m: (park(m), m.type("Seven words are here for the lines. " * 5))), ("justified", apple("j")), ("repainted", twice(118, 11)),
+                                ("bordered", pick(212, 10)), ("repainted2", twice(118, 11)), ("shaded", shade), ("repainted3", twice(118, 11))]),
     "write-header": ("GSXWRITE", [("typed", edit_header), ("bordered", low(pick(212, 10))), ("shaded", low(shade)), ("left", keys("\x1b"))]),
     "write-about": ("GSXWRITE", [("typed", keys("Hello")), ("asked", pick(22, 0)), ("cancelled", keys("\x1b")), ("more", keys(" again"))]),
     "slides-numbers": ("GSXSLIDES", [("slide", click((80, 119))), ("first", number(172)), ("second", number(195)), ("third", number(218)), ("off", number(172)),

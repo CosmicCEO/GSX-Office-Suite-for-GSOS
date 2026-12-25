@@ -1990,6 +1990,14 @@ static void RefreshLook(gx_u32 lo, gx_u32 hi, int below) {
   if (cellStory) { SnapLayout(); RedrawAfterEdit(lo, 0); } else Relook(lo, hi, 0, below);
 }
 
+/* After new values for the paragraphs the selection touches: they can show on every line of those. */
+static void RefreshPars(int below) {
+  gx_u32 lo, st, pi; const gx_story *s = ES();
+  gx_story_par_index(s, SelLo(), &lo);
+  pi = gx_story_par_index(s, SelHi() > SelLo() ? SelHi() - 1 : SelLo(), &st);
+  RefreshLook(lo, st + s->pars[pi].len, below);
+}
+
 static int Other(int bit) { return bit == GF_SUPER ? GF_SUB : bit == GF_SUB ? GF_SUPER : 0; }
 static void DoFace(int bit) {             /* toggle a face bit on the selection, or for the next typed character */
   gx_u32 lo = SelLo(), hi = SelHi(); gx_u8 f, nf;
@@ -2054,7 +2062,7 @@ static void ForPars(gx_u8 id, const void *val, gx_u32 n, int style) {
     done1 = 1;
     off = st + story->pars[pi].len;
   } while (off < hi && off < story->tlen);
-  RefreshLook(lo, hi, style >= 0 || id == GP_LIST);
+  RefreshPars(style >= 0 || id == GP_LIST);
 }
 static void DoAlign(int al) { gx_u8 v = (gx_u8)al; ForPars(GP_ALIGN, &v, 1, -1); }
 static void ParWord(gx_u8 id, int value) {
@@ -2062,7 +2070,7 @@ static void ParWord(gx_u8 id, int value) {
   ForPars(id, v, 2, -1);
 }
 static void ListLevel(int dir) {
-  if (gx_story_list_level(&doc->c, ES(), SelLo(), SelHi(), dir)) RefreshLook(SelLo(), SelHi(), 1); else SysBeep();
+  if (gx_story_list_level(&doc->c, ES(), SelLo(), SelHi(), dir)) RefreshPars(1); else SysBeep();
   CaretOn();
 }
 static void DoIndent(int dir) {           /* half an inch, in eighth-points */
@@ -2106,7 +2114,7 @@ static void DoList(int kind) {            /* toggle bullets or numbering on the 
   gx_eff e;
   if (!Editable() || cellStory) return;
   gx_eff_par(&doc->c, ES(), SelLo(), &e);
-  if (gx_story_set_list(&doc->c, ES(), SelLo(), SelHi(), e.list == kind ? GL_NONE : kind)) RefreshLook(SelLo(), SelHi(), 1);
+  if (gx_story_set_list(&doc->c, ES(), SelLo(), SelHi(), e.list == kind ? GL_NONE : kind)) RefreshPars(1);
 }
 
 static int askMax = FIND_MAX;
@@ -3235,7 +3243,7 @@ static void StyleInspector(void) {
     if (k == 5 || k == 6) {
       CaretOff();
       if (k == 5) { static const gx_u8 ids[8] = { GP_ALIGN, GP_INDENT_L, GP_INDENT_R, GP_INDENT_FIRST, GP_SPACE_BEFORE, GP_SPACE_AFTER, GP_LINE_SPACING, GP_TABS };
-        int i, done1 = 0; for (i = 0; i < 8; i++) if (gx_story_par_prop(ES(), off, ids[i], NULL, 0) == GX_OK) { if (done1) gx_story_undo_join(ES()); done1 = 1; } RefreshLook(off, off, 0); }
+        int i, done1 = 0; for (i = 0; i < 8; i++) if (gx_story_par_prop(ES(), off, ids[i], NULL, 0) == GX_OK) { if (done1) gx_story_undo_join(ES()); done1 = 1; } RefreshPars(0); }
       else {
         gx_u32 lo = SelLo(), hi = SelHi(); int i;
         if (lo == hi) { gx_u32 s0; gx_u32 p = gx_story_par_index(ES(), lo, &s0); lo = s0; hi = s0 + ES()->pars[p].len; }
@@ -3261,7 +3269,7 @@ static void ClearAllFormatting(void) {
   if (lo == hi) { p = gx_story_par_index(ES(), lo, &st); lo = st; hi = st + ES()->pars[p].len; }
   pendFace = pendFont = pendSize = -1;
   CaretOff();
-  if (gx_story_clear_format(ES(), lo, hi - lo) == GX_OK) RefreshLook(lo, hi, 1); else SysBeep();
+  if (gx_story_clear_format(ES(), lo, hi - lo) == GX_OK) RefreshPars(1); else SysBeep();
   CaretOn();
 }
 
@@ -3291,7 +3299,7 @@ static void Promote(int dir) {
   if (!Editable() || cellStory) { SysBeep(); return; }
   CaretOff();
   if (gx_story_promote(doc, ES(), SelLo(), dir) != GX_OK) { SysBeep(); CaretOn(); return; }
-  RefreshLook(SelLo(), SelLo(), 1); CaretOn();
+  RefreshPars(1); CaretOn();
 }
 static void NextFootnote(void) {
   gx_u32 i, n, from;
@@ -3532,7 +3540,7 @@ static void DoIndentSpacing(void) {
       else if (i < 5 ? v[i] == (was[i] + 4) / 8 * 8 : v[i] == was[i]) continue;
       changed = ParValue(ids[i], v[i], changed);
     } }
-  if (changed) RefreshLook(SelLo(), SelHi(), 0);
+  if (changed) RefreshPars(0);
 }
 #define MAX_TABS 8
 static void DoTabs(void) {
@@ -3563,7 +3571,7 @@ static void DoListStyle(void) {
   PickClear("Multilevel List (Tab, Shift-Tab: level)");
   PickAdd("1.  a.  i.", -1); PickAdd("1.  1.1.  1.1.1.", -1); PickAdd("Bullets by level", -1); PickAdd("No list", -1);
   k = Pick();
-  if (k >= 0 && gx_story_set_list(&doc->c, ES(), SelLo(), SelHi(), k == 0 ? GL_NUMBER : k == 1 ? GL_OUTLINE : k == 2 ? GL_BULLET : GL_NONE)) RefreshLook(SelLo(), SelHi(), 1);
+  if (k >= 0 && gx_story_set_list(&doc->c, ES(), SelLo(), SelHi(), k == 0 ? GL_NUMBER : k == 1 ? GL_OUTLINE : k == 2 ? GL_BULLET : GL_NONE)) RefreshPars(1);
   CaretOn();
 }
 static void DoPageBorder(int kind) {
@@ -3619,7 +3627,7 @@ static int Submenu(int item) {
 /* None, Bullets, Numbering from the panel: set, not toggle */
 static void SetList(int kind) {
   if (!Editable() || cellStory) { SysBeep(); return; }
-  if (gx_story_set_list(&doc->c, ES(), SelLo(), SelHi(), kind)) RefreshLook(SelLo(), SelHi(), 1);
+  if (gx_story_set_list(&doc->c, ES(), SelLo(), SelHi(), kind)) RefreshPars(1);
 }
 
 /* Commands that work on a layout still being made: they leave the document, or go by RefreshLook, RedrawAfterEdit,
