@@ -116,7 +116,11 @@ const gx_u8 *gx_rb_take(gx_rbuf *r, gx_u32 n) {
   if (n > r->len - r->pos) { r->err = GX_E_TRUNC; return NULL; }
   q = r->p + r->pos; r->pos += n; return q;
 }
-gx_u8 gx_rb_u8(gx_rbuf *r) { const gx_u8 *q = gx_rb_take(r, 1); return q ? q[0] : 0; }
+gx_u8 gx_rb_u8(gx_rbuf *r) {                                   /* no call to gx_rb_take: loading reads mostly single bytes */
+  if (r->err) return 0;
+  if (r->pos >= r->len) { r->err = GX_E_TRUNC; return 0; }
+  return r->p[r->pos++];
+}
 gx_u16 gx_rb_u16(gx_rbuf *r) { const gx_u8 *q = gx_rb_take(r, 2); return q ? (gx_u16)(q[0] | (q[1] << 8)) : 0; }
 gx_s16 gx_rb_s16(gx_rbuf *r) { return (gx_s16)gx_rb_u16(r); }
 gx_u32 gx_rb_u32(gx_rbuf *r) {
@@ -125,6 +129,7 @@ gx_u32 gx_rb_u32(gx_rbuf *r) {
 }
 gx_u32 gx_rb_vu(gx_rbuf *r) {
   gx_u32 v = 0; int shift = 0, i;
+  if (!r->err && r->pos < r->len && !(r->p[r->pos] & 0x80)) return r->p[r->pos++];       /* one byte, the usual case */
   for (i = 0; i < 5; i++) {
     gx_u8 b = gx_rb_u8(r);
     if (r->err) return 0;

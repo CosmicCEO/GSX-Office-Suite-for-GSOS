@@ -173,6 +173,25 @@ static void test_damaged_deck(void) {
   CHECK_EQ(gx_deck_add_slide(d, d->layouts[1].oid, 0, NULL), 0); d->slides[0].extras = unknown(); d->c.extras = unknown();
   gx_wb_init(&w); CHECK_EQ(gx_deck_save(d, &w), 0); gx_deck_free(d); damage(&w, GFAM_DECK);
 }
+/* Single bytes and lengths up to the last byte and past it. The buffer is exactly as long as its data. */
+static void test_read_to_the_end(void) {
+  static const gx_u8 data[4] = { 0x7F, 0x80, 0x01, 0x05 }; gx_u32 n; gx_rbuf r;
+  for (n = 0; n <= 4; n++) {
+    gx_u8 *b = (gx_u8 *)malloc(n ? n : 1); gx_u32 i;
+    memcpy(b, data, n);
+    gx_rb_init(&r, b, n);
+    for (i = 0; i < n; i++) CHECK_EQ(gx_rb_u8(&r), data[i]);
+    CHECK_EQ(r.err, 0); CHECK(gx_rb_eof(&r));
+    CHECK_EQ(gx_rb_u8(&r), 0); CHECK_EQ(r.err, GX_E_TRUNC); CHECK_EQ(r.pos, n);
+    gx_rb_init(&r, b, n);                                  /* 127, then 128 in two bytes, then 5 */
+    CHECK_EQ(gx_rb_vu(&r), n > 0 ? 127 : 0); CHECK_EQ(r.err, n > 0 ? GX_OK : GX_E_TRUNC);
+    CHECK_EQ(gx_rb_vu(&r), n > 2 ? 128 : 0); CHECK_EQ(r.err, n > 2 ? GX_OK : GX_E_TRUNC);
+    CHECK_EQ(gx_rb_vu(&r), n > 3 ? 5 : 0); CHECK_EQ(r.err, n > 3 ? GX_OK : GX_E_TRUNC);
+    r.pos = 0; r.err = GX_E_FORMAT;                        /* after an error nothing is read, even where there is data */
+    CHECK_EQ(gx_rb_u8(&r), 0); CHECK_EQ(gx_rb_vu(&r), 0); CHECK_EQ(r.pos, 0); CHECK_EQ(r.err, GX_E_FORMAT);
+    free(b);
+  }
+}
 /* A second STYL chunk after the real one: empty, then with a style that is cut off. */
 static void test_second_styles(void) {
   gx_wdoc *d = gx_wdoc_new(), *h; gx_wbuf w; gx_u8 cnt; gx_u32 at = 8;
@@ -236,4 +255,4 @@ static void test_parse_limits(void) {
     free(b);
   }
 }
-int main(void) { RUN(test_random_bytes); RUN(test_parse_limits); RUN(test_second_styles); RUN(test_story_checks); RUN(test_damaged_word); RUN(test_damaged_grid); RUN(test_damaged_deck); RUN(test_mutated_word); RUN(test_mutated_grid_formulas); RUN(test_formula_text_garbage); DONE(); }
+int main(void) { RUN(test_random_bytes); RUN(test_read_to_the_end); RUN(test_parse_limits); RUN(test_second_styles); RUN(test_story_checks); RUN(test_damaged_word); RUN(test_damaged_grid); RUN(test_damaged_deck); RUN(test_mutated_word); RUN(test_mutated_grid_formulas); RUN(test_formula_text_garbage); DONE(); }
