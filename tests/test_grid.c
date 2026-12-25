@@ -476,6 +476,34 @@ static void test_moved(void) {
   G = gx_grid_new(); F("C1", "INDEX(A10:A65535,65526)"); gx_grid_recalc(G); CHECK(G->calc_ok);      /* the row it reads is pushed off the sheet */
   CHECK_EQ(gx_grid_shift(G, S(), 0, 5, 1), 0); same_as_full(); CHECK_EQ(errat("C1"), GE_REF); gx_grid_free(G);
 }
+/* Save and load, then: a file that says its results are current must hold what a recalculation gives. */
+static int reloaded(void) {
+  gx_wbuf w; gx_grid *h = NULL; int ok_;
+  gx_wb_init(&w); CHECK_EQ(gx_grid_save(G, &w), 0); CHECK_EQ(gx_grid_load(w.p, w.len, &h), 0); gx_wb_free(&w);
+  if (!h) return -1;
+  gx_grid_free(G); G = h; ok_ = h->calc_ok;
+  if (ok_) same_as_full();
+  return ok_;
+}
+static void test_stored_results(void) {
+  static const char *const changing[] = { "NOW()", "TODAY()", "RAND()", "RANDBETWEEN(1,5)", "OFFSET(A1,1,0)", "INDIRECT(\"A1\")", "D1+1" };
+  static const char *const fixed[] = { "SUM(A1:A9)", "1/0", "A1&\"x\"", "A1>0", "\"\"", "A9", "SUBTOTAL(109,A1:A5)", "DATEVALUE(\"1/2/2025\")", "nosuch(1)", "ROW()", "AGGREGATE(9,5,A1:A5)" };
+  int i, part = 0; gx_wbuf w; gx_grid *h; gx_u32 k; static gx_crule f;
+  for (i = 0; i < (int)(sizeof changing / sizeof changing[0]); i++) { G = gx_grid_new(); IN("A1", "3"); IN("A2", "4"); F("D1", changing[i]); gx_grid_recalc(G); CHECK_EQ(reloaded(), 0); gx_grid_free(G); }
+  G = gx_grid_new(); IN("A1", "3"); IN("A2", "-4.125"); IN("A4", "7");
+  for (i = 0; i < (int)(sizeof fixed / sizeof fixed[0]); i++) CHECK_EQ(gx_grid_set_formula(G, S(), (gx_u32)i, 3, fixed[i], NULL), 0);
+  gx_grid_recalc(G); CHECK_EQ(reloaded(), 1); CHECK(numat("D7") == 5.875);
+  memset(&f, 0, sizeof f); f.r2 = 3; f.op = GX_OP_GT; strcpy(f.a, "5"); CHECK_EQ(gx_rules_add(&S()->filt, &f), 0);
+  CHECK_EQ(gx_grid_apply_filters(G, S()), 0); CHECK_EQ(reloaded(), 0);              /* hidden rows: SUBTOTAL has to be worked out again */
+  gx_grid_recalc(G); CHECK(numat("D7") != 5.875); CHECK_EQ(reloaded(), 1);
+  G->calc_ok = 0; CHECK_EQ(reloaded(), 0);                                          /* saved in manual mode */
+  gx_grid_recalc(G); gx_wb_init(&w); CHECK_EQ(gx_grid_save(G, &w), 0);              /* other rules, or a file from before 0.8.2 */
+  for (k = 0; k + 4 < w.len && memcmp(w.p + k, "HEAD", 4); k++) ;
+  CHECK_EQ(w.p[k + 17], GX_CALC_ID); w.p[k + 17]++; CHECK_EQ(gx_grid_load(w.p, w.len, &h), 0); if (h) { CHECK_EQ(h->calc_ok, 0); gx_grid_free(h); }
+  gx_wb_free(&w); gx_grid_free(G);
+  for (i = 0; i < T_STEPS_GRID / 40; i++) { rnd_doc(i & 1); if (reloaded() == 1) part++; gx_grid_free(G); }
+  CHECK(part > i / 3);
+}
 static double val(const char *formula) {          /* calculate in a scratch cell */
   F("Z90", formula); gx_grid_recalc(G); return numat("Z90");
 }
@@ -842,4 +870,4 @@ static void test_review_08(void) {
   gx_wb_init(&w); CHECK_EQ(gx_grid_save(G, &w), 0); CHECK_EQ(gx_grid_load(w.p, w.len, &back), 0);
   gx_wb_free(&w); gx_grid_free(back); gx_grid_free(G);
 }
-int main(void) { RUN(test_review_08); RUN(test_nesting_limit); RUN(test_073); RUN(test_rules_filter_paint); RUN(test_copy_sheet_refs); RUN(test_copy_replace); RUN(test_cell_styles); RUN(test_format_choices); RUN(test_typed); RUN(test_func_set_c); RUN(test_071); RUN(test_library); RUN(test_names_tables); RUN(test_cells_merge_series); RUN(test_history); RUN(test_incremental); RUN(test_moved); RUN(test_sheet_ops); RUN(test_replace); RUN(test_arith); RUN(test_func_set_a); RUN(test_func_set_b); RUN(test_edit_ops); RUN(test_decimals); RUN(test_chain); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }
+int main(void) { RUN(test_review_08); RUN(test_nesting_limit); RUN(test_073); RUN(test_rules_filter_paint); RUN(test_copy_sheet_refs); RUN(test_copy_replace); RUN(test_cell_styles); RUN(test_format_choices); RUN(test_typed); RUN(test_func_set_c); RUN(test_071); RUN(test_library); RUN(test_names_tables); RUN(test_cells_merge_series); RUN(test_history); RUN(test_incremental); RUN(test_moved); RUN(test_stored_results); RUN(test_sheet_ops); RUN(test_replace); RUN(test_arith); RUN(test_func_set_a); RUN(test_func_set_b); RUN(test_edit_ops); RUN(test_decimals); RUN(test_chain); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }

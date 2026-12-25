@@ -57,8 +57,11 @@ typedef struct {
   gx_xf *xfs; gx_u32 nxfs;               /* index 0 = default */
   gx_sheet **sheets; gx_u32 nsheets;
   gx_name *names; gx_u32 nnames;
-  gx_u8 calc_ok;                          /* transient: values are current and only dependents need recalculating after an edit */
+  gx_u8 calc_ok;                          /* values are current and only dependents need recalculating after an edit */
 } gx_grid;
+/* A file saved with calc_ok set carries this number, and loading it sets calc_ok again: no recalculation is needed.
+ * Raise it whenever a function or operator gives another result than before, so that older files are calculated once more. */
+#define GX_CALC_ID 1
 #define GX_CHANGED(c) ((c)->vis == 4)    /* the last recalculation changed this formula's value */
 typedef struct { gx_u32 sheet, r1, r2; gx_u16 c1, c2; } gx_area;
 

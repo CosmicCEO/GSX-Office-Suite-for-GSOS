@@ -159,7 +159,7 @@ static void LoadGrid(const char *path) {
   free(buf);
   if (rc != 0 || !g || g->nsheets == 0) { if (g) gx_grid_free(g); message = "This is not a GSX-Grids file."; return; }
   grid = g; sheet = g->sheets[0]; cur = 0;
-  gx_grid_recalc(grid);
+  if (!g->calc_ok) gx_grid_recalc(grid);        /* the stored results are out of date, or change with time */
   strncpy(curPath, path, sizeof curPath - 1); curPath[sizeof curPath - 1] = 0;
   curIsSample = (strcmp(path, SAMPLE_PATH) == 0);
 }
@@ -878,7 +878,7 @@ static void Undo(int redo) {
     SelHide();
     gx_grid_free(grid); grid = g;
     CursorAt(at);
-    Changed();
+    if (g->calc_ok) Shown(); else Changed();
   }
   EnsureSelVisible();
 }

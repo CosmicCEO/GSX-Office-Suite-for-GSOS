@@ -804,6 +804,7 @@ int gx_grid_apply_filters(gx_grid *g, gx_sheet *sh) {
     if (!np) return GX_E_NOMEM;
     memset(np + sh->nrowh, 0, (size_t)(last + 1 - sh->nrowh) * 2); sh->rowh = np; sh->nrowh = last + 1;
   }
+  g->calc_ok = 0;                                           /* SUBTOTAL skips the rows this hides */
   for (r = first; r <= last; r++) {
     int pass = 1;
     if ((sh->rowh[r] & (GX_HIDDEN | GX_FILTERED)) == GX_HIDDEN) continue;

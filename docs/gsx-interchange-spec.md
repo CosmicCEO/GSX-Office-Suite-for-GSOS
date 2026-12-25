@@ -60,6 +60,9 @@ u8   minor        ; additive changes
 u16  family       ; 1 Word, 2 Grid, 3 Deck
 u32  features     ; bitmap of features the file USES; reader refuses if it lacks a bit it needs
 u32  flags        ; bit0 = has foreign anchors, bit1 = has unicode markers
+                  ; bits 8-15 (Grid): number of the calculation rules whose results are stored and current;
+                  ; 0 = unknown, the reader recalculates, as it does for a number it does not have. A writer
+                  ; that changes cells without recalculating must write 0.
 ```
 
 Feature bits (v0.1): 0 tables, 1 footnotes, 2 fields, 3 headers/footers, 4 lists, 5 images, 6 formulas, 7 merged cells, 8 transitions, 9 speaker notes, 10 masters.

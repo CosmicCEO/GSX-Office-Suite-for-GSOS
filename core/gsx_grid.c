@@ -737,9 +737,11 @@ static void put_rules(gx_wbuf *w, const gx_rules *l) {
   gx_wb_vu(w, l->n);
   for (i = 0; i < l->n; i++) { const gx_crule *c = &l->v[i]; gx_wb_vu(w, c->r1); gx_wb_vu(w, c->c1); gx_wb_vu(w, c->r2); gx_wb_vu(w, c->c2); gx_wb_u8(w, c->op); gx_wb_u8(w, c->fg); gx_wb_u8(w, c->bg); gx_wb_pstr(w, c->a); gx_wb_pstr(w, c->b); }
 }
+#define CALC_BITS 0xFF00UL                   /* of the file's flags: the GX_CALC_ID whose results are stored, 0 = calculate */
 int gx_grid_save(const gx_grid *g, gx_wbuf *out) {
-  gx_node *list = NULL, *grp = NULL; gx_wbuf w; gx_u32 i, s, k; int rc;
-  if ((rc = gx_common_emit(&g->c, grid_features(g), &list))) goto done;
+  gx_node *list = NULL, *grp = NULL; gx_wbuf w; gx_u32 i, s, k; int rc; gx_common c = g->c;
+  c.flags = (c.flags & ~CALC_BITS) | (g->calc_ok ? (gx_u32)GX_CALC_ID << 8 : 0);
+  if ((rc = gx_common_emit(&c, grid_features(g), &list))) goto done;
   grp = gx_node_new("GRID", GX_F_GROUP); if (!grp) { rc = GX_E_NOMEM; goto done; }
   gx_wb_init(&w); gx_wb_vu(&w, g->nsst);
   for (i = 0; i < g->nsst; i++) {
@@ -969,7 +971,8 @@ int gx_grid_load(const void *data, gx_u32 len, gx_grid **out) {
     int consumed = 0;
     if (!seen_head && memcmp(n->tag, "HEAD", 4)) { rc = GX_E_FORMAT; goto bad; }
     if ((rc = gx_common_take(&g->c, n, &consumed))) goto bad;
-    if (!memcmp(n->tag, "HEAD", 4)) { seen_head = 1; if (g->c.fam != GFAM_GRID) { rc = GX_E_FAMILY; goto bad; } if ((rc = gx_load_check_head(&g->c))) goto bad; }
+    if (!memcmp(n->tag, "HEAD", 4)) { seen_head = 1; if (g->c.fam != GFAM_GRID) { rc = GX_E_FAMILY; goto bad; } if ((rc = gx_load_check_head(&g->c))) goto bad;
+      g->calc_ok = (g->c.flags & CALC_BITS) == (gx_u32)GX_CALC_ID << 8; }
     if (consumed) continue;
     if (!memcmp(n->tag, "GRID", 4) && (n->flags & GX_F_GROUP) && !seen_grid) {
       const gx_node *k; seen_grid = 1;
