@@ -476,6 +476,34 @@ static void test_moved(void) {
   G = gx_grid_new(); F("C1", "INDEX(A10:A65535,65526)"); gx_grid_recalc(G); CHECK(G->calc_ok);      /* the row it reads is pushed off the sheet */
   CHECK_EQ(gx_grid_shift(G, S(), 0, 5, 1), 0); same_as_full(); CHECK_EQ(errat("C1"), GE_REF); gx_grid_free(G);
 }
+/* An edit recalculates only the formulas it can reach: over long chains either way, spread out, or in and out of a sheet. */
+static void test_reach(void) {
+  int i, k, part = 0, kind; char t[48]; gx_area a; gx_sheet *sh;
+  for (kind = 0; kind < 4; kind++) {               /* 0 running total, 1 the same upwards, 2 with gaps, 3 through the other sheet and back */
+    int gap = kind == 2 ? 2 : 1;
+    G = gx_grid_new(); sh = kind == 3 ? gx_grid_add_sheet(G, "Two") : S();
+    gx_grid_set_number(G, S(), kind == 1 ? 49 : 0, 0, 1);
+    for (i = 1; i < 50; i++) {
+      sprintf(t, "%sA%d+1", kind == 3 ? "Sheet1!" : "", kind == 1 ? i + 1 : (i - 1) * gap + 1);
+      CHECK_EQ(gx_grid_set_formula(G, sh, (gx_u32)(kind == 1 ? i - 1 : i * gap), 0, t, NULL), 0);
+      if (kind == 3) { sprintf(t, "Two!A%d", i + 1); CHECK_EQ(gx_grid_set_formula(G, S(), (gx_u32)i, 0, t, NULL), 0); }
+    }
+    sprintf(t, "A%d", kind == 1 ? 1 : 49 * gap + 1); F("B1", t);           /* comes before most of what it depends on */
+    gx_grid_recalc(G); CHECK(G->calc_ok); a.sheet = 0; a.r1 = a.r2 = kind == 1 ? 49 : 0; a.c1 = a.c2 = 0;
+    CHECK_EQ(gx_grid_set_number(G, S(), a.r1, 0, 100), 0); CHECK_EQ(gx_grid_recalc_area(G, &a), 0);
+    CHECK(numat("B1") == 149); same_as_full(); gx_grid_free(G);
+  }
+  for (i = 0; i < T_STEPS_GRID / 40; i++) {
+    rnd_doc(i & 1);
+    for (k = 0; k < 8; k++) {
+      a.sheet = rnd(3) == 0; a.r1 = a.r2 = rnd(18); a.c1 = a.c2 = (gx_u16)rnd(10); if (G->calc_ok) part++;
+      CHECK_EQ(gx_grid_set_number(G, G->sheets[a.sheet], a.r1, a.c1, (double)rnd(9) - 2), 0);
+      CHECK_EQ(gx_grid_recalc_area(G, &a), 0); same_as_full();
+    }
+    gx_grid_free(G);
+  }
+  CHECK(part > i);
+}
 /* Save and load, then: a file that says its results are current must hold what a recalculation gives. */
 static int reloaded(void) {
   gx_wbuf w; gx_grid *h = NULL; int ok_;
@@ -938,4 +966,4 @@ static void test_review_08(void) {
   gx_wb_init(&w); CHECK_EQ(gx_grid_save(G, &w), 0); CHECK_EQ(gx_grid_load(w.p, w.len, &back), 0);
   gx_wb_free(&w); gx_grid_free(back); gx_grid_free(G);
 }
-int main(void) { RUN(test_review_08); RUN(test_nesting_limit); RUN(test_073); RUN(test_rules_filter_paint); RUN(test_copy_sheet_refs); RUN(test_copy_replace); RUN(test_cell_styles); RUN(test_format_choices); RUN(test_typed); RUN(test_func_set_c); RUN(test_071); RUN(test_library); RUN(test_names_tables); RUN(test_cells_merge_series); RUN(test_history); RUN(test_incremental); RUN(test_moved); RUN(test_stored_results); RUN(test_block_undo); RUN(test_sheet_ops); RUN(test_replace); RUN(test_arith); RUN(test_func_set_a); RUN(test_func_set_b); RUN(test_edit_ops); RUN(test_decimals); RUN(test_chain); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }
+int main(void) { RUN(test_review_08); RUN(test_nesting_limit); RUN(test_073); RUN(test_rules_filter_paint); RUN(test_copy_sheet_refs); RUN(test_copy_replace); RUN(test_cell_styles); RUN(test_format_choices); RUN(test_typed); RUN(test_func_set_c); RUN(test_071); RUN(test_library); RUN(test_names_tables); RUN(test_cells_merge_series); RUN(test_history); RUN(test_incremental); RUN(test_moved); RUN(test_reach); RUN(test_stored_results); RUN(test_block_undo); RUN(test_sheet_ops); RUN(test_replace); RUN(test_arith); RUN(test_func_set_a); RUN(test_func_set_b); RUN(test_edit_ops); RUN(test_decimals); RUN(test_chain); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }
