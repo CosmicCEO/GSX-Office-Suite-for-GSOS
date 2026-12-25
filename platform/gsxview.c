@@ -815,18 +815,19 @@ static const gx_layout *Active(int *ox, int *oy) {
   return &cellLay;
 }
 
-static int LineIn(const gx_layout *l, gx_u32 off) {     /* index of the text line holding off, or -1 */
+/* Line numbers are long: ORCA/C multiplies an int index by the size of a line in 16 bits, which wraps after line 861. */
+static long LineIn(const gx_layout *l, gx_u32 off) {    /* index of the text line holding off, or -1 */
   static gx_u32 was = 0;                                 /* mostly the line of the last time */
-  gx_u32 i; int last = -1; const gx_line *ln = l->lines;
-  if (was < l->nlines && !ln[was].table_oid && off >= ln[was].start && off < ln[was].start + ln[was].len) return (int)was;
+  gx_u32 i; long last = -1; const gx_line *ln = l->lines;
+  if (was < l->nlines && !ln[was].table_oid && off >= ln[was].start && off < ln[was].start + ln[was].len) return (long)was;
   for (i = 0; i < l->nlines; i++, ln++) {
     if (ln->table_oid) continue;
-    last = (int)i;
-    if (off >= ln->start && off < ln->start + ln->len) { was = i; return (int)i; }
+    last = (long)i;
+    if (off >= ln->start && off < ln->start + ln->len) { was = i; return (long)i; }
   }
   return last;
 }
-static int FindLine(gx_u32 off) { int ox, oy; const gx_layout *l; if (Unlaid(off)) LayTo(0, off); l = Active(&ox, &oy); return l ? LineIn(l, off) : -1; }
+static long FindLine(gx_u32 off) { int ox, oy; const gx_layout *l; if (Unlaid(off)) LayTo(0, off); l = Active(&ox, &oy); return l ? LineIn(l, off) : -1; }
 
 static int XAt(const gx_line *ln, gx_u32 off, int ox) {
   int x = ln->x / 8 + ox, gaps = !cellStory && ln->justify; gx_u32 i, end = ln->start + ln->len; const gx_u8 *t = ES()->text;
@@ -846,7 +847,7 @@ static int XAt(const gx_line *ln, gx_u32 off, int ox) {
 static void LineRect(const gx_line *ln, int oy, Rect *r) { r->v1 = oy + (int)(ln->y / 8); r->v2 = r->v1 + (int)(ln->height / 8) + 1; }
 
 static int CaretRect(Rect *r, gx_u32 off) {
-  int ox, oy, li; const gx_layout *l;
+  int ox, oy; long li; const gx_layout *l;
   if (Unlaid(off)) LayTo(0, off);
   l = Active(&ox, &oy);
   if (!l || (li = LineIn(l, off)) < 0) return 0;
@@ -877,7 +878,7 @@ static gx_u32 ColAt(const gx_line *ln, int x, int ox) {     /* offset in line ln
 }
 static int Segs(void) {
   gx_u32 lo = anchor < caret ? anchor : caret, hi = anchor < caret ? caret : anchor;
-  int ox, oy, i, a, b, n = 0; const gx_layout *l;
+  int ox, oy, n = 0; long i, a, b; const gx_layout *l;
   if (lo == hi) return 0;
   segLo[0] = lo; segHi[0] = hi;
   if (!colMode || cellStory || !(l = Active(&ox, &oy))) return 1;
@@ -911,7 +912,7 @@ static void InvertCaret(void) {       /* inverts the caret, or the selection; th
     if (colMode && !cellStory) {
       int k, ns = Segs();
       for (k = 0; k < ns; k++) {
-        int li = LineIn(l, segLo[k]);
+        long li = LineIn(l, segLo[k]);
         if (li < 0) continue;
         LineRect(&l->lines[li], oy, &r);
         r.h1 = XAt(&l->lines[li], segLo[k], ox); r.h2 = XAt(&l->lines[li], segHi[k], ox);
@@ -936,7 +937,7 @@ static void CaretOff(void) { if (docWindow && caretShown) { StartDrawing(docWind
 static void CaretOn(void)  { if (docWindow && !caretShown) { StartDrawing(docWindow); InvertCaret(); } }
 
 static gx_u32 PointOffset(int x, int y) {   /* document coordinates -> offset in the body or the active cell */
-  gx_u32 i; int li = -1, acc, ox, oy; gx_s32 lo8;
+  gx_u32 i; long li = -1; int acc, ox, oy; gx_s32 lo8;
   const gx_layout *l; const gx_line *ln;
   if (behind && !cellStory) LayTo(y, 0);
   l = Active(&ox, &oy);
@@ -1275,9 +1276,9 @@ static gx_u32 WordRight(gx_u32 o) {
   while (o < n && !IsWordByte(t[o])) o++;
   return o;
 }
-static gx_u32 LineStart(gx_u32 o) { int li = FindLine(o); return li >= 0 ? lay.lines[li].start : o; }
+static gx_u32 LineStart(gx_u32 o) { long li = FindLine(o); return li >= 0 ? lay.lines[li].start : o; }
 static gx_u32 LineEnd(gx_u32 o) {
-  int li = FindLine(o); gx_u32 e;
+  long li = FindLine(o); gx_u32 e;
   if (li < 0 || cellStory) return o;
   e = lay.lines[li].start + lay.lines[li].len;
   if (e > lay.lines[li].start && (ES()->text[e - 1] == GM_CR || ES()->text[e - 1] == 0x0B)) e--;
@@ -1315,7 +1316,7 @@ static void MovePar(int dir);
 static void Promote(int dir);
 static void ListLevel(int dir);
 static void TypeKey(int c, unsigned mods) {
-  gx_u8 b; Rect r; int li, ext = (mods & 0x0200) != 0 || extMode, arrow = c == 0x08 || c == 0x15 || c == 0x0A || c == 0x0B;
+  gx_u8 b; Rect r; long li; int ext = (mods & 0x0200) != 0 || extMode, arrow = c == 0x08 || c == 0x15 || c == 0x0A || c == 0x0B;
   if (!docWindow || !Editable()) return;   /* the document stays loaded after Close */
   if (extMode && c == 0x1B) { extMode = 0; SetCaret(caret, 0); return; }
   if (!arrow) extMode = 0;
@@ -1342,8 +1343,8 @@ static void TypeKey(int c, unsigned mods) {
     if (c == 0x0D && !ext) return;                 /* one paragraph per cell; Shift-Return breaks a line */
     if (c == 0x0B || c == 0x0A) {                  /* up / down: the next line, else the same column of the next row */
       gx_u32 cols = cellTab->cols; int ox, oy; const gx_layout *l = Active(&ox, &oy);
-      int cl = l ? LineIn(l, caret) : -1;
-      if (cl >= 0 && CaretRect(&r, caret) && (c == 0x0B ? cl > 0 : cl + 1 < (int)l->nlines)) SetCaret(PointOffset(r.h1, c == 0x0B ? r.v1 - 2 : r.v2 + 2), ext);
+      long cl = l ? LineIn(l, caret) : -1;
+      if (cl >= 0 && CaretRect(&r, caret) && (c == 0x0B ? cl > 0 : cl + 1 < (long)l->nlines)) SetCaret(PointOffset(r.h1, c == 0x0B ? r.v1 - 2 : r.v2 + 2), ext);
       else if (c == 0x0B && cellIdx >= cols) EnterCell(cellTab, gx_table_anchor(cellTab, cellIdx - cols), 0);
       else if (c == 0x0A && cellIdx + cols < ncell) EnterCell(cellTab, gx_table_anchor(cellTab, cellIdx + cols), 0);
       return;
@@ -1612,7 +1613,7 @@ static void Tri(int x, int v) { MoveTo(x - 3, v); LineTo(x + 3, v); MoveTo(x - 2
 
 /* Window x of the left and right edge of the caret's text column. */
 static void CaretColumn(int *l, int *r) {
-  int i = cellStory ? -1 : FindLine(caret);
+  long i = cellStory ? -1 : FindLine(caret);
   if (i >= 0) ColSpan(&lay.lines[i], l, r);
   else { gx_sect s; PageSect(CurPage(), &s); *l = 4 + Px(s.ml); *r = *l + Px(gx_sect_colwidth(&s)); }
 }
