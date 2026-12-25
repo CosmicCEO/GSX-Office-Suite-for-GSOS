@@ -138,11 +138,13 @@ def main():
     open(os.path.join(a.out, "OFFICEAPP.CC"), "w", newline="").write(stage(otxt)); files.append(("OFFICEAPP.CC", "B0", "0008"))
     ol = ["echo compiling officeapp", "compile officeapp.cc keep=officeapp", "link officeapp keep=gsxoffice", "filetype gsxoffice S16", "echo done"]
     open(os.path.join(a.out, "BUILDOFFICE"), "w", newline="").write("\r".join(ol) + "\r"); files.append(("BUILDOFFICE", "B0", "0006"))
+    # tgrid.exe with all of the core has grown too big for the System Loader ("Loader: Not found"): only what the Grids program links
+    need = lambda t: linked("base", "story", "common", "grid", "formula", "func", "funcb", "edit", "ref") if t == "tgrid" else " ".join(o.lower() for o in objs)
     tl = []
     for t in ("tword", "tgrid", "tdeck", "tlayout", "tsect"):
-        tl += ["echo compiling " + t, "compile %s.cc keep=%s" % (t, t), "link %s %s keep=%s.exe" % (t, " ".join(o.lower() for o in objs), t)]
+        tl += ["echo compiling " + t, "compile %s.cc keep=%s" % (t, t), "link %s %s keep=%s.exe" % (t, need(t), t)]
     for t in ("tword", "tgrid", "tdeck", "tlayout", "tsect"):       # one test per session: TESTALL outgrows the shell
-        one = ["compile %s.cc keep=%s" % (t, t), "link %s %s keep=%s.exe" % (t, " ".join(o.lower() for o in objs), t), "echo done"]
+        one = ["compile %s.cc keep=%s" % (t, t), "link %s %s keep=%s.exe" % (t, need(t), t), "echo done"]
         nm = "B" + t.upper()
         open(os.path.join(a.out, nm), "w", newline="").write("\r".join(one) + "\r"); files.append((nm, "B0", "0006"))
     tl.append("echo done")

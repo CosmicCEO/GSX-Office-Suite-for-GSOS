@@ -64,14 +64,16 @@ def main():
             if k == 0: core = built                  # every core module compiled: what the suites link against
         if a.suites:
             failed = []
-            for script, prog in SUITES:             # one session each (L-046)
-                start = time.time()
-                run = os.path.join(work, "test-" + prog); shutil.rmtree(run, ignore_errors=True); os.makedirs(run)
-                with Cgh(rom=a.rom, disks={"s7d1": a.boot_disk, "s7d2": a.orca_disk, "s7d3": core}, speed=3, cwd=run) as m:
-                    o = Orca(m).start(); m.speed(3, zip_mhz=128)
-                    o.run("prefix :%s:SRC" % SRC_VOL)
-                    if script: o.run("execute " + script, timeout_s=600)
-                    out = o.run(prog, timeout_s=600)
+            for script, prog in SUITES:             # one session each (L-046), and one to build it: after a long link the
+                start = time.time(); disk = core    # shell can still be printing when run() returns, and loses the next command
+                for part, cmd in (("-build", script and "execute " + script), ("", prog)):
+                    if not cmd: continue
+                    run = os.path.join(work, "test-" + prog + part); shutil.rmtree(run, ignore_errors=True); os.makedirs(run)
+                    with Cgh(rom=a.rom, disks={"s7d1": a.boot_disk, "s7d2": a.orca_disk, "s7d3": disk}, speed=3, cwd=run) as m:
+                        o = Orca(m).start(); m.speed(3, zip_mhz=128)
+                        o.run("prefix :%s:SRC" % SRC_VOL)
+                        out = o.run(cmd, timeout_s=600)
+                        if part: m.run(seconds=60); disk = m.disk_copies["s7d3"]
                 got = re.findall(r"(\d+) checks, (\d+) failed", out)
                 ok = bool(got) and got[-1][1] == "0" and got[-1][0] != "0"
                 print("%-13s %s %.0f s" % (prog, "%s checks, %s failed" % got[-1] if got else "no result: " + out[-200:], time.time() - start), flush=True)
