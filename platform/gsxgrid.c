@@ -237,19 +237,18 @@ static int IsNumeric(const gx_gcell *c) {
 
 /* gx_sheet_cell for drawing, which asks for the same cell several times and then for the next one: look there before searching. */
 static const gx_gcell *CellAt(gx_u32 r, gx_u16 c) {
-  static const gx_gcell *base = NULL, *p = NULL; static gx_u32 n = 0; const gx_gcell *end; int k;
+  static const gx_gcell *base = NULL, *p = NULL, *end; static gx_u32 n = 0; int k;
   if (!sheet->ncells) return NULL;
 #define BEFORE(x) ((x)->row < r || ((x)->row == r && (x)->col < c))
   if (base == sheet->cells && n == sheet->ncells) {
-    end = base + n;
     for (k = 0; k < 2; k++, p++) {
       if ((p == base || BEFORE(p - 1)) && (p == end || !BEFORE(p))) return p != end && p->row == r && p->col == c ? p : NULL;
       if (p == end) break;
     }
   }
 #undef BEFORE
-  base = sheet->cells; n = sheet->ncells; p = base + gx_sheet_lower(sheet, r, c);
-  return p != base + n && p->row == r && p->col == c ? p : NULL;
+  base = sheet->cells; n = sheet->ncells; end = base + n; p = base + gx_sheet_lower(sheet, r, c);
+  return p != end && p->row == r && p->col == c ? p : NULL;
 }
 
 /* Shown text of a cell. Returns the length. */
@@ -396,14 +395,14 @@ static void ColorCell(const Rect *b, const Rect *t, int fg, int bg) {
   SetPenMode(modeCopy); SetSolidPenPat(0);
 }
 
+static int blank = 0;                  /* DrawSheet has just erased this place and drawn its grid lines */
 static void DrawCell(gx_u32 r, gx_u16 c) {
-  Rect b; char buf[ENTRY_MAX + 2]; int n, w, i, x, y, skip = 0, red = 0, fg = 0, ruleFg = -1, face, align = 0, bg = 15, border; const gx_gcell *cell; const gx_xf *xf; const gx_tbl *t;
+  Rect b; char buf[ENTRY_MAX + 2]; int n, w, i, x, y, skip = 0, red = 0, fg = 0, ruleFg = -1, face, plain, align = 0, bg = 15, border; const gx_gcell *cell; const gx_xf *xf; const gx_tbl *t;
   if (!ColW((int)c) || !RowH((int)r) || Covered(r, c)) return;
   CellRect(r, c, &b);
-  EraseRect(&b);
-  if (showLines) FrameRect(&b);
+  if (!blank) { EraseRect(&b); if (showLines) FrameRect(&b); }
   cell = CellAt(r, c);
-  xf = &grid->xfs[cell && cell->xf < grid->nxfs ? cell->xf : 0];
+  xf = &grid->xfs[cell && cell->xf < grid->nxfs ? (unsigned)cell->xf : 0];
   face = xf->face; border = xf->borders;
   if (xf->bg != GX_NOCOLOR) bg = QDColorIn(&grid->c, xf->bg, 15);
   if (sheet->ntables && (t = gx_sheet_table_at(sheet, r, c)) != NULL) {
@@ -421,18 +420,19 @@ static void DrawCell(gx_u32 r, gx_u16 c) {
   if (n <= 0) { Fill(&b, bg); return; }
   if (!align) align = xf->halign;
   if (!align) align = IsNumeric(cell) ? 3 : 1;
-  CellFont(cell && cell->xf < grid->nxfs ? &grid->xfs[cell->xf] : NULL);
+  CellFont(cell && cell->xf < grid->nxfs ? xf : NULL);
   if (cell && xf->fg != GX_NOCOLOR) fg = QDColorIn(&grid->c, xf->fg, 0);
   if (ruleFg >= 0) fg = ruleFg;
-  SetTextFace(face & ~(GF_UNDERLINE | GF_STRIKE));
-  if (cell && cell->xf < grid->nxfs && (grid->xfs[cell->xf].valign & GX_WRAP) && !IsNumeric(cell)) {
+  plain = !(face & ~(GF_UNDERLINE | GF_STRIKE));
+  if (!plain) SetTextFace(face & ~(GF_UNDERLINE | GF_STRIKE));
+  if (cell && cell->xf < grid->nxfs && (xf->valign & GX_WRAP) && !IsNumeric(cell)) {
     WrapCell(&b, buf, n, LineH(cell), xf->valign & GX_VALIGN_MASK);
     SetTextFace(0); UseFont(0, 0);
     { Rect t = b; InsetRect(&t, 3, 2); ColorCell(&b, &t, fg, bg); }
     return;
   }
-  w = 0;
-  for (i = 0; i < n; i++) {                                   /* clip to the cell */
+  w = TextWidth((Pointer)buf, n); i = n;
+  if (w > b.h2 - b.h1 - 4) for (w = i = 0; i < n; i++) {      /* clip to the cell */
     int cw = CharWidth((int)(unsigned char)buf[i]);
     if (w + cw > b.h2 - b.h1 - 4) break;
     w += cw;
@@ -446,7 +446,7 @@ static void DrawCell(gx_u32 r, gx_u16 c) {
   }
   x = align == 3 ? b.h2 - 3 - w : align == 2 ? b.h1 + (b.h2 - b.h1 - w) / 2 : b.h1 + 3;
   if (cell && cell->xf < grid->nxfs && align != 2) {            /* indent: from the side the text sits on */
-    int in = 8 * (int)((grid->xfs[cell->xf].valign & GX_INDENT_MASK) >> GX_INDENT_SHIFT);
+    int in = 8 * (int)((xf->valign & GX_INDENT_MASK) >> GX_INDENT_SHIFT);
     if (in && w + in < b.h2 - b.h1 - 4) x += align == 3 ? -in : in;
   }
   y = b.v2 - 3;
@@ -463,7 +463,7 @@ static void DrawCell(gx_u32 r, gx_u16 c) {
   }
   MoveTo(x, y);
   DrawText((Pointer)(buf + skip), i - skip);
-  SetTextFace(0);
+  if (!plain) SetTextFace(0);
   if (face & GF_UNDERLINE) { MoveTo(x, y + 1); LineTo(x + w, y + 1); }
   if (face & GF_STRIKE) { MoveTo(x, y - 3); LineTo(x + w, y - 3); }
   UseFont(0, 0);
@@ -667,9 +667,10 @@ static int Spills(int r, int c) {
 
 /* Everything in the window except the selection. vis is the window, d the part of it to draw. */
 static void DrawSheet(const Rect *vis, Rect *d) {
-  int i, j, pass, spilled = 0, fr = FrozenR(), fc = FrozenC(), pinY = orgY + rowY[fr], pinX = orgX + colX[fc];
+  int i, j, pass, seen, spilled = 0, fr = FrozenR(), fc = FrozenC(), pinY = orgY + rowY[fr], pinX = orgX + colX[fc];
   int in = showLines ? 1 : 0;                          /* a neighbour that shares only a grid line with d need not be drawn */
   if (sheet->ncells > BUSY_DRAW && (long)(d->v2 - d->v1) * (d->h2 - d->h1) > (long)BUSY_DRAW * ROW_H * COL_W) Busy();
+  seen = Whole(d);
   EraseRect(d);
   if (showLines) GridLines(d);
   for (pass = 0; pass < 4; pass++) for (i = 0; i < NROWS; i++) {   /* scrolling cells, frozen rows, frozen columns, corner */
@@ -687,8 +688,10 @@ static void DrawSheet(const Rect *vis, Rect *d) {
       if (!pass && !spilled && Plain(i, j)) continue;
       CellRect((gx_u32)i, (gx_u16)j, &b);
       /* an update is clipped to the newly shown edge: the rest is not worth the work */
-      if (b.v2 > d->v1 && b.v1 < d->v2 && b.h2 > d->h1 && b.h1 < d->h2 && RectInRgn(&b, GetVisHandle())) {
+      if (b.v2 > d->v1 && b.v1 < d->v2 && b.h2 > d->h1 && b.h1 < d->h2 && (seen || RectInRgn(&b, GetVisHandle()))) {
+        blank = !pass && !spilled && !sheet->nmerges;
         DrawCell((gx_u32)i, (gx_u16)j);
+        blank = 0;
         if (!pass && !spilled) spilled = Spills(i, j);
       }
     }

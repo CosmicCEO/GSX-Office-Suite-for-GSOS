@@ -395,14 +395,15 @@ static char *digits_of(long n, int min, char *end) {
   for (u = (unsigned)n; u || min > 0; u /= 10, min--) *--end = (char)('0' + u % 10);
   return end;
 }
-/* a times 10^dec, rounded, if that is certain without decimal text (several ms on the IIgs); else -1. Below 1e9 the product
+/* a (not negative) times 10^dec, rounded, if that is certain without decimal text (several ms on the IIgs); else -1. Below 1e9 the product
  * and a value cut to 15 digits are each within 1e-5 of the true one, so they only disagree on fractions close to a half. */
 static long quick_round(double a, int dec) {
   static const long ten[] = { 1, 10, 100, 1000, 10000, 100000L, 1000000L }; long n;
   if (dec > 6) return -1;
   if (dec) a *= ten[dec];
-  if (!(a >= 0 && a < 1e9)) return -1;
+  if (!(a < 1e9)) return -1;
   n = (long)a; a -= n;
+  if (a == 0) return n;
   if (a < 0) { n--; a += 1; }
   return a > 0.4999 && a < 0.5001 ? -1 : a > 0.5 ? n + 1 : n;
 }
@@ -410,12 +411,12 @@ static void digits_round(double a, int maxdec, char *ip, size_t ipcap, char *fp,
   char buf[64]; int exp10, i, iplen; char dg[16]; char ipb[400]; char fpb[64]; int round_idx;
   (void)ipcap; (void)fpcap; *carry_zero = 0;
   if (maxdec > 30) maxdec = 30;
-  if (a == 0) { strcpy(ip, "0"); memset(fp, '0', (size_t)maxdec); fp[maxdec] = 0; *carry_zero = 1; return; }
   { long q = quick_round(a, maxdec);
     if (q >= 0) {
       char *e = buf + sizeof buf, *d = digits_of(q, maxdec + 1, e); i = (int)(e - d) - maxdec;
       memcpy(ip, d, (size_t)i); ip[i] = 0; memcpy(fp, d + i, (size_t)maxdec); fp[maxdec] = 0; *carry_zero = !q; return;
     } }
+  if (a == 0) { strcpy(ip, "0"); memset(fp, '0', (size_t)maxdec); fp[maxdec] = 0; *carry_zero = 1; return; }     /* -0 too */
   snprintf(buf, sizeof buf, "%.14e", a);
   dg[0] = buf[0]; for (i = 0; i < 14; i++) dg[1 + i] = buf[2 + i]; dg[15] = 0;
   exp10 = atoi(strchr(buf, 'e') + 1);
@@ -529,7 +530,7 @@ typedef struct { char pre[128], suf[128]; size_t pl, sl; int thousands, pct, int
 static int number_out(const NumFmt *f, double v, int showminus, gx_wbuf *w) {
   char ip[420], fp[64], *d = ip; int zeroflag, fl; size_t il, k;
   if (f->pct) v *= 100.0;
-  if (!isfinite(v) || v > 1e299) { gx_wb_bytes(w, "#NUM!", 5); return w->err; }
+  if (!(v < 1e9) && (!isfinite(v) || v > 1e299)) { gx_wb_bytes(w, "#NUM!", 5); return w->err; }
   digits_round(v, f->dec_max, ip, sizeof ip, fp, sizeof fp, &zeroflag);
   /* trim optional decimals */
   fl = (int)strlen(fp); while (fl > f->dec_min && fp[fl - 1] == '0') fp[--fl] = 0;
@@ -609,7 +610,8 @@ int gx_grid_display(const gx_grid *g, const gx_sheet *sh, const gx_gcell *c, gx_
   static const char *E[] = {"#DIV/0!", "#N/A", "#NAME?", "#NULL!", "#NUM!", "#REF!", "#VALUE!"};
   gx_u8 t = c->type, er = c->err; double n = c->num; gx_u32 s = c->str; const char *fmt = "General";
   (void)sh;
-  if (c->xf < g->nxfs && g->xfs[c->xf].numfmt < g->nfmts) fmt = g->fmts[g->xfs[c->xf].numfmt];
+  const gx_xf *x = &g->xfs[(unsigned)c->xf];                 /* 16-bit indexes: the 32-bit multiplication is slow */
+  if (c->xf < g->nxfs && x->numfmt < g->nfmts) fmt = g->fmts[(unsigned)x->numfmt];
   if (t == GC_FORMULA) { t = c->ctype; er = c->cerr; n = c->cnum; s = c->cstr; }
   switch (t) {
     case GC_NUM: return gx_numfmt(fmt, n, w);

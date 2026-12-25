@@ -206,7 +206,7 @@ static void test_func_set_b(void) {
 }
 static void test_numfmt(void) {
   CHECK(!strcmp(numf("General", 0.1 + 0.2), "0.3")); CHECK(!strcmp(numf("General", 1234567), "1234567")); CHECK(!strcmp(numf("General", -0.5), "-0.5"));
-  CHECK(!strcmp(numf("0", 2.5), "3")); CHECK(!strcmp(numf("0", -2.5), "-3")); CHECK(!strcmp(numf("0.00", 1.005), "1.01")); CHECK(!strcmp(numf("0.00", 0.0), "0.00"));
+  CHECK(!strcmp(numf("0", 2.5), "3")); CHECK(!strcmp(numf("0", -2.5), "-3")); CHECK(!strcmp(numf("0.00", 1.005), "1.01")); CHECK(!strcmp(numf("0.00", 0.0), "0.00")); CHECK(!strcmp(numf("0.0000000", -0.0), "0.0000000"));
   CHECK(!strcmp(numf("#,##0.00", 1234.5), "1,234.50")); CHECK(!strcmp(numf("#,##0", 1234567.891), "1,234,568")); CHECK(!strcmp(numf("#,##0", 999.5), "1,000"));
   CHECK(!strcmp(numf("0.0%", 0.256), "25.6%")); CHECK(!strcmp(numf("0%", 0.5), "50%")); CHECK(!strcmp(numf("\"$\"#,##0.00", 5), "$5.00"));
   CHECK(!strcmp(numf("$#,##0.00", 1234.5), "$1,234.50")); CHECK(!strcmp(numf("0.00;(0.00)", -3.14159), "(3.14)")); CHECK(!strcmp(numf("0;-0;\"zero\"", 0), "zero"));
