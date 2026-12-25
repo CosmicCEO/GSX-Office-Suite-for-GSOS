@@ -45,6 +45,23 @@ def arrows(code, n):                             # ADB key code, one at a time s
     return act
 def keys(s): return lambda m: m.type(s)
 def apple(c): return lambda m: m.hotkey(c, apple=True)
+def park(m): m.cmd("mouse", x=639, y=399)        # the pointer out of the picture, so that two shots can be equal
+def pick(x, item):
+    def act(m): menu(x, item)(m); park(m)
+    return act
+def twice(x, item):                              # a View item off and on again: all of the window is drawn anew
+    def act(m): menu(x, item)(m); settle(m); pick(x, item)(m)
+    return act
+def edit_header(m): pick(475, 6)(m); settle(m); m.type("Top line")
+def shade(m): pick(212, 11)(m); m.run(seconds=3); m.type("\r")
+def number(y):                                   # Slides: numbering on or off for the paragraph at y
+    def act(m): m.click(400, y); settle(m); pick(293, 5)(m)
+    return act
+def low(act):                                    # a header has no table: its commands once wrote through a null pointer
+    def checked(m):
+        was = m.peek(0, 0x100)[5]; act(m); settle(m)
+        if m.peek(0, 0x100)[5] != was: raise AssertionError("bank 0 was written")
+    return checked
 
 
 # name: (program, [(shot name, action)]). The first shot is the app just opened.
@@ -66,6 +83,7 @@ SCENARIOS = {
     "grids-panel": ("GSXGRIDS", [("list", click((148, 39))), ("chosen", click((165, 178)))]),
     "slides-panel": ("GSXSLIDES", [("list", click((63, 39))), ("chosen", click((60, 90))), ("undone", apple("z"))]),
     "write-hidden": ("GSXWRITE", [("off", menu(118, 6)), ("on", menu(118, 6))]),
+    "write-header": ("GSXWRITE", [("typed", edit_header), ("bordered", low(pick(212, 10))), ("shaded", low(shade)), ("left", keys("\x1b"))]),
     "slides-nodoc": ("GSXSLIDES", [("closed", apple("w")), ("menu", menu(310, 0)), ("new", apple("n"))]),
 }
 

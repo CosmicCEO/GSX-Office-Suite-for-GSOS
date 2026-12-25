@@ -2221,7 +2221,7 @@ static void BlockOff(void) { if (blk) { blk = 0; StartDrawing(docWindow); DrawCo
 
 static void DoShade(int rgb) {                               /* the cell being edited, or the paragraphs */
   gx_u8 v; int idx = -1;
-  if (!Editable()) { SysBeep(); return; }
+  if (!Editable() || (cellStory && !cellTab)) { SysBeep(); return; }   /* a header or footer shows neither shading nor a border */
   if (rgb >= 0 && (idx = gx_common_add_color(&doc->c, (gx_u16)rgb)) < 0) { SysBeep(); return; }
   v = (gx_u8)idx;
   if (cellStory) {
@@ -2237,7 +2237,7 @@ static void DoShade(int rgb) {                               /* the cell being e
 
 static void DoBorder(void) {
   gx_u8 b[3]; gx_u32 ps, pi;
-  if (!Editable()) { SysBeep(); return; }
+  if (!Editable() || (cellStory && !cellTab)) { SysBeep(); return; }
   if (cellStory) { cellTab->flags ^= GX_TABLE_NOBORDER; dirty = 1; CaretOff(); StartDrawing(docWindow); DrawContents(); return; }   /* in a table: its rules */
   pi = gx_story_par_index(doc->body, SelLo(), &ps);
   b[0] = 15; b[1] = 1; b[2] = 0;                             /* all four sides, one pixel, black */
