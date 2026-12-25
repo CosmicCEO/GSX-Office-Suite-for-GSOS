@@ -66,6 +66,7 @@ char *gx_strdup(const char *s);
 typedef struct gx_node {
   char tag[5];
   gx_u8 flags;
+  gx_u8 parsed;                  /* first node of a parsed tree: one block holds all of it, and data points into the file */
   gx_u8 *data; gx_u32 len;       /* payload (for groups: unused, kids hold content) */
   struct gx_node *kids;          /* first child (groups) */
   struct gx_node *next;          /* next sibling */
@@ -82,7 +83,8 @@ gx_node *gx_node_clone_list(const gx_node *n);
 int      gx_tag_critical(const char *tag);                /* first letter uppercase */
 
 /* Parse a whole GSX file into a list of top-level nodes (excluding ENDS).
- * Returns GX_OK or an error; *out is NULL on error. */
+ * Returns GX_OK or an error; *out is NULL on error. The nodes point into data, so it must stay in memory until the
+ * list is freed. Read the tree, or clone what is to be kept: never change it, or free or move a part of it. */
 int  gx_parse(const void *data, gx_u32 len, gx_node **out);
 /* Serialize magic + nodes + ENDS. */
 int  gx_serialize(const gx_node *list, gx_wbuf *w);

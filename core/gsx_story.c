@@ -463,7 +463,7 @@ fail2: gx_node_free_list(g); if (err) *err = rc; return NULL;
 
 gx_story *gx_story_from_node(const gx_node *n, int *err) {
   gx_story *s = NULL; const gx_node *k, *shdr = NULL, *text = NULL, *pars = NULL, *runs = NULL, *mrks = NULL;
-  gx_rbuf r; gx_u32 i, sum, pos; int rc = GX_OK;
+  gx_rbuf r; gx_u32 i, sum; int rc = GX_OK;
   if (err) *err = 0;
   if (!(n->flags & GX_F_GROUP)) { if (err) *err = GX_E_FORMAT; return NULL; }
   for (k = n->kids; k; k = k->next) {
@@ -493,7 +493,8 @@ gx_story *gx_story_from_node(const gx_node *n, int *err) {
       if ((rc = cap_pars(s))) goto bad;
       pp = &s->pars[s->npars++]; memset(pp, 0, sizeof *pp); pp->len = len; pp->style = st;
       if (pl) { pp->props.p = (gx_u8 *)gx_alloc(pl); if (!pp->props.p) { rc = GX_E_NOMEM; goto bad; } memcpy(pp->props.p, pv, pl); pp->props.len = pl; }
-      sum += len; if (sum > s->tlen) { rc = GX_E_FORMAT; goto bad; }
+      if (len > s->tlen - sum || s->text[sum + len - 1] != GM_CR) { rc = GX_E_FORMAT; goto bad; }
+      sum += len;
     }
     if (sum != s->tlen) { rc = GX_E_FORMAT; goto bad; }
   } else {
@@ -513,32 +514,35 @@ gx_story *gx_story_from_node(const gx_node *n, int *err) {
       if ((rc = cap_runs(s))) goto bad;
       rr = &s->runs[s->nruns++]; memset(rr, 0, sizeof *rr); rr->len = len; rr->style = st;
       if (pl) { rr->props.p = (gx_u8 *)gx_alloc(pl); if (!rr->props.p) { rc = GX_E_NOMEM; goto bad; } memcpy(rr->props.p, pv, pl); rr->props.len = pl; }
-      sum += len; if (sum > s->tlen) { rc = GX_E_FORMAT; goto bad; }
+      if (len > s->tlen - sum) { rc = GX_E_FORMAT; goto bad; }
+      sum += len;
     }
     if (sum != s->tlen) { rc = GX_E_FORMAT; goto bad; }
   } else {
     if ((rc = cap_runs(s))) goto bad;
     memset(&s->runs[0], 0, sizeof(gx_run)); s->runs[0].len = s->tlen; s->nruns = 1;
   }
-  /* markers */
-  { gx_rbuf mr; int have = mrks != NULL; if (have) gx_rb_init(&mr, mrks->data, mrks->len);
-    for (pos = 0; pos < s->tlen; pos++) if (gx_is_marker(s->text[pos])) {
-      gx_u32 a, b; gx_mark *m;
-      if (!have) { rc = GX_E_FORMAT; goto bad; }
-      a = mr.pos; if (marker_record_len(s->text[pos], &mr)) { rc = GX_E_FORMAT; goto bad; } b = mr.pos;
+  /* One pass over the text: a record for each marker, and as many CRs as paragraphs (each ends in one, above). With
+   * the checks above, that is all gx_story_check looks for. */
+  { gx_rbuf mr; const gx_u8 *t = s->text; gx_u32 left, crs = 0;
+    gx_rb_init(&mr, mrks ? mrks->data : NULL, mrks ? mrks->len : 0);
+    for (left = s->tlen; left; left--, t++) if (*t <= GM_FIELD) {
+      gx_u32 at = mr.pos; gx_mark *m;
+      if (*t == GM_CR) { crs++; continue; }
+      if (!gx_is_marker(*t)) continue;
+      if (marker_record_len(*t, &mr)) { rc = GX_E_FORMAT; goto bad; }
       if ((rc = cap_marks(s))) goto bad;
-      m = &s->marks[s->nmarks]; m->len = b - a; m->data = (gx_u8 *)gx_alloc(m->len ? m->len : 1);
+      m = &s->marks[s->nmarks]; m->len = mr.pos - at; m->data = (gx_u8 *)gx_alloc(m->len);
       if (!m->data) { rc = GX_E_NOMEM; goto bad; }
-      memcpy(m->data, mrks->data + a, m->len); s->nmarks++;
+      memcpy(m->data, mrks->data + at, m->len); s->nmarks++;
     }
-    if (have && !gx_rb_eof(&mr)) { rc = GX_E_FORMAT; goto bad; }
+    if (!gx_rb_eof(&mr) || crs != s->npars) { rc = GX_E_FORMAT; goto bad; }
   }
   /* extras */
   for (k = n->kids; k; k = k->next) {
     if (k == shdr || k == text || k == pars || k == runs || k == mrks) continue;
     { gx_node *c = gx_node_clone(k); if (!c) { rc = GX_E_NOMEM; goto bad; } gx_node_append(&s->extras, c); }
   }
-  if ((rc = gx_story_check(s) ? GX_E_FORMAT : 0)) goto bad;
   return s;
 bad:
   if (err) { *err = rc ? rc : GX_E_FORMAT; }
