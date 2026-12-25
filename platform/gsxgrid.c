@@ -25,6 +25,7 @@
 
 #include <types.h>
 #include <quickdraw.h>
+#include <qdaux.h>
 #include <misctool.h>
 #include <event.h>
 #include <control.h>
@@ -134,6 +135,18 @@ static void TableLook(const gx_tbl *t, gx_u32 r, gx_u16 c, int *face, int *bg, i
 
 /* ---- document ----------------------------------------------------------------------------- */
 
+/* The watch, for what takes about a second or more. The event loops and dialogs bring the arrow back. */
+static int busy = 0;
+static void Busy(void) { if (!busy && QDAuxStatus()) { WaitCursor(); busy = 1; } }
+static void Ready(void) { if (busy) { InitCursor(); busy = 0; } }
+#define BUSY_DRAW  16                  /* cells drawn in that time */
+#define BUSY_CELLS 200                 /* saving takes about 5 ms a cell at 2.8 MHz, calculating a formula far more */
+static void BusyIfLarge(void) {
+  gx_u32 i, n = 0;
+  for (i = 0; i < grid->nsheets; i++) n += grid->sheets[i]->ncells;
+  if (n > BUSY_CELLS) Busy();
+}
+
 static void FreeGrid(void) {
   if (grid) { gx_grid_free(grid); grid = NULL; sheet = NULL; }
   selR = 0; selC = 0; ancR = 0; ancC = 0; selShown = 0; editing = 0; entryLen = 0; entry[0] = 0;
@@ -153,6 +166,7 @@ static void LoadGrid(const char *path) {
     rewind(f);
     buf = (unsigned char *)malloc((size_t)size + 1); }
   if (!buf) { fclose(f); message = "Out of memory."; return; }
+  if (size > 10L * BUSY_CELLS) Busy();
   n = fread(buf, 1, (size_t)size, f);
   fclose(f);
   rc = gx_grid_load(buf, (gx_u32)n, &g);
@@ -655,6 +669,7 @@ static int Spills(int r, int c) {
 static void DrawSheet(const Rect *vis, Rect *d) {
   int i, j, pass, spilled = 0, fr = FrozenR(), fc = FrozenC(), pinY = orgY + rowY[fr], pinX = orgX + colX[fc];
   int in = showLines ? 1 : 0;                          /* a neighbour that shares only a grid line with d need not be drawn */
+  if (sheet->ncells > BUSY_DRAW && (long)(d->v2 - d->v1) * (d->h2 - d->h1) > (long)BUSY_DRAW * ROW_H * COL_W) Busy();
   EraseRect(d);
   if (showLines) GridLines(d);
   for (pass = 0; pass < 4; pass++) for (i = 0; i < NROWS; i++) {   /* scrolling cells, frozen rows, frozen columns, corner */
@@ -842,9 +857,9 @@ static void SelectCell(gx_u32 r, gx_u16 c) { Select(r, c, 0); }
 /* ---- editing -------------------------------------------------------------------------------- */
 
 /* shortcut: in manual mode a newly typed formula shows nothing until Calculate Now. */
-static void Recalc(void) { if (manualCalc) grid->calc_ok = 0; else gx_grid_recalc(grid); }
+static void Recalc(void) { if (manualCalc) grid->calc_ok = 0; else { BusyIfLarge(); gx_grid_recalc(grid); } }
 /* The same after an edit of the cells in a only. */
-static void RecalcArea(const gx_area *a) { if (manualCalc) grid->calc_ok = 0; else gx_grid_recalc_area(grid, a); }
+static void RecalcArea(const gx_area *a) { if (manualCalc) grid->calc_ok = 0; else { BusyIfLarge(); gx_grid_recalc_area(grid, a); } }
 
 static int quiet = 0;                  /* the same command changes more: draw after its last change */
 static void Shown(void);
@@ -866,6 +881,7 @@ static gx_u32 Place(void) { return (cur << 24) | ((gx_u32)selC << 16) | selR; }
 static void Mark(void) {                       /* call before changing the document */
   gx_wbuf w;
   if (!grid) return;
+  BusyIfLarge();
   gx_wb_init(&w);
   /* no record for this change: older cell records would then land on shifted cells, so drop them all */
   if (gx_grid_save(grid, &w) != 0 || w.err) { gx_wb_free(&w); gx_hist_clear(&hist); SysBeep(); return; }
@@ -875,6 +891,7 @@ static void Mark(void) {                       /* call before changing the docum
 /* Undo step for an edit of the cells in a only: much quicker than saving the document. whole: and of the sheet's sizes, merges, rules. */
 static void MarkCells(const gx_area *a, int whole) {
   gx_wbuf w;
+  if ((a->r2 - a->r1 + 1) * (a->c2 - a->c1 + 1) > BUSY_CELLS) BusyIfLarge();
   gx_wb_init(&w);
   if (gx_cells_snap(grid, a, whole, &w) != 0 || w.err) { gx_wb_free(&w); gx_hist_clear(&hist); SysBeep(); return; }
   gx_hist_mark(&hist, &w, Place());
@@ -968,8 +985,9 @@ static void Undo(int redo) {
     gx_wb_init(&w);
     if (GX_IS_CELLS(top->p)) {
       gx_cells_head(top->p, top->n, &a); spill = a.sheet != cur || SpillsIn(&a);
+      if (top->n > 10L * BUSY_CELLS) Busy();
       if (gx_cells_swap(grid, top->p, top->n, &w, &a) != 0 || w.err) { grid->calc_ok = 0; gx_wb_free(&w); SysBeep(); return; }
-    } else if (gx_grid_save(grid, &w) != 0 || w.err) { gx_wb_free(&w); SysBeep(); return; }
+    } else if (BusyIfLarge(), gx_grid_save(grid, &w) != 0 || w.err) { gx_wb_free(&w); SysBeep(); return; }
     if (w.len != top->n || memcmp(w.p, top->p, (size_t)w.len)) break;
     gx_wb_free(&w); gx_hist_drop_top(&hist, redo);              /* a step that changes nothing */
   }
@@ -1369,7 +1387,7 @@ static int AskLine(const char *prompt, char *buf, int max) {
   SetContentDraw((VoidProcPtr)TextContents, win);
   StartDrawing(win); TextContents();
   while (result < 0) {
-    int ev = TaskMaster(0x076E, &lastEvent);
+    int ev; Ready(); ev = TaskMaster(0x076E, &lastEvent);
     if (FrontWindow() != win) SelectWindow(win);
     if (ev == wInGoAway) result = 0;
     else if (ev == wInSpecial || ev == wInMenuBar) HiliteMenu(0, (int)(lastEvent.wmTaskData >> 16));
@@ -1805,7 +1823,7 @@ static int Pick(const char *title, int n) {
   SetContentDraw((VoidProcPtr)PickContents, win);
   StartDrawing(win); PickContents();
   while (result == -2) {
-    int ev = TaskMaster(0x076E, &lastEvent), was = pickAt;
+    int ev, was = pickAt; Ready(); ev = TaskMaster(0x076E, &lastEvent);
     if (FrontWindow() != win) SelectWindow(win);
     if (ev == wInGoAway) result = -1;
     else if (ev == wInSpecial || ev == wInMenuBar) HiliteMenu(0, (int)(lastEvent.wmTaskData >> 16));
@@ -2507,10 +2525,11 @@ static void ClickInContent(void) {
 
 static int WriteTo(const char *path) {
   gx_wbuf w; int saved;
+  BusyIfLarge();
   gx_wb_init(&w);
-  if (gx_grid_save(grid, &w) != 0 || w.err) { gx_wb_free(&w); return 0; }
+  if (gx_grid_save(grid, &w) != 0 || w.err) { gx_wb_free(&w); Ready(); return 0; }
   saved = sf_write(path, w.p, w.len);
-  gx_wb_free(&w);
+  gx_wb_free(&w); Ready();                             /* an alert may follow */
   return saved;
 }
 
@@ -2521,7 +2540,7 @@ static int SaveAs(void) {
   char path[130]; int n;
   if (!grid) return 0;
   Park();
-  SFPutFile(100, 50, (Pointer)prompt, (Pointer)defname, 15, &reply);
+  Ready(); SFPutFile(100, 50, (Pointer)prompt, (Pointer)defname, 15, &reply);
   if (!reply.good) return 0;
   n = (unsigned char)reply.fullPathname[0];
   memcpy(path, reply.fullPathname + 1, (size_t)n);
@@ -2572,7 +2591,7 @@ static int AskSave(void) {                 /* 1 = Save, 2 = Don't Save, 0 = Canc
   SetContentDraw((VoidProcPtr)AskContents, askWin);
   StartDrawing(askWin); AskContents();
   while (result < 0) {
-    int ev = TaskMaster(0x076E, &lastEvent);
+    int ev; Ready(); ev = TaskMaster(0x076E, &lastEvent);
     if (FrontWindow() != askWin) SelectWindow(askWin);
     if (ev == wInGoAway) result = 0;
     else if (ev == wInSpecial || ev == wInMenuBar) HiliteMenu(0, (int)(lastEvent.wmTaskData >> 16));
@@ -2607,7 +2626,7 @@ static int OpenWithDialog(void) {
   static char prompt[] = "\pOpen a GSX-Grids file:";
   char path[130]; int n;
   Park();
-  SFGetFile(100, 50, (Pointer)prompt, NULL, NULL, &reply);
+  Ready(); SFGetFile(100, 50, (Pointer)prompt, NULL, NULL, &reply);
   if (!reply.good) return 0;
   n = (unsigned char)reply.fullPathname[0];
   memcpy(path, reply.fullPathname + 1, (size_t)n);
@@ -3181,7 +3200,7 @@ static void HandleMenu(int item) {
     case 308: AutoSum(); break;
     case 400: Sort(0); break;
     case 401: Sort(1); break;
-    case 402: if (grid) { if (editing) Commit(); gx_grid_recalc(grid); RedrawAll(); } break;
+    case 402: if (grid) { if (editing) Commit(); BusyIfLarge(); gx_grid_recalc(grid); RedrawAll(); } break;
     case 403: manualCalc = !manualCalc; CheckMItem(manualCalc, 403); if (grid && !manualCalc) Changed(); break;
     case 404: showFormulas = !showFormulas; CheckMItem(showFormulas, 404); RedrawAll(); break;
     case 410: DoFind(); break;
@@ -3316,7 +3335,7 @@ int main(void) {
   if (docWindow) RedrawAll();
   done = 0;
   do {
-    Park();
+    Park(); Ready();
     event = TaskMaster(0x076E, &lastEvent);
     pn_idle(event);
     switch (event) {
