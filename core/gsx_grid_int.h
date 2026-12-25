@@ -5,6 +5,7 @@ int  gx_fmt_double(double v, char *out, size_t cap);        /* shortest round-tr
 int  gx_formula_compile(gx_grid *g, const char *text, gx_wbuf *tok, int *errpos);
 int  gx_formula_unparse(const gx_grid *g, const gx_u8 *tok, gx_u32 n, gx_wbuf *w);
 int  gx_formula_eval_all(gx_grid *g, const gx_area *changed);   /* changed NULL: every formula */
+int  gx_formula_eval_moved(gx_grid *g, const gx_area *changed); /* the same after cells moved and references followed them */
 gx_u32 gx_sheet_lower(const gx_sheet *sh, gx_u32 row, gx_u16 col);   /* first cell at or after row, col */
 void gx_col_name(gx_u16 col, char out[4]);
 
@@ -19,7 +20,7 @@ struct gx_rowix { gx_gcell **row, *end; unsigned n; };
 typedef struct { gx_grid *g; char **arena; gx_u32 narena, caparena; int depth; gx_u32 row; gx_u16 col; gx_u8 sheet;
   gx_val *st[18];                        /* one value stack per recursion level, kept */
   struct gx_rowix *ix;                   /* per sheet: where each row starts, made when first needed */
-  const gx_area *changed; gx_u8 hit, dyn;   /* hit: this formula reads something changed. dyn: reads cannot be known from the formulas */
+  const gx_area *changed; gx_u8 hit, dyn, moved;   /* hit: this formula reads something changed. dyn: reads cannot be known from the formulas. moved: see gx_formula_eval_moved */
 } gx_ectx;   /* row/col/sheet: the cell being calculated */
 
 gx_val v_num(double n); gx_val v_err(gx_u8 e); gx_val v_bool(int b); gx_val v_blank(void); gx_val v_str(gx_ectx *e, const char *s);

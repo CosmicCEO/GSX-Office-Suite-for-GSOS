@@ -614,6 +614,7 @@ static int need(gx_ectx *e, Work *w, gx_u32 sheet, gx_u32 r1, gx_u16 c1, gx_u32 
   if (r1 > r2) { gx_u32 t = r1; r1 = r2; r2 = t; }          /* A5:A1, as typed */
   if (c1 > c2) { gx_u16 t = c1; c1 = c2; c2 = t; }
   if (a && sheet == a->sheet && r1 <= a->r2 && r2 >= a->r1 && c1 <= a->c2 && c2 >= a->c1) e->hit = 1;
+  if (e->moved && (r2 >= GX_MAX_ROWS - 1u || c2 >= GX_MAX_COLS - 1u)) e->hit = 1;   /* cut off at the sheet's edge */
   for (c = row_start(e, sheet, r1, &end); c < end && c->row <= r2; c++) {
     if (c->type != GC_FORMULA || c->col < c1 || c->col > c2) continue;
     if (c->vis == 0) { if (!todo(w, c, sheet)) return 0; }
@@ -673,28 +674,30 @@ static int need_refs(gx_ectx *e, Work *w, gx_u32 own, const gx_u8 *tok, gx_u32 n
         break;
       case T_NUM: p += 8; break;
       case T_STR: while (p < q && (*p & 0x80)) p++; p++; break;
-      case T_BOOL: case T_ERR: p++; break;
+      case T_ERR: if (e->moved) e->hit = 1; p++; break;            /* what it named may just have been deleted */
+      case T_BOOL: p++; break;
       case T_NAME: case T_FUNCN:
         if (p >= q) return 1;
         k = *p++;
         if ((gx_u32)(q - p) < k || k >= sizeof name) return 1;
         memcpy(name, p, k); name[k] = 0; p += k;
         if (t == T_FUNCN) p++;
-        else { gx_val v; if (gx_name_range(e->g, name, &v) && !need(e, w, v.sheet, v.r1, v.c1, v.r2, v.c2)) return 0; }
+        else { gx_val v; if (!gx_name_range(e->g, name, &v)) e->hit |= e->moved; else if (!need(e, w, v.sheet, v.r1, v.c1, v.r2, v.c2)) return 0; }
         break;
       case T_FUNC:
         if (q - p < 3) return 1;
         k = U16(p); p += 3;
         /* SUBTOTAL, AGGREGATE see hidden rows; SUMIF, COUNTIF, SUMPRODUCT and the like stop at the sheet's last used row */
         if (k == 135 || k == 136 || (k >= 40 && k <= 42) || (k >= 60 && k <= 63) || k == 151) e->hit = 1;
+        if (k >= 87 && k <= 90) e->hit |= e->moved;                  /* ROW, COLUMN, ROWS, COLUMNS */
         break;
       default: break;
     }
   }
   return 1;
 }
-int gx_formula_eval_all(gx_grid *g, const gx_area *changed) {
-  gx_ectx e; Work w; int rc = GX_OK; gx_u32 s, i, n; memset(&e, 0, sizeof e); e.g = g; e.changed = changed; memset(&w, 0, sizeof w);
+static int eval_all(gx_grid *g, const gx_area *changed, int moved) {
+  gx_ectx e; Work w; int rc = GX_OK; gx_u32 s, i, n; memset(&e, 0, sizeof e); e.g = g; e.changed = changed; e.moved = (gx_u8)moved; memset(&w, 0, sizeof w);
   for (s = 0; s < g->nsheets; s++) { gx_gcell *c = g->sheets[s]->cells; for (i = g->sheets[s]->ncells; i; i--, c++) c->vis = 0; }
   for (s = 0; s < g->nsheets; s++) {
     gx_gcell *c = g->sheets[s]->cells;
@@ -729,8 +732,10 @@ done:
   gx_free(e.arena); gx_free(w.v);
   g->calc_ok = !rc && !e.dyn;
   if (!rc && e.dyn && changed) {                     /* only a full pass is right; after two, any value may differ from the screen */
-    rc = gx_formula_eval_all(g, NULL);
+    rc = eval_all(g, NULL, 0);
     for (s = 0; s < g->nsheets; s++) { gx_gcell *c = g->sheets[s]->cells; for (i = g->sheets[s]->ncells; i; i--, c++) if (c->type == GC_FORMULA) c->vis = 4; }
   }
   return rc;
 }
+int gx_formula_eval_all(gx_grid *g, const gx_area *changed) { return eval_all(g, changed, 0); }
+int gx_formula_eval_moved(gx_grid *g, const gx_area *changed) { return eval_all(g, changed, changed != NULL); }

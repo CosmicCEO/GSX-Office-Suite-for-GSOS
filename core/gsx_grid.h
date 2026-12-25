@@ -84,6 +84,10 @@ void gx_grid_edit_number(const gx_grid *g, const gx_gcell *c, char *out, size_t 
 int  gx_grid_recalc(gx_grid *g);
 /* The only change since the last recalculation is inside a (typed values or formulas): recalculate what depends on it. */
 int  gx_grid_recalc_area(gx_grid *g, const gx_area *a);
+/* Only the looks of a changed. last: gx_sheet_last before that. Values do not depend on looks, but some functions stop at the
+ * last used row, and a blank cell that only has a format counts as used. */
+int  gx_grid_recalc_look(gx_grid *g, const gx_area *a, gx_u32 last);
+gx_u32 gx_sheet_last(const gx_sheet *sh);                                            /* the last row with a cell; 0 if none */
 /* Undo of a few cells without saving the document. snap: one cell is kept even if absent, a block keeps the cells that exist.
  * swap: put a record back, writing what was there to inverse. */
 int  gx_cells_snap(const gx_grid *g, const gx_area *a, gx_wbuf *w);

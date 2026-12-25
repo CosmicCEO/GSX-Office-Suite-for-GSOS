@@ -317,6 +317,8 @@ void gx_grid_cond_look(const gx_grid *g, const gx_sheet *sh, gx_u32 row, gx_u16 
 }
 int gx_grid_recalc(gx_grid *g) { return gx_formula_eval_all(g, NULL); }
 int gx_grid_recalc_area(gx_grid *g, const gx_area *a) { return gx_formula_eval_all(g, g->calc_ok ? a : NULL); }
+gx_u32 gx_sheet_last(const gx_sheet *sh) { return sh->ncells ? sh->cells[sh->ncells - 1].row : 0; }
+int gx_grid_recalc_look(gx_grid *g, const gx_area *a, gx_u32 last) { return gx_sheet_last(g->sheets[a->sheet]) == last ? GX_OK : gx_grid_recalc_area(g, a); }
 int gx_grid_formula_text(const gx_grid *g, const gx_gcell *c, gx_wbuf *w) {
   if (c->type != GC_FORMULA) return GX_E_FORMAT;
   return gx_formula_unparse(g, c->tok, c->ntok, w);

@@ -80,6 +80,17 @@ static void shift_areas(gx_grid *g, gx_sheet *sh, const Ed *d) {
   g->nnames = keep;
 }
 
+/* Only formulas that read the inserted cells, or that lost some of what they read, can have a new value. All others moved
+ * along with their cells. d has no band when whole rows or columns move: then the ones after the edge keep their neighbours. */
+static int recalc_moved(gx_grid *g, const Ed *d) {
+  gx_area a; long at = (long)d->at, first = d->n > 0 || !at ? at : at - 1, last = d->n > 0 ? at + d->n - 1 : at;
+  if (d->band) last = d->columns ? (long)GX_MAX_COLS - 1 : (long)GX_MAX_ROWS - 1;
+  a.sheet = (gx_u32)d->target; a.r1 = 0; a.r2 = GX_MAX_ROWS - 1u; a.c1 = 0; a.c2 = GX_MAX_COLS - 1u;
+  if (d->columns) { a.c1 = (gx_u16)first; a.c2 = (gx_u16)last; if (d->band) { a.r1 = (gx_u32)d->lo; a.r2 = (gx_u32)d->hi; } }
+  else { a.r1 = (gx_u32)first; a.r2 = (gx_u32)last; if (d->band) { a.c1 = (gx_u16)d->lo; a.c2 = (gx_u16)d->hi; } }
+  return gx_formula_eval_moved(g, g->calc_ok ? &a : NULL);
+}
+
 int gx_grid_shift(gx_grid *g, gx_sheet *sh, int columns, gx_u32 at, long n) {
   Ed d; gx_u32 s, i, keep = 0; long limit = columns ? (long)GX_MAX_COLS : (long)GX_MAX_ROWS;
   if (!n || at >= (gx_u32)limit || n >= limit || -n >= limit) return GX_E_LIMIT;
@@ -117,7 +128,7 @@ int gx_grid_shift(gx_grid *g, gx_sheet *sh, int columns, gx_u32 at, long n) {
     }
   }
   shift_areas(g, sh, &d);
-  return gx_grid_recalc(g);
+  return recalc_moved(g, &d);
 }
 
 int gx_grid_copy_cell(gx_grid *g, gx_sheet *sh, gx_u32 sr, gx_u16 sc, gx_u32 dr, gx_u16 dc) {
@@ -393,7 +404,7 @@ int gx_grid_shift_cells(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r
   sh->ncells = keep;
   if (keep) qsort(sh->cells, keep, sizeof sh->cells[0], by_place);
   shift_areas(g, sh, &d);
-  return gx_grid_recalc(g);
+  return recalc_moved(g, &d);
 }
 
 int gx_grid_fill_series(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2, int down) {
