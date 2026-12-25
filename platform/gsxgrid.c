@@ -730,10 +730,11 @@ static void DrawPart(const Rect *vis, int h1, int v1, int h2, int v2) {
   ValidRect(&d);
 }
 
-/* TaskMaster scrolled: all the pixels moved and it drew the new edge. Draw the parts that stay put (the bar, headers
- * and frozen panes, which moved too). Anything else is repainted whole. */
+/* TaskMaster scrolled: all the pixels moved and it drew the new edge, pinned parts included. Draw the parts that stay put
+ * (the bar, headers and frozen panes, which moved too) where it did not. Anything else is repainted whole. */
 static void ScrollPaint(void) {
-  Rect vis; int dx, dy, x, y, i;
+  static RegionHndl gap = NULL;
+  Rect vis, pin; int dx, dy, x, y, i, from;
   if (!docWindow) return;
   StartDrawing(docWindow);
   GetPortRect(&vis);
@@ -743,15 +744,24 @@ static void ScrollPaint(void) {
       dx >= drawnW || -dx >= drawnW || dy >= drawnH || -dy >= drawnH) { RedrawAll(); return; }
   Layout();
   orgX = vis.h1; orgY = vis.v1;
-  y = rowY[FrozenR()] + orgY + 1;
-  if (dy < 0) y -= dy;
-  for (i = FrozenR(); i < NROWS; i++) if (rowY[i] < y - 1 && rowY[i + 1] + 1 > y) { y = rowY[i + 1] + 1; break; }   /* no row half drawn */
-  DrawPart(&vis, vis.h1, vis.v1, vis.h2, y);
-  if (dx) {
-    x = colX[FrozenC()] + orgX + 1;
-    if (dx < 0) x -= dx;
+  if (dy) {
+    y = rowY[FrozenR()] + orgY + 1; from = vis.v1;
+    if (dy < 0) { y -= dy; from -= dy; }                     /* above from is the new edge */
+    else if (dy <= TOP_Y) {                                  /* the letters and frozen rows are still on screen, a little higher */
+      SetRect(&pin, vis.h1, vis.v1 + TOP_Y - dy, vis.h2, y);
+      if (!gap) gap = NewRgn();
+      ScrollRect(&pin, 0, dy, gap);
+      DrawPart(&vis, vis.h1, vis.v1, vis.h2, vis.v1 + TOP_Y);
+      from = y;
+    }
+    for (i = FrozenR(); i < NROWS; i++) if (rowY[i] < y - 1 && rowY[i + 1] + 1 > y) { y = rowY[i + 1] + 1; break; }   /* no row half drawn */
+    if (from < y) DrawPart(&vis, vis.h1, from, vis.h2, y);
+  } else {
+    DrawPart(&vis, vis.h1, vis.v1, vis.h2, vis.v1 + TOP_Y);
+    x = colX[FrozenC()] + orgX + 1; from = vis.h1;
+    if (dx < 0) { x -= dx; from -= dx; }
     for (i = FrozenC(); i < NCOLS; i++) if (colX[i] < x - 1 && colX[i + 1] + 1 > x) { x = colX[i + 1] + 1; break; }
-    DrawPart(&vis, vis.h1, y, x, vis.v2);
+    DrawPart(&vis, from, vis.v1 + TOP_Y, x, vis.v2);
   }
   Drawn(&vis);
 }
