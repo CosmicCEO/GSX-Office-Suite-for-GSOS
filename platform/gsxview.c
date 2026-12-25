@@ -749,6 +749,7 @@ static void RefreshAll(void);
 static void RefreshLook(gx_u32 lo, gx_u32 hi, int below);
 static void Relook(gx_u32 lo, gx_u32 hi, long delta, int below);
 static void DrawLine(const gx_line *ln);
+static void ParLook(const gx_line *ln, int part);
 
 /* ---- caret and editing (stage 1: caret, click, type, delete, arrows, undo) ------------------- */
 
@@ -1020,6 +1021,9 @@ static void RepaintLine(const gx_line *n, const Rect *vis) {
   EraseRect(&band);
   SetField(n->page);
   DrawLine(n);
+  /* the band also took the last row of the paragraph above and the first of the one below */
+  if (n > lay.lines && n->start && doc->body->text[n->start - 1] == GM_CR) ParLook(n - 1, -1);
+  if (n + 1 < lay.lines + lay.nlines && n->start + n->len && doc->body->text[n->start + n->len - 1] == GM_CR) ParLook(n + 1, 1);
   DrawPageBorder(n->page);                  /* the erased band crossed it */
 }
 
@@ -1559,6 +1563,25 @@ static void ClickInContent(void) {
   }
 }
 
+/* Shading and border of a line's paragraph. A line and its neighbour share a pixel row: part 1 is a line's first row
+ * alone, -1 its last. */
+static void ParLook(const gx_line *ln, int part) {
+  const gx_story *b = doc->body; gx_u32 ps, pi; gx_u8 sh; int framed, cl, cr; Rect r;
+  if (!b->npars || ln->table_oid) return;
+  pi = gx_story_par_index(b, ln->start, &ps);
+  sh = gx_props_u8(&b->pars[pi].props, GP_SHADING, 255);
+  framed = gx_props_u8(&b->pars[pi].props, GP_BORDER, 0) != 0;
+  if (sh == 255 && !framed) return;
+  ColSpan(ln, &cl, &cr);
+  r.v1 = (int)(ln->y / 8) + topPad; r.v2 = r.v1 + (int)(ln->height / 8) + 1; r.h1 = cl - 2; r.h2 = cr + 2;
+  if (part > 0) r.v2 = r.v1 + 1; else if (part < 0) r.v1 = r.v2 - 1;
+  Shade(&r, sh);
+  if (!framed) return;
+  MoveTo(r.h1, r.v1); LineTo(r.h1, r.v2 - 1); MoveTo(r.h2, r.v1); LineTo(r.h2, r.v2 - 1);
+  if (part >= 0 && ln->start == ps) { MoveTo(r.h1, r.v1); LineTo(r.h2, r.v1); }
+  if (part <= 0 && ln->start + ln->len >= ps + b->pars[pi].len) { MoveTo(r.h1, r.v2 - 1); LineTo(r.h2, r.v2 - 1); }
+}
+
 static void DrawLine(const gx_line *ln) {
   const gx_story *b = doc->body; const gx_eff *e;
   if (ln->table_oid) { DrawTableBlock(ln); return; }
@@ -1580,23 +1603,7 @@ static void DrawLine(const gx_line *ln) {
     ColSpan(ln, &cl, &cr);
     for (x = cl; x + 6 <= cr; x += 12) { MoveTo(x, v); LineTo(x + 6, v); }
   }
-  if (b->npars) {                                            /* paragraph shading and border */
-    gx_u32 ps, pi = gx_story_par_index(b, ln->start, &ps);
-    gx_u8 sh = gx_props_u8(&b->pars[pi].props, GP_SHADING, 255);
-    int framed = gx_props_u8(&b->pars[pi].props, GP_BORDER, 0) != 0;
-    if (sh != 255 || framed) {
-      Rect r;
-      int cl, cr;
-      ColSpan(ln, &cl, &cr);
-      r.v1 = (int)(ln->y / 8) + topPad; r.v2 = r.v1 + (int)(ln->height / 8) + 1; r.h1 = cl - 2; r.h2 = cr + 2;
-      Shade(&r, sh);
-      if (framed) {
-        MoveTo(r.h1, r.v1); LineTo(r.h1, r.v2 - 1); MoveTo(r.h2, r.v1); LineTo(r.h2, r.v2 - 1);
-        if (ln->start == ps) { MoveTo(r.h1, r.v1); LineTo(r.h2, r.v1); }
-        if (ln->start + ln->len >= ps + b->pars[pi].len) { MoveTo(r.h1, r.v2 - 1); LineTo(r.h2, r.v2 - 1); }
-      }
-    }
-  }
+  ParLook(ln, 0);
 }
 
 /* Marks every eighth of an inch (nine points), numbers each inch; the triangles are the caret paragraph's indents:
