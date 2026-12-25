@@ -56,7 +56,9 @@ static char winTitle[] = "\pGSX-Write";
 #define VIEW_W 600            /* layout width in pixels at 100%; the window can be smaller and scrolls */
 #define RULER_H 14
 static int zoom = 100;        /* percent */
-static int topPad = 0;        /* RULER_H when the ruler is shown; the text starts below it */
+static int ruler = 0;         /* RULER_H when the ruler is shown; the text starts below it */
+static int base = 0;          /* the document's row that is row 0 while drawing, see StartDoc */
+static int topPad = 0;        /* ruler - base: row of a place in the text = its y / 8 + topPad */
 static int orgX = 0, orgY = 0; /* scroll position at the last draw: the ruler moves with it */
 static int docW = 620;        /* widest page, in pixels */
 #define DOCW docW
@@ -214,9 +216,19 @@ static int CellBox(const gx_table *t, gx_u32 idx, Rect *box);
 
 /* StartDrawing leaves the document's port origin at the scroll position. The Window Manager must find it at
  * (0,0): otherwise it computes visRgn and scrolls in the wrong place and the document stops drawing. */
+/* The Window Manager gives the port the document's rows. QuickDraw II works only up to row 16383 (text is not drawn below it,
+ * and it could crash), so far down the port gets rows near 0 instead; the first 8192 rows are as they were. */
+static void Near(void) {
+  Rect r; int b;
+  GetPortRect(&r); b = r.v1 - r.v1 % 8192;
+  orgY += base - b; base = b; topPad = ruler - b;
+  if (b) SetOrigin(r.h1, r.v1 - b);
+}
+static void StartDoc(void) { StartDrawing(docWindow); Near(); }
 static void Park(void) { if (docWindow) { StartDrawing(docWindow); SetOrigin(0, 0); } }
-static void ScrollTo(int x, int y) { Park(); SetContentOrigin(x, y, docWindow); StartDrawing(docWindow); }
-static void DataSize(void) { if (docWindow) { Park(); SetDataSize(DOCW, docH, docWindow); StartDrawing(docWindow); } }
+/* y: the document's row, not the port's */
+static void ScrollTo(int x, int y) { Park(); SetContentOrigin(x, y, docWindow); StartDoc(); }
+static void DataSize(void) { if (docWindow) { Park(); SetDataSize(DOCW, docH, docWindow); StartDoc(); } }
 
 /* The layout about to be dropped is the "before" one an edit asked for: keep its lines instead of copying them. */
 static void TakeOldLines(void) {
@@ -227,13 +239,23 @@ static void TakeOldLines(void) {
 /* shortcut: columns and sections are laid out whole; the lines of a page need not come from top to bottom there. */
 static int InParts(void) { return doc && !cellStory && doc->sect.columns <= 1 && gx_sect_count(doc) == 1; }
 
+/* shortcut: a row of the window is a 16-bit number, so what lies lower than this (page 41 at 100%) is kept and saved but
+ * cannot be scrolled to; to show it, scroll with our own bars and a window origin per page. */
+#define MAX_ROW 32000
+static void KeepInRange(void) {
+  gx_u32 i, far = (gx_u32)(MAX_ROW - ruler) * 8UL; gx_page *p = pages.p; gx_line *ln = lay.lines;
+  if (!pages.n || p[pages.n - 1].y + p[pages.n - 1].h <= far) return;
+  for (i = 0; i < pages.n; i++, p++) { if (p->y > far) p->y = far; if (p->y + p->h > far) p->h = far - p->y; }
+  for (i = 0; i < lay.nlines; i++, ln++) if (ln->y >= far) ln->y = far + 3200;      /* out of the window: they would all be drawn, one over the other */
+}
+
 /* Flow the lines into pages and tell the window the size. part: after an edit, only as far as LayWindow goes; all of a
  * long document takes 0.4 s, which can wait until no key does. */
 static void FinishLayout(int part) {
   gx_layout nl, g = glay; gx_pages np; gx_u32 i; int w = 0, h;
   if (part && docWindow && !cellStory && doc->sect.columns <= 1 && glay.nsect == 1) {
     Rect vis; const gx_line *ln = glay.lines; gx_u32 end;
-    GetPortRect(&vis); end = (gx_u32)(vis.v2 + (vis.v2 - vis.v1)) * 8UL;
+    GetPortRect(&vis); end = (gx_u32)(base + vis.v2 + (vis.v2 - vis.v1)) * 8UL;
     for (i = 0; i < glay.nlines && ln->y <= end; i++) ln++;
     if (i + 40 < glay.nlines) { g.nlines = i + 1; behind = 1; }
   }
@@ -242,10 +264,10 @@ static void FinishLayout(int part) {
   if (haveLay) { gx_layout_free(&lay); haveLay = 0; }
   gx_pages_free(&pages);
   if (gx_paginate(doc, &g, PAGE_GAP * 8, &nl, &np) != 0) return;
-  lay = nl; pages = np; haveLay = 1;
+  lay = nl; pages = np; haveLay = 1; KeepInRange();
   for (i = 0; i < pages.n; i++) if ((int)(pages.p[i].w / 8) > w) w = (int)(pages.p[i].w / 8);
   w += 8;
-  h = (int)((pages.p[pages.n - 1].y + pages.p[pages.n - 1].h) / 8) + 4 + topPad;
+  h = (int)((pages.p[pages.n - 1].y + pages.p[pages.n - 1].h) / 8) + 4 + ruler;
   if (behind) {                            /* guess the height once, from the share of the text that is laid out */
     if (!docH && lay.nlines) {
       const gx_line *ln = &lay.lines[lay.nlines - 1]; long all = (long)h * (long)(doc->body->tlen / 16 + 1) / (long)((ln->start + ln->len) / 16 + 1);
@@ -257,7 +279,8 @@ static void FinishLayout(int part) {
     if (notesMarks != doc->body->nmarks) notesH = -1;
   } else {
     if (notesH < 0 || notesW != DOCW || notesMarks != doc->body->nmarks) { notesH = Notes(0, 0); notesW = DOCW; }
-    h += notesH; allPages = pages.n;
+    h += notesH; if (h > MAX_ROW) h = MAX_ROW;
+    allPages = pages.n;
   }
   notesMarks = doc->body->nmarks;
   if (h != docH || w != docW) { docH = h; docW = w; if (inDraw) sizeDue = 1; else DataSize(); }
@@ -292,7 +315,7 @@ static void LayDone(void) {
   FinishLayout(0);
   if (countDrawn && countDrawn != pages.n) redraw = 1;
   GetPortRect(&vis);
-  if (guessed && vis.v1 > 0 && vis.v2 > docH) {          /* scrolled past the end: back, and only then does the bar take the size */
+  if (guessed && vis.v1 + base > 0 && vis.v2 + base > docH) {          /* scrolled past the end: back, and only then does the bar take the size */
     ScrollTo(vis.h1, docH > vis.v2 - vis.v1 ? docH - (vis.v2 - vis.v1) : 0); DataSize(); redraw = 1;
   }
   guessed = 0;
@@ -328,7 +351,7 @@ static void LayTo(int v, gx_u32 off) {
 /* All of it, for a command that uses more than the window shows. */
 static void LayRest(void) {
   if (!behind || !docWindow) return;
-  Busy(); StartDrawing(docWindow);
+  Busy(); StartDoc();
   if (LayMore((gx_u32)-1, NULL)) LayoutDocument(); else LayDone();
 }
 static LongWord sliceAt;
@@ -338,7 +361,7 @@ static int SliceOver(void) { static EventRecord ev; return TickCount() - sliceAt
 static void LayIdle(void) {
   static EventRecord ev;
   if (EventAvail(0x002A, &ev)) return;
-  StartDrawing(docWindow); sliceAt = TickCount();
+  StartDoc(); sliceAt = TickCount();
   if (behind && glay.rest) { if (LayMore((gx_u32)-1, SliceOver)) LayoutDocument(); }
   else if (TickCount() - inputAt < 60) return;           /* between keys only the pages further on are missing */
   else if (behind) LayDone();
@@ -348,7 +371,7 @@ static void LayIdle(void) {
 static void LayWindow(void) {
   Rect vis; int high; gx_u32 until;
   GetPortRect(&vis); high = vis.v2 - vis.v1;
-  behind = 1; until = (gx_u32)(vis.v2 + high) * 8UL;
+  behind = 1; until = (gx_u32)(base + vis.v2 + high) * 8UL;
   if (LayMore(until > glay.yend ? until : glay.yend + 1, NULL)) { LayoutDocument(); return; }
   if (glay.rest) { FinishLayout(0); LayTo(vis.v2 + high, 0); } else LayDone();
 }
@@ -903,7 +926,7 @@ static void InvertCaret(void) {       /* inverts the caret, or the selection; th
   if (!Editable()) return;
   if (anchor == caret) {
     if (Unlaid(caret)) return;             /* it is below the window */
-    if (CaretRect(&r, caret) && !(topPad && r.v1 < orgY + topPad)) { InvertRect(&r); caretShown = !caretShown; }
+    if (CaretRect(&r, caret) && !(ruler && r.v1 < orgY + ruler)) { InvertRect(&r); caretShown = !caretShown; }
   } else {
     gx_u32 lo = anchor < caret ? anchor : caret, hi = anchor < caret ? caret : anchor, i;
     int ox, oy; const gx_layout *l = Active(&ox, &oy); Rect vis; gx_s32 lo8, hi8;
@@ -933,8 +956,8 @@ static void InvertCaret(void) {       /* inverts the caret, or the selection; th
     caretShown = !caretShown;
   }
 }
-static void CaretOff(void) { if (docWindow && caretShown) { StartDrawing(docWindow); InvertCaret(); } }
-static void CaretOn(void)  { if (docWindow && !caretShown) { StartDrawing(docWindow); InvertCaret(); } }
+static void CaretOff(void) { if (docWindow && caretShown) { StartDoc(); InvertCaret(); } }
+static void CaretOn(void)  { if (docWindow && !caretShown) { StartDoc(); InvertCaret(); } }
 
 static gx_u32 PointOffset(int x, int y) {   /* document coordinates -> offset in the body or the active cell */
   gx_u32 i; long li = -1; int acc, ox, oy; gx_s32 lo8;
@@ -945,7 +968,7 @@ static gx_u32 PointOffset(int x, int y) {   /* document coordinates -> offset in
   lo8 = Lo8(y, oy);
   for (i = 0; i < l->nlines; i++) {
     if (l->lines[i].table_oid) continue;
-    li = (int)i;
+    li = (long)i;
     if ((gx_s32)(l->lines[i].y + l->lines[i].height) < lo8) continue;
     if (y < oy + (int)(l->lines[i].y / 8) + (int)(l->lines[i].height / 8) + 1) break;
   }
@@ -969,13 +992,14 @@ static int EnsureCaretVisible(void) {          /* returns 1 if the window scroll
   if (!Editable() || !CaretRect(&c, caret)) return 0;
   GetPortRect(&vis);
   newY = vis.v1; newX = vis.h1;
-  if (c.v1 - topPad < vis.v1) newY = c.v1 - topPad;
+  if (c.v1 - ruler < vis.v1) newY = c.v1 - ruler;
   else if (c.v2 > vis.v2) newY = c.v2 - (vis.v2 - vis.v1);
   if (c.h1 < vis.h1 || c.h2 > vis.h2) newX = c.h1 - (vis.h2 - vis.h1) / 2;
-  if (newY < 0) newY = 0;
+  if (docH == MAX_ROW && newY > MAX_ROW - base - (vis.v2 - vis.v1)) newY = MAX_ROW - base - (vis.v2 - vis.v1);      /* see KeepInRange */
+  if (newY + base < 0) newY = -base;
   if (newX < 0) newX = 0;
   if (newY == vis.v1 && newX == vis.h1) return 0;
-  ScrollTo(newX, newY);
+  ScrollTo(newX, newY + base);
   return 1;
 }
 
@@ -1032,7 +1056,7 @@ static void RedrawAfterEdit(gx_u32 eoff, int delta) {
   dirty = 1;
   Rect vis, was; gx_u32 i; int full = 1, scrolled, big = !typing && (delta > 1 || delta < -1);
   if (!cellStory) NoteEdit(eoff, delta);              /* delta is 0 only for a new look in a cell, header or footer */
-  StartDrawing(docWindow);
+  StartDoc();
   if (cellStory) {                       /* cell text changed: relayout, repaint just the cell if nothing else moved */
     int same = 0; Rect b; gx_u32 at = 0;
     if (!cellTab) InvalFace();           /* header or footer: the body's lines and pages do not depend on it */
@@ -1041,7 +1065,7 @@ static void RedrawAfterEdit(gx_u32 eoff, int delta) {
     if (anchor > CaretMax()) anchor = CaretMax();
     snapWanted = 0;
     scrolled = delta ? Follow() : 0;     /* a new look (delta 0) leaves the window where it is */
-    StartDrawing(docWindow);
+    StartDoc();
     if (same && !scrolled && cellTab && CellBox(cellTab, cellIdx, &b)) {
       Rect e; e.v1 = b.v1 + 1; e.h1 = b.h1 + 1; e.v2 = b.v2 - 1; e.h2 = b.h2 - 1;
       EraseRect(&e);
@@ -1055,9 +1079,9 @@ static void RedrawAfterEdit(gx_u32 eoff, int delta) {
   LayoutAfterEdit(eoff, delta);
   if (caret > CaretMax()) caret = CaretMax();
   if (anchor > CaretMax()) anchor = CaretMax();
-  GetPortRect(&was);
+  GetPortRect(&was); was.v1 += base; was.v2 += base;
   scrolled = Follow();
-  StartDrawing(docWindow);
+  StartDoc(); was.v1 -= base; was.v2 -= base;
   snapWanted = 0;
   if (!scrolled && !big && doc->sect.columns <= 1 && gx_sect_count(doc) == 1 && delta != 0 && dirtyLo <= dirtyHi) {
     full = 0;                                   /* the layout was patched: repaint the lines it names */
@@ -1110,7 +1134,7 @@ static void EnterCell(gx_table *t, gx_u32 idx, int atEnd) {
   cellStory = cs; cellTab = t; cellIdx = idx; blk = 0;
   anchor = caret = 0;
   if (atEnd) { anchor = caret = CaretMax(); }
-  StartDrawing(docWindow);
+  StartDoc();
   CaretOn();
 }
 
@@ -1124,7 +1148,7 @@ static void ExitCell(void) {
   cellStory = NULL; cellTab = NULL; blk = 0;
   caret = anchor = bodyCaret;
   RecalcTable(was);
-  StartDrawing(docWindow);
+  StartDoc();
   CaretOn();
 }
 
@@ -1138,7 +1162,7 @@ static void SetCaret(gx_u32 off, int extend) {
   }
   caret = off;
   if (!extend) anchor = off;
-  StartDrawing(docWindow);
+  StartDoc();
   if (colMode && !colDrag) { Rect r; if (CaretRect(&r, off)) { colX1 = r.h1; if (!extend) colX0 = r.h1; } }
   EnsureCaretVisible();
   CaretOn();
@@ -1328,10 +1352,10 @@ static void TypeKey(int c, unsigned mods) {
   if ((mods & 0x0100) && (mods & 0x0800) && (c == 0x0B || c == 0x0A)) { PageMove(c == 0x0B ? -1 : 1, ext); return; }
   if (blk) {                                     /* a selected block of cells: Delete empties it, other keys drop it */
     if (c == 0x7F) { ClearBlock(); return; }
-    blk = 0; StartDrawing(docWindow); DrawContents();
+    blk = 0; StartDoc(); DrawContents();
     if (c == 0x1B) return;
   }
-  if (cellStory && !cellTab && c == 0x1B) { ExitCell(); StartDrawing(docWindow); DrawContents(); return; }
+  if (cellStory && !cellTab && c == 0x1B) { ExitCell(); StartDoc(); DrawContents(); return; }
   if (cellStory && cellTab) {
     gx_u32 ncell = cellTab->rows * cellTab->cols;
     if (c == 0x09) {                               /* Tab: next cell (shift-Tab: previous) */
@@ -1376,7 +1400,7 @@ static void TypeKey(int c, unsigned mods) {
       li = FindLine(caret);
       if (li >= 0 && CaretRect(&r, caret)) {
         int ny = (c == 0x0B) ? r.v1 - 2 : r.v2 + 2;
-        if (ny >= 0) SetCaret(OffsetAtPoint(r.h1, ny), ext);
+        if (ny + base >= 0) SetCaret(OffsetAtPoint(r.h1, ny), ext);
       }
       return;
     case 0x7F:   /* delete key: remove the selection, or the character before the caret */
@@ -1451,7 +1475,7 @@ static void DoUndoRedo(int redo) {
     if ((redo ? gx_story_redo(ES()) : gx_story_undo(ES())) != GX_OK) { CaretOn(); return; }
     RefreshUndone(was);
   }
-  StartDrawing(docWindow); CaretOn();
+  StartDoc(); CaretOn();
 }
 
 static int ClickCount(void) {            /* own multi-click detection: 1, 2, 3, then back to 1 */
@@ -1494,9 +1518,9 @@ static void ContextClick(Point p) {
       if (cellStory && !cellTab) ExitCell();
       if (!(cellStory && cellTab == ht && cellIdx == hidx)) EnterCell(ht, hidx, 0);
     }
-  } else if (cellStory) { int was = !cellTab; ExitCell(); if (was) { StartDrawing(docWindow); DrawContents(); } }
+  } else if (cellStory) { int was = !cellTab; ExitCell(); if (was) { StartDoc(); DrawContents(); } }
   if (!held) {
-    StartDrawing(docWindow);
+    StartDoc();
     off = PointOffset(p.h, p.v);
     if (!(anchor != caret && off >= SelLo() && off < SelHi())) {
       SetCaret(off, 0);                       /* drops the pending style and scrolls as a click would */
@@ -1505,7 +1529,7 @@ static void ContextClick(Point p) {
   }
   id = pn_popup(docWindow, inCell ? cellMenu : textMenu, 7, lastEvent.where);
   if (id) PanelCommand(id);
-  else StartDrawing(docWindow);
+  else StartDoc();
 }
 
 static void EditHF(gx_u32 page, int footer);
@@ -1514,9 +1538,9 @@ static void ClickInContent(void) {
   const gx_u8 *t;
   if (!Editable()) return;
   p = lastEvent.where;
-  StartDrawing(docWindow);
+  StartDoc();
   GlobalToLocal(&p);
-  if (topPad && p.v < orgY + RULER_H) { RulerClick(p.h, lastEvent.modifiers); return; }
+  if (ruler && p.v < orgY + RULER_H) { RulerClick(p.h, lastEvent.modifiers); return; }
   if (lastEvent.modifiers & controlKey) { ContextClick(p); return; }
   clicks = ClickCount();
   {
@@ -1528,7 +1552,7 @@ static void ClickInContent(void) {
       if (cellStory && !cellTab) ExitCell();
       if (!(cellStory && cellTab == ht && cellIdx == hidx)) { EnterCell(ht, hidx, 0); }
     } else {
-      if (cellStory) { int was = !cellTab; ExitCell(); if (was) { StartDrawing(docWindow); DrawContents(); } }
+      if (cellStory) { int was = !cellTab; ExitCell(); if (was) { StartDoc(); DrawContents(); } }
       if (clicks == 2) {                  /* a double click in a top or bottom margin opens the header or footer */
         gx_u32 k;
         for (k = 0; k < pages.n; k++) {
@@ -1557,7 +1581,7 @@ static void ClickInContent(void) {
   SetCaret(off, 0);                      /* single click: place the caret, then drag to select */
   while (StillDown(0)) {
     Point q;
-    StartDrawing(docWindow);
+    StartDoc();
     GetMouse(&q);
     off = PointOffset(q.h, q.v);
     if (colMode ? off != caret || q.h != colX1 : off != caret) { CaretOff(); colX1 = q.h; colDrag = 1; SetCaret(off, 1); colDrag = 0; }
@@ -1620,7 +1644,7 @@ static void CaretColumn(int *l, int *r) {
 
 static void DrawRuler(void) {
   Rect r; int k, tl, tr; char t[8]; const gx_eff *e;
-  if (!topPad || !Editable()) return;
+  if (!ruler || !Editable()) return;
   CaretColumn(&tl, &tr);
   SetRect(&r, orgX, orgY, orgX + 640, orgY + RULER_H); EraseRect(&r);
   MoveTo(orgX, orgY + RULER_H - 1); LineTo(orgX + 640, orgY + RULER_H - 1);
@@ -1715,11 +1739,13 @@ static void DrawContents(void) {
  * it found it: drawing it when it was off would set the flag while the caret shows only inside the strip. */
 static int hold = 0;
 static void UpdateContents(void) {
-  int was = caretShown, x = orgX, y = orgY, no = noCaret;
+  int was = caretShown, x = orgX, y = orgY, no = noCaret, b = base; Rect o;
   if (hold) return;
   if (!was) noCaret = 1;
+  GetPortRect(&o); Near();
   DrawContents();
-  noCaret = no;
+  if (base) SetOrigin(o.h1, o.v1);
+  noCaret = no; base = b; topPad = ruler - b;
   orgX = x; orgY = y;      /* a scroll's update draws one strip only: the main loop still has the ruler to redraw */
 }
 
@@ -1728,23 +1754,23 @@ static void UpdateContents(void) {
 static void DrawFrom(int from) {
   Rect vis, r; int moved, high;
   if (!docWindow) return;
-  StartDrawing(docWindow); GetPortRect(&vis);
+  StartDoc(); GetPortRect(&vis);
   high = vis.v2 - vis.v1; moved = orgY - vis.v1;
   r.h1 = 0; r.h2 = vis.h2 - vis.h1; r.v1 = from - vis.v1; r.v2 = high;
   if (r.v1 < 0) r.v1 = 0;
   if (high - r.v1 > 60) Busy();               /* most of a window of text: up to 2 s */
   Park();
   if (r.v1 < high) InvalRect(&r);
-  if (topPad) {                               /* a scroll took the ruler's pixels with it */
-    r.v1 = 0; r.v2 = topPad; InvalRect(&r);
-    if (moved > 0) { r.v1 = moved; r.v2 = moved + topPad; InvalRect(&r); }
+  if (ruler) {                                /* a scroll took the ruler's pixels with it */
+    r.v1 = 0; r.v2 = ruler; InvalRect(&r);
+    if (moved > 0) { r.v1 = moved; r.v2 = moved + ruler; InvalRect(&r); }
   }
   BeginUpdate(docWindow);
-  StartDrawing(docWindow);
+  StartDoc();
   noCaret = 1; DrawContents(); noCaret = 0;
   Park();
   EndUpdate(docWindow);
-  StartDrawing(docWindow);
+  StartDoc();
   InvertCaret();
 }
 
@@ -1768,7 +1794,7 @@ static void OpenDocWindow(void) {
     { Rect z = *GetZoomRect(docWindow); z.v1 = pn_top(DOC_TOP); SetZoomRect(&z, docWindow); }
     SetContentDraw((VoidProcPtr)UpdateContents, docWindow);
     orgX = orgY = 0;
-    StartDrawing(docWindow);
+    StartDoc();
     LayoutStart();
   }
 }
@@ -1939,11 +1965,11 @@ static void RefreshAll(void) {            /* after a change that alters how text
   dirty = 1;
   CaretOff();
   InvalFace();
-  StartDrawing(docWindow);
+  StartDoc();
   LayoutDocument();
   if (caret > CaretMax()) caret = CaretMax();
   if (anchor > CaretMax()) anchor = CaretMax();
-  StartDrawing(docWindow);
+  StartDoc();
   DrawContents();
 }
 
@@ -1959,20 +1985,20 @@ static gx_u32 Below(void) {
 static void Relook(gx_u32 lo, gx_u32 hi, long delta, int below) {
   gx_u32 i; Rect vis; int from, single;
   dirty = 1;
-  InvalFace(); StartDrawing(docWindow); SnapLayout();
+  InvalFace(); StartDoc(); SnapLayout();
   dirtyLo = 1; dirtyHi = 0;
   if (hi - lo > BUSY_CHARS) Busy();
   if (haveGal && hi - lo > 2 * BUSY_CHARS && hi > Below() && InParts()) {      /* more than the window needs now */
-    LayoutFrom(lo); snapWanted = 0; StartDrawing(docWindow); DrawFrom(0); goto done;
+    LayoutFrom(lo); snapWanted = 0; StartDoc(); DrawFrom(0); goto done;
   }
   if (!haveGal || gx_layout_splice(&doc->c, doc, doc->body, 0, Measure, NULL, &glay, lo, hi - lo, delta,
                                    haveLay && (notesH >= 0 || behind) && doc->body->nmarks == notesMarks ? &lay : NULL, &dirtyLo, &dirtyHi) != 0) {
     if (!behind) { snapWanted = 0; RefreshAll(); return; }
-    LayoutFrom(lo); snapWanted = 0; StartDrawing(docWindow); DrawFrom(0); goto done;
+    LayoutFrom(lo); snapWanted = 0; StartDoc(); DrawFrom(0); goto done;
   }
   if (dirtyLo > dirtyHi) FinishLayout(1);
   snapWanted = 0;
-  StartDrawing(docWindow);
+  StartDoc();
   single = doc->sect.columns <= 1 && gx_sect_count(doc) == 1;
   if (single && !below && dirtyLo <= dirtyHi) {        /* no line moved: draw these; the caret or selection is on them, or off */
     GetPortRect(&vis);
@@ -2141,13 +2167,13 @@ static void Rezoom(int percent) {
   memset(wkey, 0, sizeof wkey); wgen++; curFont = -1;                /* the widths cache is by point size: measure again */
   ScrollTo(0, 0);
   DataSize();
-  CaretOff(); InvalFace(); StartDrawing(docWindow);
+  CaretOff(); InvalFace(); StartDoc();
   LayoutStart();
-  StartDrawing(docWindow); DrawContents();
+  StartDoc(); DrawContents();
 }
 
 static void ToggleRuler(void) {
-  topPad = topPad ? 0 : RULER_H;
+  ruler = ruler ? 0 : RULER_H; topPad = ruler - base;
   if (!docWindow) return;
   ScrollTo(0, 0);
   Rezoom(zoom);
@@ -2229,11 +2255,11 @@ static void InsertSymbol(void) {
   }
   CloseWindow(win);
   curFont = -1;
-  if (docWindow) StartDrawing(docWindow);
+  if (docWindow) StartDoc();
   if (result > 0) { gx_u8 b = (gx_u8)result; SnapLayout(); InsertBytes(&b, 1); }
 }
 
-static void BlockOff(void) { if (blk) { blk = 0; StartDrawing(docWindow); DrawContents(); } }
+static void BlockOff(void) { if (blk) { blk = 0; StartDoc(); DrawContents(); } }
 
 static void DoShade(int rgb) {                               /* the cell being edited, or the paragraphs */
   gx_u8 v; int idx = -1;
@@ -2247,14 +2273,14 @@ static void DoShade(int rgb) {                               /* the cell being e
       if (!(blk ? r >= blkR0 && r <= blkR1 && c >= blkC0 && c <= blkC1 : k == cellIdx)) continue;
       if (idx < 0) gx_props_del(&cellTab->cells[k].props, GP_SHADING); else gx_props_set(&cellTab->cells[k].props, GP_SHADING, &v, 1);
     }
-    dirty = 1; CaretOff(); StartDrawing(docWindow); DrawContents();      /* moves nothing: no layout */
+    dirty = 1; CaretOff(); StartDoc(); DrawContents();      /* moves nothing: no layout */
   } else ForPars(GP_SHADING, idx < 0 ? NULL : &v, idx < 0 ? 0u : 1u, -1);
 }
 
 static void DoBorder(void) {
   gx_u8 b[3]; gx_u32 ps, pi;
   if (!Editable() || (cellStory && !cellTab)) { SysBeep(); return; }
-  if (cellStory) { cellTab->flags ^= GX_TABLE_NOBORDER; dirty = 1; CaretOff(); StartDrawing(docWindow); DrawContents(); return; }   /* in a table: its rules */
+  if (cellStory) { cellTab->flags ^= GX_TABLE_NOBORDER; dirty = 1; CaretOff(); StartDoc(); DrawContents(); return; }   /* in a table: its rules */
   pi = gx_story_par_index(doc->body, SelLo(), &ps);
   b[0] = 15; b[1] = 1; b[2] = 0;                             /* all four sides, one pixel, black */
   if (gx_props_u8(&doc->body->pars[pi].props, GP_BORDER, 0)) ForPars(GP_BORDER, NULL, 0, -1);
@@ -2306,11 +2332,11 @@ static void DoCase(int mode) {
 static void ShowTable(const gx_table *t) {
   Rect vis, a, z; int y, top;
   if (!CellBox(t, 0, &a) || !CellBox(t, (t->rows - 1) * t->cols, &z)) return;
-  StartDrawing(docWindow); GetPortRect(&vis);
+  StartDoc(); GetPortRect(&vis);
   if (z.v2 <= vis.v2) return;
-  y = z.v2 - (vis.v2 - vis.v1); top = a.v1 - topPad - 4;
+  y = z.v2 - (vis.v2 - vis.v1); top = a.v1 - ruler - 4;
   if (y > top) y = top;
-  if (y > vis.v1) ScrollTo(vis.h1, y);
+  if (y > vis.v1) ScrollTo(vis.h1, y + base);
 }
 
 static void InsertTable(void) {
@@ -2370,7 +2396,7 @@ static void SelectBlock(int what) {            /* 0 cell, 1 row, 2 column, 3 tab
   blk = 1;
   blkR0 = what == 1 ? r : 0; blkR1 = what == 1 ? r : cellTab->rows - 1;
   blkC0 = what == 2 ? c : 0; blkC1 = what == 2 ? c : cellTab->cols - 1;
-  StartDrawing(docWindow); DrawContents();
+  StartDoc(); DrawContents();
 }
 
 static void ClearBlock(void) {                 /* Delete on a selected block empties its cells */
@@ -2484,7 +2510,7 @@ static void PaintEdge(gx_table *t, gx_u32 idx, int x, int y) {
   d = b.h2 - x; if (d / 2 < best) { edge = GX_EDGE_RIGHT; }
   e = CellEdges(t, idx) ^ edge; v = (gx_u8)e;
   gx_props_set(&t->cells[idx].props, GP_BORDER, &v, 1);
-  dirty = 1; CaretOff(); StartDrawing(docWindow); DrawContents(); CaretOn();
+  dirty = 1; CaretOff(); StartDoc(); DrawContents(); CaretOn();
 }
 
 static void TableSize(int rows) {           /* the caret's column width or row height, in inches */
@@ -2633,7 +2659,7 @@ static int Ask(const char *msg, const char *yes, const char *other) {
   }
   CloseWindow(askWin); askWin = NULL;
   curFont = -1;
-  if (docWindow) StartDrawing(docWindow);
+  if (docWindow) StartDoc();
   return result;
 }
 static int AskSave(void) { return Ask("Save changes to this document?", "Save", "Don't Save"); }
@@ -2698,7 +2724,7 @@ static int AskText(const char *prompt, char *buf) {
   }
   CloseWindow(win);
   curFont = -1;
-  if (docWindow) StartDrawing(docWindow);
+  if (docWindow) StartDoc();
   return result;
 }
 
@@ -2709,7 +2735,7 @@ static void FindNext(void) {
   if (at < 0) at = gx_story_find(doc->body, 0, findText, n, 0);     /* wrap around */
   if (at < 0) { SysBeep(); return; }
   SetCaret((gx_u32)at, 0); SetCaret((gx_u32)at + n, 1);
-  StartDrawing(docWindow); DrawContents();
+  StartDoc(); DrawContents();
 }
 
 static void DoFind(void) {
@@ -2791,11 +2817,11 @@ static void EditHF(gx_u32 page, int footer) {
   cellStory = st; cellTab = NULL; hfPage = (int)page; hfFoot = footer;
   anchor = caret = CaretMax();
   InvalFace();
-  StartDrawing(docWindow);
+  StartDoc();
   if (EditBox(&b)) {                               /* bring it into view */
     Rect vis; GetPortRect(&vis);
-    if (b.v1 < vis.v1 + topPad || b.v2 > vis.v2) {
-      int y = b.v1 - topPad - (footer ? vis.v2 - vis.v1 - 30 : 4);
+    if (b.v1 < vis.v1 + ruler || b.v2 > vis.v2) {
+      int y = base + b.v1 - ruler - (footer ? vis.v2 - vis.v1 - 30 : 4);
       ScrollTo(vis.h1, y < 0 ? 0 : y);
     }
   }
@@ -3069,7 +3095,7 @@ static int Pick(void) {
   }
   CloseWindow(win);
   curFont = -1;
-  if (docWindow) StartDrawing(docWindow);
+  if (docWindow) StartDoc();
   return result;
 }
 
@@ -3280,12 +3306,12 @@ static void PageMove(int dir, int extend) {   /* one window height; lands in a t
   Rect vis, c; int high, y; gx_table *t; gx_u32 idx;
   if (!Editable() || !CaretRect(&c, caret)) return;
   if (cellStory) { ExitCell(); extend = 0; }
-  StartDrawing(docWindow); GetPortRect(&vis);
-  high = vis.v2 - vis.v1 - topPad - LINE_H;
+  StartDoc(); GetPortRect(&vis);
+  high = vis.v2 - vis.v1 - ruler - LINE_H;
   y = c.v1 + dir * high + 2;
   if (behind) LayTo(y, 0);
-  if (!extend && y >= 0 && CellHit(c.h1, y, &t, &idx)) { EnterCell(t, idx, 0); Follow(); Repaint(); return; }
-  SetCaret(y < 0 ? 0 : OffsetAtPoint(c.h1, y), extend);
+  if (!extend && y + base >= 0 && CellHit(c.h1, y, &t, &idx)) { EnterCell(t, idx, 0); Follow(); Repaint(); return; }
+  SetCaret(y + base < 0 ? 0 : OffsetAtPoint(c.h1, y), extend);
 }
 static void MovePar(int dir) {
   gx_u32 at;
@@ -3355,7 +3381,7 @@ static void FindPrevious(void) {
   if (at < 0) at = gx_story_find_back(doc->body, doc->body->tlen, findText, n, 0);    /* wrap */
   if (at < 0) { SysBeep(); return; }
   SetCaret((gx_u32)at, 0); SetCaret((gx_u32)at + n, 1);
-  StartDrawing(docWindow); DrawContents();
+  StartDoc(); DrawContents();
 }
 static void DoReplace(void) {                  /* one at a time, once around the document from the caret */
   gx_u32 n, m, from, origin; long at; int r, wrapped = 0, seen = 0;
@@ -3369,7 +3395,7 @@ static void DoReplace(void) {                  /* one at a time, once around the
     if (at < 0 || (wrapped && (gx_u32)at >= origin)) break;
     seen = 1;
     SetCaret((gx_u32)at, 0); SetCaret((gx_u32)at + n, 1);
-    StartDrawing(docWindow); DrawContents();
+    StartDoc(); DrawContents();
     r = Ask("Replace this one?", "Replace", "Skip");
     if (!r) break;
     from = (gx_u32)at + n;
@@ -3671,8 +3697,8 @@ static void HandleMenu(int item) {
     case 426: case 427: case 428: DoColumns(item - 425); break;
     case 429:        DoSectionBreak(); break;
     case 435: case 436: case 437: case 438: case 439: DoPageBorder(item - 435); break;
-    case 710:        pn_toggle(docWindow, DOC_TOP); if (docWindow) { CaretOff(); StartDrawing(docWindow); DrawContents(); } break;
-    case 700:        showMarks = !showMarks; CheckMItem(showMarks, 700); if (docWindow) { CaretOff(); StartDrawing(docWindow); DrawContents(); } break;
+    case 710:        pn_toggle(docWindow, DOC_TOP); if (docWindow) { CaretOff(); StartDoc(); DrawContents(); } break;
+    case 700:        showMarks = !showMarks; CheckMItem(showMarks, 700); if (docWindow) { CaretOff(); StartDoc(); DrawContents(); } break;
     case 701:        DoIndentSpacing(); break;
     case 702:        DoTabs(); break;
     case 703:        DoListStyle(); break;
@@ -3683,7 +3709,7 @@ static void HandleMenu(int item) {
     case 318:        CopyFormat(); break;
     case 319:        PasteFormat(); break;
     case 380:        ToggleRuler(); break;
-    case 381:        if (docWindow) { ZoomWindow(docWindow); StartDrawing(docWindow); DrawContents(); } break;
+    case 381:        if (docWindow) { ZoomWindow(docWindow); StartDoc(); DrawContents(); } break;
     case 382:        Rezoom(100); break;
     case 383:        Rezoom(150); break;
     case 384:        Rezoom(200); break;
@@ -3779,7 +3805,7 @@ static void HandleMenu(int item) {
       if (!ConfirmClose()) break;                              /* the message takes the document's place */
       SetDocText("GSX-Write 0.8.1 - part of the GSX Office Suite (MIT).", 1);
       OpenDocWindow();
-      if (docWindow) { StartDrawing(docWindow); DrawContents(); }
+      if (docWindow) { StartDoc(); DrawContents(); }
       break;
     default: break;
   }
@@ -3854,9 +3880,10 @@ int main(void) {
     Park(); Ready();
     event = TaskMaster(0x076E, &lastEvent);
     pn_idle(event);
-    if (topPad && docWindow && Editable()) {        /* a scroll moves only the pixels: redraw the ruler */
-      Rect vis; StartDrawing(docWindow); GetPortRect(&vis);
-      if (vis.h1 != orgX || vis.v1 != orgY) { CaretOff(); StartDrawing(docWindow); DrawFrom(vis.h1 != orgX ? 0 : vis.v2); }
+    if ((ruler || docH > 16383) && docWindow && Editable()) {        /* a scroll moves only the pixels: redraw the ruler */
+      Rect vis; int far; StartDoc(); GetPortRect(&vis);
+      far = base + vis.v2 > 16383 || base + orgY + vis.v2 - vis.v1 > 16383;      /* where the Window Manager moves none: redraw all */
+      if ((ruler || far) && (vis.h1 != orgX || vis.v1 != orgY)) { CaretOff(); StartDoc(); DrawFrom(far || vis.h1 != orgX ? 0 : vis.v2); }
     }
     switch (event) {
       case wInSpecial:
