@@ -283,6 +283,7 @@ static int import_grid(Lines *L, gx_wbuf *out) {
   }
   if (!rc) rc = gx_grid_recalc(g);
   { gx_u32 s; for (s = 0; !rc && s < g->nsheets; s++) rc = gx_grid_apply_filters(g, g->sheets[s]); }
+  if (!rc) rc = gx_grid_recalc(g);                          /* SUBTOTAL, with the rows now hidden */
   if (!rc) rc = gx_grid_save(g, out);
   gx_grid_free(g); return rc;
 }

@@ -80,44 +80,181 @@ static void shift_areas(gx_grid *g, gx_sheet *sh, const Ed *d) {
   g->nnames = keep;
 }
 
-int gx_grid_shift(gx_grid *g, gx_sheet *sh, int columns, gx_u32 at, long n) {
-  Ed d; gx_u32 s, i, keep = 0; long limit = columns ? (long)GX_MAX_COLS : (long)GX_MAX_ROWS;
-  if (!n || at >= (gx_u32)limit || n >= limit || -n >= limit) return GX_E_LIMIT;
-  memset(&d, 0, sizeof d); d.shift = 1; d.columns = columns; d.at = at; d.n = n; d.target = -1;
-  for (s = 0; s < g->nsheets; s++) if (g->sheets[s] == sh) d.target = (int)s;
-  if (d.target < 0) return GX_E_FORMAT;
-  if (n > 0) for (i = 0; i < sh->ncells; i++) {        /* refuse rather than push data off the sheet */
-    long x = columns ? (long)sh->cells[i].col : (long)sh->cells[i].row;
-    if (x >= (long)at && x + n >= limit) return GX_E_LIMIT;
+/* Only formulas that read the inserted cells, or that lost some of what they read, can have a new value. All others moved
+ * along with their cells. d has no band when whole rows or columns move: then the ones after the edge keep their neighbours. */
+static int recalc_moved(gx_grid *g, const Ed *d) {
+  gx_area a; long at = (long)d->at, first = d->n > 0 || !at ? at : at - 1, last = d->n > 0 ? at + d->n - 1 : at;
+  if (!d->columns && g->sheets[d->target]->ntables) last++;    /* a table that lost its first row, or got it back, has another header row */
+  if (d->band) last = d->columns ? (long)GX_MAX_COLS - 1 : (long)GX_MAX_ROWS - 1;
+  a.sheet = (gx_u32)d->target; a.r1 = 0; a.r2 = GX_MAX_ROWS - 1u; a.c1 = 0; a.c2 = GX_MAX_COLS - 1u;
+  if (d->columns) { a.c1 = (gx_u16)first; a.c2 = (gx_u16)last; if (d->band) { a.r1 = (gx_u32)d->lo; a.r2 = (gx_u32)d->hi; } }
+  else { a.r1 = (gx_u32)first; a.r2 = (gx_u32)last; if (d->band) { a.c1 = (gx_u16)d->lo; a.c2 = (gx_u16)d->hi; } }
+  return gx_formula_eval_moved(g, g->calc_ok ? &a : NULL);
+}
+
+static int by_place(const void *a, const void *b);
+/* What inserting or deleting (d) does to a formula on sheet own. u: the opposite edit. 0: nothing. 1: it moves references and u
+ * moves them back. 2: u does not. 3: nor would the formula be calculated again after u.
+ * Without u the edit is made, in place: a reference keeps its size and #REF! is smaller, so this cannot fail. */
+static int effect(gx_gcell *c, int own, const Ed *d, const Ed *u) {
+  gx_u8 *p = c->tok, *q = p + c->ntok; int got = 0, at = d->columns ? 0 : 2;
+  while (p < q) {
+    gx_u8 *start = p, *o, t = *p++; int sheet = own;
+    if (t == T_SHEET) { if (q - p < 2) return 3; sheet = *p++; t = *p++; }
+    o = p;
+    switch (t) {
+      case T_REF: case T_RANGE: {
+        Ref a, b; unsigned lo, hi; int range = t == T_RANGE, there;
+        p += range ? 10 : 5; if (p > q) return 3;
+        if (sheet != d->target) break;
+        lo = hi = U16(o + at); if (range) hi = U16(o + 5 + at);
+        if (lo <= hi && hi < d->at) break;                         /* all of it lies before the place */
+        a.col = U16(o); a.row = U16(o + 2); b = a; if (range) { b.col = U16(o + 5); b.row = U16(o + 7); }
+        there = adjust(d, sheet, &a, range ? &b : NULL);
+        if (u) {
+          got = 1;
+          if (!there || !adjust(u, sheet, &a, range ? &b : NULL) || a.col != (long)U16(o) || a.row != (long)U16(o + 2) ||
+              (range && (b.col != (long)U16(o + 5) || b.row != (long)U16(o + 7)))) return lo <= hi && d->n < 0 ? 2 : 3;
+        } else if (there) {
+          lo = (unsigned)(d->columns ? a.col : a.row); o[at] = (gx_u8)lo; o[at + 1] = (gx_u8)(lo >> 8);
+          if (range) { hi = (unsigned)(d->columns ? b.col : b.row); o[5 + at] = (gx_u8)hi; o[6 + at] = (gx_u8)(hi >> 8); }
+        } else {
+          start[0] = T_ERR; start[1] = GE_REF; memmove(start + 2, p, (size_t)(q - p));
+          q -= p - (start + 2); p = start + 2; c->ntok = (gx_u32)(q - c->tok);
+        }
+        break; }
+      case T_NUM: p += 8; break;
+      case T_STR: while (p < q && (*p & 0x80)) p++; p++; break;
+      case T_BOOL: case T_ERR: p++; break;
+      case T_NAME: if (p < q) p += *p + 1; break;
+      case T_FUNCN: if (p < q) p += *p + 2; break;
+      case T_FUNC: p += 3; break;
+      default: break;
+    }
   }
-  for (s = 0; s < g->nsheets; s++) for (i = 0; i < g->sheets[s]->ncells; i++) {
-    gx_gcell *c = &g->sheets[s]->cells[i];
-    if (c->type == GC_FORMULA) { d.own = (int)s; if (rewrite(c, &d)) return GX_E_NOMEM; }
+  return got;
+}
+/* Moves cells, references, sizes and areas, or refuses and changes nothing. Nothing is calculated. */
+static int shift_op(gx_grid *g, Ed *d) {
+  gx_sheet *sh = g->sheets[d->target]; gx_u32 s, i; gx_gcell *c, *to; long limit = d->columns ? (long)GX_MAX_COLS : (long)GX_MAX_ROWS, at = (long)d->at, n = d->n;
+#define ALONG(c) (d->columns ? (long)(c)->col : (long)(c)->row)
+#define MOVES(c) (ALONG(c) >= at && (!d->band || (d->columns ? (long)(c)->row >= d->lo && (long)(c)->row <= d->hi : (long)(c)->col >= d->lo && (long)(c)->col <= d->hi)))
+  if (n > 0) for (c = sh->cells, i = sh->ncells; i; i--, c++)        /* refuse rather than push data off the sheet */
+    if (MOVES(c) && ALONG(c) + n >= limit) return GX_E_LIMIT;
+  if (n > 0 && !d->columns && !d->band && d->at < sh->nrowh) {
+    gx_u16 *np = (gx_u16 *)gx_realloc(sh->rowh, (sh->nrowh + (gx_u32)n) * 2u); if (!np) return GX_E_LIMIT;
+    sh->rowh = np;
   }
-  for (i = 0; i < sh->ncells; i++) {                   /* positions stay sorted: the move is monotonic */
-    gx_gcell c = sh->cells[i];
-    long x = shifted(columns ? (long)c.col : (long)c.row, &d, 0, limit);
-    if (x < 0) { gx_free(c.tok); continue; }
-    if (columns) c.col = (gx_u16)x; else c.row = (gx_u32)x;
-    sh->cells[keep++] = c;
+  /* from here on nothing can fail */
+  for (s = 0; s < g->nsheets; s++) for (c = g->sheets[s]->cells, i = g->sheets[s]->ncells; i; i--, c++) if (c->type == GC_FORMULA) effect(c, (int)s, d, NULL);
+  for (c = to = sh->cells, i = sh->ncells; i; i--, c++) {
+    if (MOVES(c)) {
+      long x = shifted(ALONG(c), d, 0, limit);
+      if (x < 0) { gx_free(c->tok); sh->ncells--; continue; }
+      if (d->columns) c->col = (gx_u16)x; else c->row = (gx_u32)x;
+    }
+    if (to != c) *to = *c;
+    to++;
   }
-  sh->ncells = keep;
-  if (columns) {
+#undef MOVES
+#undef ALONG
+  if (d->band) { if (sh->ncells) qsort(sh->cells, sh->ncells, sizeof sh->cells[0], by_place); }     /* else they stay sorted */
+  else if (d->columns) {
     memset(neww, 0, sizeof neww);
-    for (i = 0; i < GX_MAX_COLS; i++) { long x = shifted((long)i, &d, 0, limit); if (x >= 0) neww[x] = sh->colw[i]; }
+    for (i = 0; i < GX_MAX_COLS; i++) { long x = shifted((long)i, d, 0, limit); if (x >= 0) neww[x] = sh->colw[i]; }
     memcpy(sh->colw, neww, sizeof neww);
-  } else if (at < sh->nrowh) {
+  } else if (d->at < sh->nrowh) {
     if (n > 0) {
-      gx_u32 nn = sh->nrowh + (gx_u32)n; gx_u16 *np = (gx_u16 *)gx_realloc(sh->rowh, nn * 2u);
-      if (!np) return GX_E_NOMEM;
-      sh->rowh = np; memmove(np + at + n, np + at, (sh->nrowh - at) * 2u); memset(np + at, 0, (size_t)n * 2u); sh->nrowh = nn;
+      gx_u16 *np = sh->rowh; memmove(np + at + n, np + at, (sh->nrowh - at) * 2u); memset(np + at, 0, (size_t)n * 2u); sh->nrowh += (gx_u32)n;
     } else {
       gx_u32 cut = (gx_u32)(-n); if (cut > sh->nrowh - at) cut = sh->nrowh - at;
       memmove(sh->rowh + at, sh->rowh + at + cut, (sh->nrowh - at - cut) * 2u); sh->nrowh -= cut;
     }
   }
-  shift_areas(g, sh, &d);
-  return gx_grid_recalc(g);
+  shift_areas(g, sh, d);
+  return GX_OK;
+}
+static int shift_ed(const gx_grid *g, const gx_shift *op, Ed *d) {
+  long limit = op->columns ? (long)GX_MAX_COLS : (long)GX_MAX_ROWS;
+  if (op->sheet >= g->nsheets) return GX_E_FORMAT;
+  if (!op->n || op->at >= (gx_u32)limit || op->n >= limit || -op->n >= limit) return GX_E_LIMIT;
+  memset(d, 0, sizeof *d); d->shift = 1; d->target = (int)op->sheet; d->columns = op->columns; d->at = op->at; d->n = op->n;
+  d->band = op->band; d->lo = (long)op->lo; d->hi = (long)op->hi;
+  return GX_OK;
+}
+int gx_grid_shift(gx_grid *g, gx_sheet *sh, int columns, gx_u32 at, long n) {
+  gx_shift op; Ed d; int rc;
+  memset(&op, 0, sizeof op); op.columns = columns; op.at = at; op.n = n;
+  while (op.sheet < g->nsheets && g->sheets[op.sheet] != sh) op.sheet++;
+  if ((rc = shift_ed(g, &op, &d)) || (rc = shift_op(g, &d))) return rc;
+  return recalc_moved(g, &d);
+}
+
+int gx_shift_recalc(gx_grid *g, const gx_shift *op) { Ed d; int rc = shift_ed(g, op, &d); return rc ? rc : recalc_moved(g, &d); }
+
+/* ---------- undoing an insert or delete ----------
+ * 's', u8 sheet, u8 flags (1 columns, 2 band, 4 delete, 8 calculate everything), vu at, count, lo, hi: the edit to make; lstr the
+ * defined names as they are in memory; vu count, the formulas that edit does not restore: u8 sheet, vu row, col, lstr tokens;
+ * then a cell record (gx_cells_snap) with the deleted cells and all else that the sheet holds. */
+int gx_shift_snap(const gx_grid *g, const gx_shift *op, gx_wbuf *w) {
+  Ed d, u; gx_area a; gx_wbuf list; gx_u32 s, i, n = 0; int rc, all = 0; const gx_gcell *c; gx_u32 count = (gx_u32)(op->n < 0 ? -op->n : op->n);
+  if ((rc = shift_ed(g, op, &d))) return rc;
+  u = d; u.n = -d.n;
+  a.sheet = op->sheet; a.r1 = a.r2 = 0; a.c1 = a.c2 = 0;
+  if (op->n < 0) {                                         /* what is about to go */
+    gx_u32 last = op->at + count - 1, limit = op->columns ? GX_MAX_COLS : GX_MAX_ROWS; if (last >= limit) last = limit - 1;
+    a.r2 = GX_MAX_ROWS - 1; a.c2 = GX_MAX_COLS - 1;
+    if (op->columns) { a.c1 = (gx_u16)op->at; a.c2 = (gx_u16)last; if (op->band) { a.r1 = op->lo; a.r2 = op->hi; } }
+    else { a.r1 = op->at; a.r2 = last; if (op->band) { a.c1 = (gx_u16)op->lo; a.c2 = (gx_u16)op->hi; } }
+  }
+  gx_wb_init(&list);
+  for (s = 0; s < g->nsheets; s++) for (c = g->sheets[s]->cells, i = g->sheets[s]->ncells; i; i--, c++) {
+    int k;
+    if (c->type != GC_FORMULA || (op->n < 0 && s == a.sheet && c->row >= a.r1 && c->row <= a.r2 && c->col >= a.c1 && c->col <= a.c2)) continue;
+    if ((k = effect((gx_gcell *)c, (int)s, &d, &u)) < 2) continue;
+    if (k == 3) all = 8;
+    n++; gx_wb_u8(&list, (gx_u8)s); gx_wb_vu(&list, c->row); gx_wb_vu(&list, c->col); gx_wb_lstr(&list, c->tok, c->ntok);
+  }
+  gx_wb_u8(w, 's'); gx_wb_u8(w, (gx_u8)op->sheet); gx_wb_u8(w, (gx_u8)((op->columns ? 1 : 0) | (op->band ? 2 : 0) | (op->n > 0 ? 4 : 0) | all));
+  gx_wb_vu(w, op->at); gx_wb_vu(w, count); gx_wb_vu(w, op->lo); gx_wb_vu(w, op->hi);
+  gx_wb_lstr(w, (const gx_u8 *)g->names, g->nnames * (gx_u32)sizeof(gx_name));
+  gx_wb_vu(w, n); gx_wb_bytes(w, list.p, list.len);
+  rc = list.err; gx_wb_free(&list);
+  if (!rc) rc = gx_cells_snap(g, &a, 1, w);
+  return rc ? rc : w->err;
+}
+static int shift_first(gx_grid *g, void *d) { return shift_op(g, (Ed *)d); }
+int gx_shift_swap(gx_grid *g, const gx_u8 *rec, gx_u32 len, gx_wbuf *inverse, gx_shift *op) {
+  gx_rbuf r; Ed d; gx_u32 i, n, nn, got = 0; int flags, rc = GX_E_FORMAT; const gx_u8 *np; gx_name *names = NULL; gx_gcell *v = NULL, *c; gx_area done;
+  gx_rb_init(&r, rec, len); memset(op, 0, sizeof *op);
+  if (gx_rb_u8(&r) != 's') return GX_E_FORMAT;
+  op->sheet = gx_rb_u8(&r); flags = gx_rb_u8(&r); op->columns = flags & 1; op->band = (flags & 2) != 0;
+  op->at = gx_rb_vu(&r); op->n = (long)gx_rb_vu(&r); op->lo = gx_rb_vu(&r); op->hi = gx_rb_vu(&r); if (flags & 4) op->n = -op->n;
+  nn = gx_rb_vu(&r); np = gx_rb_take(&r, nn); n = gx_rb_vu(&r);
+  if (r.err || nn % sizeof(gx_name) || n > GX_MAX_CELLS || (rc = shift_ed(g, op, &d))) return rc;
+  /* all that can fail comes before the first change */
+  names = (gx_name *)gx_alloc(nn + 1); v = (gx_gcell *)gx_alloc((n + 1) * (gx_u32)sizeof(gx_gcell));
+  if (!names || !v) { rc = GX_E_NOMEM; goto out; }
+  if (nn) memcpy(names, np, (size_t)nn);
+  for (; got < n; got++) {
+    gx_u32 k; const gx_u8 *t; c = &v[got];
+    c->type = gx_rb_u8(&r); c->row = gx_rb_vu(&r); c->col = (gx_u16)gx_rb_vu(&r); k = gx_rb_vu(&r); t = gx_rb_take(&r, k);     /* type: the sheet */
+    if (r.err || !k || c->type >= g->nsheets) { rc = GX_E_FORMAT; goto out; }
+    if (!(c->tok = (gx_u8 *)gx_alloc(k))) { rc = GX_E_NOMEM; goto out; }
+    memcpy(c->tok, t, (size_t)k); c->ntok = k;
+  }
+  if ((rc = gx_shift_snap(g, op, inverse)) || (rc = gx_cells_swap_after(g, rec + r.pos, len - r.pos, NULL, &done, shift_first, &d))) goto out;
+  if (op->n < 0 && (nn != g->nnames * (gx_u32)sizeof(gx_name) || (nn && memcmp(names, g->names, (size_t)nn)))) flags |= 8;
+  { gx_name *t = g->names; g->names = names; names = t; g->nnames = nn / (gx_u32)sizeof(gx_name); }
+  for (i = 0; i < n; i++) {
+    c = gx_sheet_cell(g->sheets[v[i].type], v[i].row, v[i].col);
+    if (c && c->type == GC_FORMULA) { gx_u8 *t = c->tok; c->tok = v[i].tok; c->ntok = v[i].ntok; v[i].tok = t; }
+  }
+  if (flags & 8) g->calc_ok = 0;                          /* then gx_shift_recalc calculates everything */
+out:
+  while (got) { got--; gx_free(v[got].tok); }
+  gx_free(v); gx_free(names);
+  return rc;
 }
 
 int gx_grid_copy_cell(gx_grid *g, gx_sheet *sh, gx_u32 sr, gx_u16 sc, gx_u32 dr, gx_u16 dc) {
@@ -359,7 +496,7 @@ static int by_place(const void *a, const void *b) {
 }
 
 int gx_grid_shift_cells(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2, int down, int insert) {
-  Ed d; gx_u32 s, i, keep = 0; long limit = down ? (long)GX_MAX_ROWS : (long)GX_MAX_COLS, n;
+  Ed d; gx_u32 s, i; long n; int rc;
   if (r2 < r1 || c2 < c1) return GX_E_FORMAT;
   memset(&d, 0, sizeof d); d.shift = 1; d.band = 1; d.columns = !down; d.target = -1;
   d.at = down ? r1 : c1; n = down ? (long)(r2 - r1) + 1 : (long)(c2 - c1) + 1; d.n = insert ? n : -n;
@@ -372,30 +509,15 @@ int gx_grid_shift_cells(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r
     long end = down ? (long)(m ? m->r2 : t->r2) : (long)(m ? m->c2 : t->c2);
     if (b >= d.lo && a <= d.hi && end >= (long)d.at && (a < d.lo || b > d.hi)) return GX_E_FORMAT;
   }
-  if (insert) for (i = 0; i < sh->ncells; i++) {
-    long p = down ? (long)sh->cells[i].col : (long)sh->cells[i].row, x = down ? (long)sh->cells[i].row : (long)sh->cells[i].col;
-    if (p >= d.lo && p <= d.hi && x >= (long)d.at && x + n >= limit) return GX_E_LIMIT;
-  }
-  for (s = 0; s < g->nsheets; s++) for (i = 0; i < g->sheets[s]->ncells; i++) {
-    gx_gcell *c = &g->sheets[s]->cells[i];
-    if (c->type == GC_FORMULA) { d.own = (int)s; if (rewrite(c, &d)) return GX_E_NOMEM; }
-  }
-  for (i = 0; i < sh->ncells; i++) {
-    gx_gcell c = sh->cells[i];
-    long p = down ? (long)c.col : (long)c.row;
-    if (p >= d.lo && p <= d.hi) {
-      long x = shifted(down ? (long)c.row : (long)c.col, &d, 0, limit);
-      if (x < 0) { gx_free(c.tok); continue; }
-      if (down) c.row = (gx_u32)x; else c.col = (gx_u16)x;
-    }
-    sh->cells[keep++] = c;
-  }
-  sh->ncells = keep;
-  if (keep) qsort(sh->cells, keep, sizeof sh->cells[0], by_place);
-  shift_areas(g, sh, &d);
-  return gx_grid_recalc(g);
+  if ((rc = shift_op(g, &d))) return rc;
+  return recalc_moved(g, &d);
 }
 
+static int recalc_block(gx_grid *g, const gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2) {
+  gx_area a; a.sheet = 0; a.r1 = r1; a.r2 = r2; a.c1 = c1; a.c2 = c2;
+  while (g->sheets[a.sheet] != sh) a.sheet++;
+  return gx_grid_recalc_area(g, &a);
+}
 int gx_grid_fill_series(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r2, gx_u16 c2, int down) {
   gx_u32 line, nlines = down ? (gx_u32)(c2 - c1) + 1 : r2 - r1 + 1, len = down ? r2 - r1 + 1 : (gx_u32)(c2 - c1) + 1, k; int done = 0;
   for (line = 0; line < nlines; line++) {
@@ -412,7 +534,7 @@ int gx_grid_fill_series(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u16 c1, gx_u32 r
       done = 1;
     }
   }
-  return done ? gx_grid_recalc(g) : GX_E_FORMAT;
+  return done ? recalc_block(g, sh, r1, c1, r2, c2) : GX_E_FORMAT;
 }
 
 /* ---------- tables ---------- */
@@ -599,7 +721,7 @@ int gx_grid_split(gx_grid *g, gx_sheet *sh, gx_u32 r1, gx_u32 r2, gx_u16 col, co
     }
     if (k > widest) widest = k;
   }
-  if (!dry && widest) gx_grid_recalc(g);
+  if (!dry && widest) recalc_block(g, sh, r1, col, r2, (gx_u16)(col + widest - 1));
   return widest;
 }
 
