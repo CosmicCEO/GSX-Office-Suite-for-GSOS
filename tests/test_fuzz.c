@@ -11,7 +11,7 @@ static unsigned rnd(void) { rs = rs * 1103515245u + 12345u; return rs >> 8; }
 static void test_random_bytes(void) {
   gx_u32 i, k;
   for (i = 0; i < 3000; i++) {
-    gx_u32 n = rnd() % 300; gx_u8 *b = (gx_u8 *)malloc(n + 8); gx_node *l = NULL;
+    gx_u32 n = rnd() % 300; gx_u8 *b = (gx_u8 *)malloc(n ? n : 1); gx_node *l = NULL;
     for (k = 0; k < n; k++) b[k] = (gx_u8)rnd();
     if (i % 2 && n >= 8) memcpy(b, GX_MAGIC, 8);          /* get past the magic check half the time */
     if (!gx_parse(b, n, &l)) gx_node_free_list(l);
@@ -71,6 +71,107 @@ static void test_formula_text_garbage(void) {
   }
   gx_grid_recalc(g); gx_grid_free(g); CHECK(1);
 }
+/* ---- in-place parsing: the file is untrusted, and the nodes point into it ---- */
+/* gx_parse as it was when it copied every chunk: the two must give the same answer for any bytes. */
+static int ref_seq(const gx_u8 *p, gx_u32 len, int depth, gx_u32 *count, gx_node **out, int top, int *saw_end) {
+  gx_rbuf r; gx_node *head = NULL, **tail = &head; int rc = GX_OK;
+  gx_rb_init(&r, p, len);
+  while (!gx_rb_eof(&r)) {
+    const gx_u8 *tg = gx_rb_take(&r, 4), *pl; gx_u32 sf = gx_rb_u32(&r), size = sf & 0x00FFFFFFu; gx_u8 fl = (gx_u8)(sf >> 24); gx_node *n; int i;
+    if (r.err) { rc = GX_E_TRUNC; break; }
+    for (i = 0; i < 4; i++) if (!((tg[i] >= 'A' && tg[i] <= 'Z') || (tg[i] >= 'a' && tg[i] <= 'z'))) rc = GX_E_FORMAT;
+    if (rc) break;
+    if (fl & 0xF8) { rc = GX_E_FORMAT; break; }
+    pl = gx_rb_take(&r, size);
+    if (!pl && size) { rc = GX_E_TRUNC; break; }
+    if (++*count > GX_MAX_NODES) { rc = GX_E_LIMIT; break; }
+    if (top && !memcmp(tg, "ENDS", 4)) { *saw_end = 1; break; }
+    n = gx_node_new((const char *)tg, fl); *tail = n; tail = &n->next;
+    if (fl & GX_F_GROUP) {
+      if (depth + 1 > GX_MAX_DEPTH) { rc = GX_E_LIMIT; break; }
+      if ((rc = ref_seq(pl, size, depth + 1, count, &n->kids, 0, saw_end))) break;
+    } else if (size) gx_node_set(n, pl, size);
+  }
+  if (rc) { gx_node_free_list(head); head = NULL; }
+  *out = head; return rc;
+}
+static int ref_parse(const gx_u8 *p, gx_u32 len, gx_node **out) {
+  gx_u32 count = 0; int saw_end = 0, rc;
+  *out = NULL;
+  if (len < 8 || memcmp(p, GX_MAGIC, 8)) return GX_E_MAGIC;
+  rc = ref_seq(p + 8, len - 8, 0, &count, out, 1, &saw_end);
+  if (!rc && !saw_end) { gx_node_free_list(*out); *out = NULL; rc = GX_E_TRUNC; }
+  return rc;
+}
+static int same_tree(const gx_node *a, const gx_node *b, const gx_u8 *lo, const gx_u8 *hi) {
+  for (; a && b; a = a->next, b = b->next) {
+    if (memcmp(a->tag, b->tag, 5) || a->flags != b->flags || a->len != b->len || (a->len != 0) != (a->data != NULL)) return 0;
+    if (a->len && (a->data < lo || a->len > (gx_u32)(hi - a->data) || memcmp(a->data, b->data, a->len))) return 0;     /* in the file, not a copy */
+    if (!same_tree(a->kids, b->kids, lo, hi)) return 0;
+  }
+  return !a && !b;
+}
+static int agrees(const gx_u8 *b, gx_u32 n) {
+  gx_node *a, *r; int x = gx_parse(b, n, &a), y = ref_parse(b, n, &r), same = x == y && same_tree(a, r, b, b + n);
+  gx_node_free_list(a); gx_node_free_list(r); return same;
+}
+/* Offsets of the chunk headers, so damage can be aimed at them. */
+static gx_u32 headers(const gx_u8 *b, gx_u32 at, gx_u32 end, gx_u32 *off, gx_u32 n) {
+  while (at + 8 <= end) {
+    gx_u32 size = b[at + 4] | ((gx_u32)b[at + 5] << 8) | ((gx_u32)b[at + 6] << 16);
+    if (n < 400) off[n++] = at;
+    if (b[at + 7] & GX_F_GROUP) n = headers(b, at + 8, at + 8 + size, off, n);
+    at += 8 + size;
+  }
+  return n;
+}
+/* Damaged and cut copies of a good file. Each is as long as its data, and gone before the document is used. */
+static void damage(gx_wbuf *w, int fam) {
+  gx_u32 off[400], noff = headers(w->p, 8, w->len, off, 0), i, k, bad = 0, loaded = 0, left = 0;
+  CHECK(noff > 5);
+  for (i = 0; i < 8000; i++) {
+    gx_u32 len = w->len, cut = 0, from = 0; gx_u8 *m; gx_wbuf o; gx_wdoc *d = NULL; gx_grid *g = NULL; gx_deck *s = NULL; int rc;
+    if (i % 4 == 1) len = rnd() % (w->len + 1);                                          /* cut short */
+    if (i % 4 == 2) { from = off[rnd() % noff]; cut = 1 + rnd() % 24; if (cut > len - from) cut = len - from; len -= cut; }     /* a piece missing */
+    m = (gx_u8 *)malloc(len ? len : 1); memcpy(m, w->p, from ? from : len); if (from) memcpy(m + from, w->p + from + cut, len - from);
+    if (i % 4 == 0 || i % 4 == 3) for (k = 0; k <= i % 3; k++) {
+      gx_u32 at = off[rnd() % noff] + (i % 4 ? 4 + rnd() % 4 : rnd() % 40);
+      if (at < len) m[at] = (gx_u8)(i % 8 < 4 ? rnd() : m[at] ^ (1u << (rnd() % 8)));     /* tags, sizes, flags, first bytes */
+    }
+    if (!agrees(m, len)) bad++;
+    rc = fam == GFAM_WORD ? gx_wdoc_load(m, len, &d) : fam == GFAM_GRID ? gx_grid_load(m, len, &g) : gx_deck_load(m, len, &s);
+    free(m);
+    if (rc) { if (d || g || s) left++; continue; }
+    loaded++; gx_wb_init(&o);
+    if (d) { gx_wdoc_save(d, &o); gx_wdoc_free(d); } else if (g) { gx_grid_save(g, &o); gx_grid_free(g); } else { gx_deck_save(s, &o); gx_deck_free(s); }
+    gx_wb_free(&o);
+  }
+  CHECK_EQ(bad, 0); CHECK_EQ(left, 0); CHECK(loaded > 0 && loaded < 8000);
+  gx_wb_free(w);
+}
+static gx_node *unknown(void) {          /* a chunk from some later version, with one inside it: it must outlive the file */
+  gx_node *g = gx_node_new("zzzz", GX_F_GROUP), *k = gx_node_new("yyyy", 0);
+  gx_node_set(k, "kept", 4); gx_node_add_kid(g, k); return g;
+}
+static void test_damaged_word(void) {
+  gx_wdoc *d = gx_wdoc_new(); gx_wbuf w; gx_table *t; gx_u8 bold = GF_BOLD;
+  gx_story_insert(d->body, 0, "One\rTwo with more text\r", 23); gx_story_format(d->body, 0, 3, GP_FACE, &bold, 1);
+  gx_story_insert_marker(d->body, 2, GM_FOREIGN, "\003\342\202\254", 4);
+  t = gx_wdoc_insert_table(d, d->body->tlen - 1, 2, 2); CHECK(t != NULL);
+  t->extras = unknown(); d->body->extras = unknown(); d->c.extras = unknown();
+  gx_wb_init(&w); CHECK_EQ(gx_wdoc_save(d, &w), 0); gx_wdoc_free(d); damage(&w, GFAM_WORD);
+}
+static void test_damaged_grid(void) {
+  gx_grid *g = gx_grid_new(); gx_wbuf w; int ep;
+  gx_grid_set_input(g, g->sheets[0], 0, 0, "5"); gx_grid_set_input(g, g->sheets[0], 1, 1, "text"); gx_grid_set_formula(g, g->sheets[0], 2, 0, "A1*2", &ep);
+  g->sheets[0]->extras = unknown(); g->c.extras = unknown();
+  gx_wb_init(&w); CHECK_EQ(gx_grid_save(g, &w), 0); gx_grid_free(g); damage(&w, GFAM_GRID);
+}
+static void test_damaged_deck(void) {
+  gx_deck *d = gx_deck_new(); gx_wbuf w;
+  CHECK_EQ(gx_deck_add_slide(d, d->layouts[1].oid, 0, NULL), 0); d->slides[0].extras = unknown(); d->c.extras = unknown();
+  gx_wb_init(&w); CHECK_EQ(gx_deck_save(d, &w), 0); gx_deck_free(d); damage(&w, GFAM_DECK);
+}
 /* A second STYL chunk after the real one: empty, then with a style that is cut off. */
 static void test_second_styles(void) {
   gx_wdoc *d = gx_wdoc_new(), *h; gx_wbuf w; gx_u8 cnt; gx_u32 at = 8;
@@ -85,4 +186,22 @@ static void test_second_styles(void) {
   }
   gx_wb_free(&w);
 }
-int main(void) { RUN(test_random_bytes); RUN(test_second_styles); RUN(test_mutated_word); RUN(test_mutated_grid_formulas); RUN(test_formula_text_garbage); DONE(); }
+/* One group in another, and the most chunks a file may have: at the limit, and one past it. */
+static void test_parse_limits(void) {
+  int depth; gx_u32 i, n;
+  for (depth = 7; depth <= 9; depth++) {
+    gx_u8 b[8 + 9 * 8 + 8]; gx_u32 len = 8; int k; gx_node *l;
+    memcpy(b, GX_MAGIC, 8);
+    for (k = 0; k < depth; k++, len += 8) { memcpy(b + len, "GRUP\0\0\0\4", 8); b[len + 4] = (gx_u8)((depth - 1 - k) * 8); }
+    memcpy(b + len, "ENDS\0\0\0\0", 8); len += 8;
+    CHECK(agrees(b, len)); CHECK_EQ(gx_parse(b, len, &l), depth <= GX_MAX_DEPTH ? GX_OK : GX_E_LIMIT); gx_node_free_list(l);
+  }
+  for (n = GX_MAX_NODES; n <= GX_MAX_NODES + 1; n++) {
+    gx_u8 *b = (gx_u8 *)malloc(8 + n * 8); gx_node *l;
+    memcpy(b, GX_MAGIC, 8);
+    for (i = 0; i < n; i++) memcpy(b + 8 + i * 8, i + 1 < n ? "abcd\0\0\0\0" : "ENDS\0\0\0\0", 8);
+    CHECK(agrees(b, 8 + n * 8)); CHECK_EQ(gx_parse(b, 8 + n * 8, &l), n <= GX_MAX_NODES ? GX_OK : GX_E_LIMIT); gx_node_free_list(l);
+    free(b);
+  }
+}
+int main(void) { RUN(test_random_bytes); RUN(test_parse_limits); RUN(test_second_styles); RUN(test_damaged_word); RUN(test_damaged_grid); RUN(test_damaged_deck); RUN(test_mutated_word); RUN(test_mutated_grid_formulas); RUN(test_formula_text_garbage); DONE(); }

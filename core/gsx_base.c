@@ -180,6 +180,7 @@ gx_node *gx_node_find(gx_node *list, const char *tag) {
   return NULL;
 }
 void gx_node_free_list(gx_node *n) {
+  if (n && n->parsed) { gx_free(n); return; }
   while (n) { gx_node *nx = n->next; gx_node_free_list(n->kids); gx_free(n->data); gx_free(n); n = nx; }
 }
 gx_node *gx_node_clone(const gx_node *n) {
@@ -205,41 +206,59 @@ static int tag_valid(const gx_u8 *t) {
   return 1;
 }
 
-static int parse_seq(const gx_u8 *p, gx_u32 len, int depth, gx_u32 *count, gx_node **out, int top, int *saw_end) {
-  gx_rbuf r; gx_node *head = NULL, **tail = &head; int rc = GX_OK;
-  gx_rb_init(&r, p, len);
-  while (!gx_rb_eof(&r)) {
-    const gx_u8 *tg = gx_rb_take(&r, 4); gx_u32 sf = gx_rb_u32(&r); gx_u32 size = sf & 0x00FFFFFFu; gx_u8 fl = (gx_u8)(sf >> 24);
-    const gx_u8 *pl; gx_node *n;
-    if (r.err) { rc = GX_E_TRUNC; break; }
-    if (!tag_valid(tg)) { rc = GX_E_FORMAT; break; }
-    if (fl & 0xF8) { rc = GX_E_FORMAT; break; }                    /* reserved flag bits */
-    pl = gx_rb_take(&r, size);
-    if (!pl && size) { rc = GX_E_TRUNC; break; }
-    if (++*count > GX_MAX_NODES) { rc = GX_E_LIMIT; break; }
-    if (top && !memcmp(tg, "ENDS", 4)) { *saw_end = 1; break; }
-    n = gx_node_new((const char *)tg, fl);
-    if (!n) { rc = GX_E_NOMEM; break; }
-    *tail = n; tail = &n->next;
-    if (fl & GX_F_GROUP) {
-      if (depth + 1 > GX_MAX_DEPTH) { rc = GX_E_LIMIT; break; }
-      rc = parse_seq(pl, size, depth + 1, count, &n->kids, 0, saw_end);
-      if (rc) break;
-    } else if (size) {
-      rc = gx_node_set(n, pl, size); if (rc) break;
+/* 16-bit halves: a 32-bit shift is slow on the IIgs, and few chunks pass 64 KB. */
+static gx_u32 chunk_size(const gx_u8 *p) {
+  gx_u32 n = (gx_u16)(p[4] | (p[5] << 8));
+  if (p[6]) n |= (gx_u32)p[6] << 16;
+  return n;
+}
+/* Every check on the chunks from p to end, and their number. Nothing is built from a file that fails one. */
+static int check_seq(const gx_u8 *p, const gx_u8 *end, int depth, gx_u32 *count, int *saw_end) {
+  while (p < end) {
+    gx_u32 left = (gx_u32)(end - p), size; int rc;
+    if (left < 8) return GX_E_TRUNC;
+    if (!tag_valid(p)) return GX_E_FORMAT;
+    if (p[7] & 0xF8) return GX_E_FORMAT;                           /* reserved flag bits */
+    size = chunk_size(p);
+    if (size > left - 8) return GX_E_TRUNC;
+    if (++*count > GX_MAX_NODES) return GX_E_LIMIT;
+    if (!depth && !memcmp(p, "ENDS", 4)) { *saw_end = 1; return GX_OK; }
+    if (p[7] & GX_F_GROUP) {
+      if (depth + 1 > GX_MAX_DEPTH) return GX_E_LIMIT;
+      if ((rc = check_seq(p + 8, p + 8 + size, depth + 1, count, saw_end))) return rc;
     }
+    p += 8 + size;
   }
-  if (rc) { gx_node_free_list(head); head = NULL; }
-  *out = head; return rc;
+  return GX_OK;
+}
+/* Nodes for chunks that check_seq passed, taken from *spare. */
+static gx_node *fill_seq(const gx_u8 *p, const gx_u8 *end, int top, gx_node **spare) {
+  gx_node *head = NULL, **tail = &head;
+  while (p < end && !(top && !memcmp(p, "ENDS", 4))) {
+    gx_u32 size = chunk_size(p); gx_node *n = (*spare)++;
+    memcpy(n->tag, p, 4); n->tag[4] = 0; n->flags = p[7]; n->parsed = 0;
+    n->data = NULL; n->len = 0; n->kids = n->next = NULL;
+    p += 8;
+    if (n->flags & GX_F_GROUP) n->kids = fill_seq(p, p + size, 0, spare);
+    else if (size) { n->data = (gx_u8 *)p; n->len = size; }
+    p += size;
+    *tail = n; tail = &n->next;
+  }
+  return head;
 }
 
 int gx_parse(const void *data, gx_u32 len, gx_node **out) {
-  const gx_u8 *p = (const gx_u8 *)data; gx_u32 count = 0; int saw_end = 0, rc;
+  const gx_u8 *p = (const gx_u8 *)data; gx_u32 count = 0; int saw_end = 0, rc; gx_node *block;
   *out = NULL;
   if (len < 8 || memcmp(p, GX_MAGIC, 8)) return GX_E_MAGIC;
-  rc = parse_seq(p + 8, len - 8, 0, &count, out, 1, &saw_end);
-  if (!rc && !saw_end) { gx_node_free_list(*out); *out = NULL; rc = GX_E_TRUNC; }
-  return rc;
+  rc = check_seq(p + 8, p + len, 0, &count, &saw_end);
+  if (rc) return rc;
+  if (!saw_end) return GX_E_TRUNC;
+  if (!--count) return GX_OK;                                      /* only ENDS */
+  block = (gx_node *)gx_realloc(NULL, count * (gx_u32)sizeof(gx_node));     /* fill_seq sets every field */
+  if (!block) return GX_E_NOMEM;
+  *out = block; fill_seq(p + 8, p + len, 1, &block); (*out)->parsed = 1;
+  return GX_OK;
 }
 
 /* Groups go straight into the one buffer and get their length afterwards: a buffer per level would hold the file
