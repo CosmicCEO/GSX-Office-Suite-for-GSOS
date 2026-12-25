@@ -5,6 +5,7 @@ int  gx_fmt_double(double v, char *out, size_t cap);        /* shortest round-tr
 int  gx_formula_compile(gx_grid *g, const char *text, gx_wbuf *tok, int *errpos);
 int  gx_formula_unparse(const gx_grid *g, const gx_u8 *tok, gx_u32 n, gx_wbuf *w);
 int  gx_formula_eval_all(gx_grid *g, const gx_area *changed);   /* changed NULL: every formula */
+int  gx_formula_eval_moved(gx_grid *g, const gx_area *changed); /* the same after cells moved and references followed them */
 gx_u32 gx_sheet_lower(const gx_sheet *sh, gx_u32 row, gx_u16 col);   /* first cell at or after row, col */
 void gx_col_name(gx_u16 col, char out[4]);
 
@@ -19,7 +20,7 @@ struct gx_rowix { gx_gcell **row, *end; unsigned n; };
 typedef struct { gx_grid *g; char **arena; gx_u32 narena, caparena; int depth; gx_u32 row; gx_u16 col; gx_u8 sheet;
   gx_val *st[18];                        /* one value stack per recursion level, kept */
   struct gx_rowix *ix;                   /* per sheet: where each row starts, made when first needed */
-  const gx_area *changed; gx_u8 hit, dyn;   /* hit: this formula reads something changed. dyn: reads cannot be known from the formulas */
+  const gx_area *changed; gx_u8 hit, dyn, moved;   /* hit: this formula reads something changed. dyn: reads cannot be known from the formulas. moved: see gx_formula_eval_moved */
 } gx_ectx;   /* row/col/sheet: the cell being calculated */
 
 gx_val v_num(double n); gx_val v_err(gx_u8 e); gx_val v_bool(int b); gx_val v_blank(void); gx_val v_str(gx_ectx *e, const char *s);
@@ -42,4 +43,13 @@ typedef struct { double *v; gx_u32 n, cap; } gx_nums;
 gx_u8 gx_gather(gx_ectx *e, gx_val *a, int n, gx_nums *out);            /* numbers of the arguments; error code */
 int gx_wild(const char *pattern, const char *s);                        /* whole-string wildcard match, no case */
 void gx_serial_ymd(long days, long *y, int *m, int *d);                 /* 1900 date system */
+#define GX_MAX_CELLS 1000000u
+/* gx_cells_swap, with first called when nothing but it can fail any more, before the first change. inverse may be NULL. */
+int gx_cells_swap_after(gx_grid *g, const gx_u8 *rec, gx_u32 len, gx_wbuf *inverse, gx_area *done, int (*first)(gx_grid *, void *), void *arg);
+/* a number inside a formula's tokens, read in place */
+#ifdef __ORCAC__
+#define U16(p) (*(const gx_u16 *)(p))
+#else
+#define U16(p) ((gx_u16)((p)[0] | ((gx_u16)(p)[1] << 8)))
+#endif
 #endif
