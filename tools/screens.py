@@ -52,11 +52,17 @@ def pick(x, item):
 def twice(x, item):                              # a View item off and on again: all of the window is drawn anew
     def act(m): menu(x, item)(m); settle(m); pick(x, item)(m)
     return act
+def again(act): return lambda m: (act(m), settle(m), act(m))
 def edit_header(m): pick(475, 6)(m); settle(m); m.type("Top line")
 def shade(m): pick(212, 11)(m); m.run(seconds=3); m.type("\r")
 def number(y):                                   # Slides: numbering on or off for the paragraph at y
     def act(m): m.click(400, y); settle(m); pick(293, 5)(m)
     return act
+def double(m, n):
+    m.type("a\r")
+    for _ in range(n):
+        for k in "acvv": m.hotkey(k, apple=True); settle(m)
+    park(m)
 def low(act):                                    # a header has no table: its commands once wrote through a null pointer
     def checked(m):
         was = m.peek(0, 0x100)[5]; act(m); settle(m)
@@ -86,8 +92,23 @@ SCENARIOS = {
     # what a command on the paragraph with the caret leaves on the screen must be what "repainted" draws
     "write-pars": ("GSXWRITE", [("typed", lambda m: (park(m), m.type("Seven words are here for the lines. " * 5))), ("justified", apple("j")), ("repainted", twice(118, 11)),
                                 ("bordered", pick(212, 10)), ("repainted2", twice(118, 11)), ("shaded", shade), ("repainted3", twice(118, 11))]),
+    # to row 27700 of the window, then past 32767: drawing below 16383 once crashed
+    "write-long": ("GSXWRITE", [("long", lambda m: double(m, 7)), ("typed", keys("The end")), ("returned", keys("\rabc")), ("scrolled", again(click((634, 112)))), ("clicked", lambda m: (m.click(300, 200), m.type("Z"), park(m))),
+                                ("redrawn", twice(118, 11)), ("longer", lambda m: double(m, 1)), ("more", keys("x")),
+                                ("undone", lambda m: [(m.hotkey("z", apple=True), settle(m)) for _ in range(3)]), ("repainted", twice(118, 11))]),
+    # past line 861, where an int index wrapped: "typed" is on the last line and must look the same drawn anew
+    "write-lines": ("GSXWRITE", [("lines", lambda m: (m.hotkey("a", apple=True), pick(372, 0)(m), settle(m), m.type("a"), double(m, 6), [m.hotkey(k, apple=True) for k in "ac" + "v" * 14])),
+                                 ("typed", keys("The end")), ("repainted", twice(118, 11))]),
+    # the line below a table: typing there once wiped the table's bottom line
+    "write-table": ("GSXWRITE", [("below", lambda m: (m.click(634, 340), settle(m), m.click(300, 276), m.type("yes"), park(m))), ("repainted", twice(118, 11))]),
     "write-header": ("GSXWRITE", [("typed", edit_header), ("bordered", low(pick(212, 10))), ("shaded", low(shade)), ("left", keys("\x1b"))]),
     "write-about": ("GSXWRITE", [("typed", keys("Hello")), ("asked", pick(22, 0)), ("cancelled", keys("\x1b")), ("more", keys(" again"))]),
+    # two equal steps are two steps: "undone" must be the picture of "typed"
+    "grids-twice": ("GSXGRIDS", [("typed", lambda m: (m.click(*cell("B", 2)), m.type("1300\r"), settle(m), m.click(*cell("B", 2)), park(m))), ("inserted", again(pick(296, 0))),
+                                 ("undone", again(apple("z"))), ("untyped", apple("z"))]),
+    # a result in larger letters is drawn again without its neighbours: "repainted" (Calculate Now) must show the same picture
+    "grids-big": ("GSXGRIDS", [("sized", lambda m: (m.click(*cell("B", 4)), settle(m), pick(204, 11)(m), settle(m), pick(204, 11)(m))), ("typed", lambda m: (m.click(*cell("B", 3)), m.type("500\r"), park(m))),
+                               ("repainted", apple("k"))]),
     "slides-numbers": ("GSXSLIDES", [("slide", click((80, 119))), ("first", number(172)), ("second", number(195)), ("third", number(218)), ("off", number(172)),
                                      ("undone", apple("z")), ("repainted", twice(121, 0))]),
     "slides-nodoc": ("GSXSLIDES", [("closed", apple("w")), ("menu", menu(310, 0)), ("new", apple("n"))]),
