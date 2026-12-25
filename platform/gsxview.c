@@ -317,7 +317,7 @@ static void LayTo(int v, gx_u32 off) {
     } else bot = 0;
     if (haveLay && lay.nlines == glay.nlines) {
       if (!glay.rest) { if (!inDraw) LayDone(); return; }
-      if (off >= LaidEnd(&glay)) Busy();
+      if (off >= LaidEnd(&glay) || v - bot > 1000) Busy();
       if (LayMore(glay.yend + (v > bot ? (gx_u32)(v - bot + 40) * 8UL : 1UL), NULL)) { LayoutDocument(); return; }
       while (glay.rest && off >= LaidEnd(&glay)) if (LayMore(glay.yend + 800UL, NULL)) { LayoutDocument(); return; }
     }
