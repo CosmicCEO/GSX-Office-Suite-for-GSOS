@@ -916,17 +916,21 @@ static int SpillsIn(const gx_area *a) {
   return 0;
 }
 static int Unpinned(gx_u32 r, gx_u16 c); static int Relook(int draw);
-/* Draws the formulas that the recalculation changed, except in a, which is drawn already. 0: it cannot, one is half under a frozen pane. */
+/* Draws one cell and nothing else. 0: it cannot, the cell is half under a frozen pane, or its letters are larger than the
+ * normal ones and reach over the line below, into cells that would then have to be drawn too. */
+static int DrawAlone(gx_u32 r, gx_u16 c) {
+  const gx_gcell *x = CellAt(r, c);
+  if (!Unpinned(r, c) || (x && x->xf < grid->nxfs && grid->xfs[x->xf].size8 > 80)) return 0;
+  DrawCell(r, c); return 1;
+}
+/* Draws the formulas that the recalculation changed, except in a, which is drawn already. 0: it cannot, see DrawAlone. */
 static int Results(const gx_area *a, const Rect *vis) {
   gx_u32 k; gx_gcell *x; Rect b;
   curFont = -1; UseFont(0, 0);
   for (k = sheet->ncells, x = sheet->cells; k; k--, x++) if (x->row >= a->r1 && x->row <= a->r2 && x->col >= a->c1 && x->col <= a->c2) x->vis = 0;
   x = gx_sheet_cell(sheet, selR, selC);                                 /* Relook leaves out the active cell */
   CellRect(selR, selC, &b);
-  if (x && x->type == GC_FORMULA && GX_CHANGED(x) && Shows((int)selR, (int)selC, &b, vis)) {
-    if (!Unpinned(selR, selC)) return 0;
-    DrawCell(selR, selC);
-  }
+  if (x && x->type == GC_FORMULA && GX_CHANGED(x) && Shows((int)selR, (int)selC, &b, vis) && !DrawAlone(selR, selC)) return 0;
   return Relook(1);
 }
 /* Shown() when only cells of a changed, and if calculated, results of formulas anywhere: draws no more than those.
@@ -1087,9 +1091,7 @@ static int Relook(int draw) {
       r = (int)x->row; c = (int)x->col;
       if (!RowH(r) || !ColW(c) || ((gx_u32)r == selR && (gx_u16)c == selC) || Covered((gx_u32)r, (gx_u16)c)) continue;
       CellRect((gx_u32)r, (gx_u16)c, &b);
-      if (!Shows(r, c, &b, &vis)) continue;
-      if (!Unpinned((gx_u32)r, (gx_u16)c)) return 0;
-      DrawCell((gx_u32)r, (gx_u16)c);
+      if (Shows(r, c, &b, &vis) && !DrawAlone((gx_u32)r, (gx_u16)c)) return 0;
     }
     return 1;
   }
@@ -1108,7 +1110,7 @@ static int Relook(int draw) {
       h = (gx_u16)(fg * 31 + bg * 7 + (x ? x->ctype : 0));
       for (i = CellText((gx_u32)r, (gx_u16)c, buf, ENTRY_MAX) - 1; i >= 0; i--) h = (gx_u16)(h * 33 + (unsigned char)buf[i]);
       if (!draw) looks[n] = h;
-      else if (looks[n] != h) { if (!Unpinned((gx_u32)r, (gx_u16)c)) return 0; DrawCell((gx_u32)r, (gx_u16)c); }
+      else if (looks[n] != h && !DrawAlone((gx_u32)r, (gx_u16)c)) return 0;
       n++;
     }
   }
@@ -1131,8 +1133,7 @@ static void Commit(void) {
   if (good) {
     StartDrawing(docWindow); curFont = -1; UseFont(0, 0);
     if (part && w == colX[NCOLS] && h == rowY[NROWS]) {        /* no column or row changed size */
-      DrawCell(selR, selC);
-      if (Relook(1)) { ShowSelection(); return; }
+      if (DrawAlone(selR, selC) && Relook(1)) { ShowSelection(); return; }
     }
     RedrawAll(); return;
   }
