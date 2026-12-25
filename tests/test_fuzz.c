@@ -127,7 +127,7 @@ static gx_u32 headers(const gx_u8 *b, gx_u32 at, gx_u32 end, gx_u32 *off, gx_u32
 }
 /* Damaged and cut copies of a good file. Each is as long as its data, and gone before the document is used. */
 static void damage(gx_wbuf *w, int fam) {
-  gx_u32 off[400], noff = headers(w->p, 8, w->len, off, 0), i, k, bad = 0, loaded = 0, left = 0;
+  gx_u32 off[400], noff = headers(w->p, 8, w->len, off, 0), i, k, bad = 0, loaded = 0, left = 0, unsound = 0;
   CHECK(noff > 5);
   for (i = 0; i < 8000; i++) {
     gx_u32 len = w->len, cut = 0, from = 0; gx_u8 *m; gx_wbuf o; gx_wdoc *d = NULL; gx_grid *g = NULL; gx_deck *s = NULL; int rc;
@@ -142,11 +142,12 @@ static void damage(gx_wbuf *w, int fam) {
     rc = fam == GFAM_WORD ? gx_wdoc_load(m, len, &d) : fam == GFAM_GRID ? gx_grid_load(m, len, &g) : gx_deck_load(m, len, &s);
     free(m);
     if (rc) { if (d || g || s) left++; continue; }
+    if (!g) for (k = 0; k < (d ? d->c.nstories : s->c.nstories); k++) if (gx_story_check(d ? d->c.stories[k] : s->c.stories[k])) unsound++;
     loaded++; gx_wb_init(&o);
     if (d) { gx_wdoc_save(d, &o); gx_wdoc_free(d); } else if (g) { gx_grid_save(g, &o); gx_grid_free(g); } else { gx_deck_save(s, &o); gx_deck_free(s); }
     gx_wb_free(&o);
   }
-  CHECK_EQ(bad, 0); CHECK_EQ(left, 0); CHECK(loaded > 0 && loaded < 8000);
+  CHECK_EQ(bad, 0); CHECK_EQ(left, 0); CHECK_EQ(unsound, 0); CHECK(loaded > 0 && loaded < 8000);
   gx_wb_free(w);
 }
 static gx_node *unknown(void) {          /* a chunk from some later version, with one inside it: it must outlive the file */
@@ -186,6 +187,37 @@ static void test_second_styles(void) {
   }
   gx_wb_free(&w);
 }
+/* Loading checks a story while it reads it. Each of these is wrong in one way only. */
+static void test_story_checks(void) {
+#define PART(x) x, sizeof x - 1
+  static const struct { const char *text; gx_u32 nt; const char *pars; gx_u32 np; const char *runs; gx_u32 nr; const char *mrks; gx_u32 nm; int rc; } T[] = {
+    { PART("a\rb\rc\r"), PART("\2\0\0\2\0\0\2\0\0"), PART("\6\0\0"), NULL, 0, GX_OK },
+    { PART("a\034\r"), PART("\3\0\0"), PART("\3\0\0"), PART("\1\0\0\0"), GX_OK },
+    { PART("a\rb\rc\r"), PART("\2\0\0\4\0\0"), PART("\6\0\0"), NULL, 0, GX_E_FORMAT },                /* two CRs in one paragraph */
+    { PART("a\rb\rc\r"), PART("\1\0\0\3\0\0\2\0\0"), PART("\6\0\0"), NULL, 0, GX_E_FORMAT },         /* one that does not end in a CR */
+    { PART("a\rb\rc\r"), PART("\2\0\0\2\0\0"), PART("\6\0\0"), NULL, 0, GX_E_FORMAT },                /* too short in all */
+    { PART("a\rb\rc\r"), PART("\2\0\0\2\0\0\3\0\0"), PART("\6\0\0"), NULL, 0, GX_E_FORMAT },         /* too long */
+    { PART("a\rb\rc\r"), PART("\4\0\0\376\377\377\377\17\0\0\4\0\0"), PART("\6\0\0"), NULL, 0, GX_E_FORMAT },    /* lengths that wrap round to the right sum */
+    { PART("a\rb\rc\r"), PART("\2\0\0\2\0\0\2\0\0"), PART("\4\0\0\376\377\377\377\17\0\0\4\0\0"), NULL, 0, GX_E_FORMAT },
+    { PART("a\rb\rc\r"), PART("\2\0\0\2\0\0\2\0\0"), PART("\5\0\0"), NULL, 0, GX_E_FORMAT },         /* runs too short */
+    { PART("a\034\r"), PART("\3\0\0"), PART("\3\0\0"), NULL, 0, GX_E_FORMAT },                            /* a marker without a record */
+    { PART("a\034\r"), PART("\3\0\0"), PART("\3\0\0"), PART("\1\0\0"), GX_E_FORMAT },                    /* a record cut off */
+    { PART("a\034\r"), PART("\3\0\0"), PART("\3\0\0"), PART("\1\0\0\0\0"), GX_E_FORMAT },                /* a byte too many */
+    { PART("ab\r"), PART("\3\0\0"), PART("\3\0\0"), PART("\1\0\0\0"), GX_E_FORMAT },                      /* a record without a marker */
+    { PART("a\rb"), PART("\2\0\0\1\0\0"), PART("\3\0\0"), NULL, 0, GX_E_FORMAT },                       /* no final CR */
+  };
+  gx_u32 i;
+  for (i = 0; i < sizeof T / sizeof T[0]; i++) {
+    static const char *const tag[5] = { "SHDR", "TEXT", "PARS", "RUNS", "MRKS" }; gx_node *g = gx_node_new("STRY", GX_F_GROUP); gx_story *s; int k, rc;
+    for (k = 0; k < (T[i].mrks ? 5 : 4); k++) {
+      gx_node *x = gx_node_new(tag[k], 0); gx_node_add_kid(g, x);
+      switch (k) { case 0: gx_node_set(x, "\7\0\0\0\0", 5); break; case 1: gx_node_set(x, T[i].text, T[i].nt); break; case 2: gx_node_set(x, T[i].pars, T[i].np); break;
+        case 3: gx_node_set(x, T[i].runs, T[i].nr); break; default: gx_node_set(x, T[i].mrks, T[i].nm); }
+    }
+    s = gx_story_from_node(g, &rc); gx_node_free_list(g);
+    CHECK_EQ(rc, T[i].rc); CHECK(!s == (rc != 0)); if (s) { CHECK_EQ(gx_story_check(s), 0); gx_story_free(s); }
+  }
+}
 /* One group in another, and the most chunks a file may have: at the limit, and one past it. */
 static void test_parse_limits(void) {
   int depth; gx_u32 i, n;
@@ -204,4 +236,4 @@ static void test_parse_limits(void) {
     free(b);
   }
 }
-int main(void) { RUN(test_random_bytes); RUN(test_parse_limits); RUN(test_second_styles); RUN(test_damaged_word); RUN(test_damaged_grid); RUN(test_damaged_deck); RUN(test_mutated_word); RUN(test_mutated_grid_formulas); RUN(test_formula_text_garbage); DONE(); }
+int main(void) { RUN(test_random_bytes); RUN(test_parse_limits); RUN(test_second_styles); RUN(test_story_checks); RUN(test_damaged_word); RUN(test_damaged_grid); RUN(test_damaged_deck); RUN(test_mutated_word); RUN(test_mutated_grid_formulas); RUN(test_formula_text_garbage); DONE(); }
