@@ -237,23 +237,37 @@ static gx_u16 adv_at(LCtx *L, const gx_eff *pe, const gx_ovr *o, gx_u32 k, gx_u3
   while (*t) w = (gx_u16)(w + adv(L, pe, o, (gx_u8)*t++, xnow));
   return w;
 }
-static int table_rows(const gx_common *c, const gx_wdoc *d, const gx_table *t, gx_measure_fn m, void *ctx, gx_u16 *rowh, int depth) {
-  gx_u32 r, cidx;
-  for (r = 0; r < t->rows; r++) {
-    gx_u32 h = t->rowh[r];
-    for (cidx = 0; cidx < t->cols; cidx++) {
-      const gx_cell *ce = &t->cells[r * t->cols + cidx]; gx_story *cs; gx_u32 w = 0, k, ch;
-      if (ce->flags & 1) continue;                                   /* covered by a merge */
-      for (k = 0; k < (ce->colspan ? ce->colspan : 1u) && cidx + k < t->cols; k++) w += t->colw[cidx + k];
-      cs = gx_common_find_story(c, ce->story_oid); if (!cs) continue;
-      w = w > 2 * PAD_X + 16 ? w - 2 * PAD_X : 16;
-      ch = story_height(c, d, cs, (gx_u16)(w * gx_layout_zoom / 100u), m, ctx, depth + 1) + 2 * PAD_Y;
-      if (ce->rowspan > 1) ch = ch / ce->rowspan;
-      if (ch > h) h = ch;
-    }
-    rowh[r] = (gx_u16)(h > 65535 ? 65535 : h);
+static gx_u16 row_height(const gx_common *c, const gx_wdoc *d, const gx_table *t, gx_u32 r, gx_measure_fn m, void *ctx, int depth) {
+  gx_u32 h = t->rowh[r], cidx;
+  for (cidx = 0; cidx < t->cols; cidx++) {
+    const gx_cell *ce = &t->cells[r * t->cols + cidx]; gx_story *cs; gx_u32 w = 0, k, ch;
+    if (ce->flags & 1) continue;                                     /* covered by a merge */
+    for (k = 0; k < (ce->colspan ? ce->colspan : 1u) && cidx + k < t->cols; k++) w += t->colw[cidx + k];
+    cs = gx_common_find_story(c, ce->story_oid); if (!cs) continue;
+    w = w > 2 * PAD_X + 16 ? w - 2 * PAD_X : 16;
+    ch = story_height(c, d, cs, (gx_u16)(w * gx_layout_zoom / 100u), m, ctx, depth + 1) + 2 * PAD_Y;
+    if (ce->rowspan > 1) ch = ch / ce->rowspan;
+    if (ch > h) h = ch;
   }
+  return (gx_u16)(h > 65535 ? 65535 : h);
+}
+static int table_rows(const gx_common *c, const gx_wdoc *d, const gx_table *t, gx_measure_fn m, void *ctx, gx_u16 *rowh, int depth) {
+  gx_u32 r;
+  for (r = 0; r < t->rows; r++) rowh[r] = row_height(c, d, t, r, m, ctx, depth);
   return GX_OK;
+}
+/* The lines of table oid in l, one a row, or NULL if it is not there with this many rows. *at: where the last search ended. */
+static const gx_line *rows_in(const gx_layout *l, gx_u32 oid, gx_u32 rows, gx_u32 *at) {
+  const gx_line *ln; gx_u32 i, n; int pass;
+  for (pass = 0; pass < 2; pass++) {                                 /* tables mostly come in the order of the last search */
+    i = pass ? 0 : *at; n = pass ? *at : l->nlines;
+    for (ln = l->lines + i; i < n; i++, ln++) if (ln->table_oid == oid) {
+      *at = i;
+      if (ln->row || i + rows > l->nlines || ln[rows - 1].table_oid != oid || (i + rows < l->nlines && ln[rows].table_oid == oid)) return NULL;
+      return ln;
+    }
+  }
+  return NULL;
 }
 int gx_table_row_heights(const gx_common *c, const gx_wdoc *d, const gx_table *t, gx_measure_fn m, void *ctx, gx_u16 *rowh) {
   forget_widths();
@@ -261,11 +275,12 @@ int gx_table_row_heights(const gx_common *c, const gx_wdoc *d, const gx_table *t
 }
 
 /* Lay out paragraphs p0..p1-1, appending lines to out, starting at vertical position y_start. pary/parline (may be NULL)
- * receive, for each laid-out paragraph, its starting y and the index of its first line in out. *yend is the y after the last. */
-static int layout_range(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx_u16 width, gx_u16 page_h, gx_measure_fn m, void *ctx, gx_layout *out, int depth,
+ * receive, for each laid-out paragraph, its starting y and the index of its first line in out. *yend is the y after the last.
+ * was (may be NULL): a layout made since any cell last changed; the heights of table rows are taken from it. */
+static int layout_range(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx_u16 width, gx_u16 page_h, gx_measure_fn m, void *ctx, gx_layout *out, int depth, const gx_layout *was,
                         gx_u32 p0, gx_u32 p1, gx_u32 y_start, gx_u32 *pary, gx_u32 *parline, gx_u32 *yend) {
   LCtx L; gx_u32 p, pos = 0, y = y_start, page = 0, mi, rc = GX_OK, first_on_page = (p0 == 0); gx_u32 r; int autow = 0;
-  gx_u32 run = 0, rs = 0, r0, r1, end; const gx_par *par;      /* run and its start are carried from paragraph to paragraph */
+  gx_u32 run = 0, rs = 0, r0, r1, end, wasat = 0; const gx_par *par;      /* run and its start are carried from paragraph to paragraph */
   if (!depth) forget_widths();
   L.c = c; L.d = d; L.s = s; L.m = m; L.ctx = ctx; L.depth = depth;
   /* only the runs and paragraphs in [p0, p1) are resolved: ovr[0] is run r0, pareff[0] paragraph p0 */
@@ -294,9 +309,10 @@ static int layout_range(const gx_common *c, const gx_wdoc *d, const gx_story *s,
       mi = gx_story_marker_index(s, pstart);
       gx_rb_init(&rb, s->marks[mi].data, s->marks[mi].len); oid = gx_rb_u32(&rb); t = gx_wdoc_find_table(d, oid);
       if (t && depth < MAX_TABLE_DEPTH) {
-        gx_u16 *rh = (gx_u16 *)gx_alloc(t->rows * 2u); gx_u32 tw = 0, k; gx_line ln;
+        gx_u16 *rh = (gx_u16 *)gx_alloc(t->rows * 2u); gx_u32 tw = 0, k; gx_line ln; const gx_line *old;
         if (!rh) { rc = GX_E_NOMEM; break; }
-        table_rows(c, d, t, m, ctx, rh, depth);
+        if (was && (old = rows_in(was, oid, t->rows, &wasat)) != NULL) for (k = 0; k < t->rows; k++) rh[k] = old[k].height;
+        else table_rows(c, d, t, m, ctx, rh, depth);
         for (k = 0; k < t->cols; k++) tw += t->colw[k];
         for (k = 0; k < t->rows && !rc; k++) {                     /* one line per row, so pages can break between rows */
           if (page_h && y + rh[k] > page_h && !first_on_page) { page++; y = 0; first_on_page = 1; }
@@ -400,7 +416,7 @@ static int layout_impl(const gx_common *c, const gx_wdoc *d, const gx_story *s, 
   if (!out->pary || !out->parline) { gx_layout_free(out); return GX_E_NOMEM; }
   out->npar = s->npars;
   out->nsect = d && s == d->body ? gx_sect_count(d) : 0;
-  rc = layout_range(c, d, s, width, page_h, m, ctx, out, depth, 0, s->npars, 0, out->pary, out->parline, NULL);
+  rc = layout_range(c, d, s, width, page_h, m, ctx, out, depth, NULL, 0, s->npars, 0, out->pary, out->parline, NULL);
   if (rc) gx_layout_free(out);
   return rc;
 }
@@ -453,7 +469,7 @@ static int update_range(const gx_common *c, const gx_wdoc *d, const gx_story *s,
   memset(&mid, 0, sizeof mid);
   mpary = (gx_u32 *)gx_alloc(mpar * (gx_u32)sizeof(gx_u32)); mparline = (gx_u32 *)gx_alloc(mpar * (gx_u32)sizeof(gx_u32));
   if (!mpary || !mparline) { rc = GX_E_NOMEM; goto done; }
-  rc = layout_range(c, d, s, width, 0, m, ctx, &mid, 0, pf, pl + 1, l->pary[pf], mpary, mparline, &yend);
+  rc = layout_range(c, d, s, width, 0, m, ctx, &mid, 0, l, pf, pl + 1, l->pary[pf], mpary, mparline, &yend);
   if (rc) goto done;
   h = l->parline[pf]; nmid = mid.nlines; tl = l->nlines;
   if (has_tail) { tl = l->parline[next_old]; ntail = l->nlines - tl; dy = (long)yend - (long)l->pary[next_old]; }
@@ -511,4 +527,17 @@ int gx_layout_update(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx
 int gx_layout_splice(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx_u16 width, gx_measure_fn m, void *ctx,
                      gx_layout *l, gx_u32 eoff, gx_u32 added, long delta, gx_layout *paged, gx_u32 *lo, gx_u32 *hi) {
   return update_range(c, d, s, width, m, ctx, l, eoff, added, delta, paged, lo, hi);
+}
+int gx_layout_row(const gx_common *c, const gx_wdoc *d, gx_measure_fn m, void *ctx, gx_layout *l, gx_u32 oid, gx_u32 row) {
+  const gx_table *t = gx_wdoc_find_table(d, oid); gx_line *ln = l->lines; gx_u32 i, p, dy; gx_u16 h;
+  for (i = 0; i < l->nlines && !(ln->table_oid == oid && ln->row == row); i++) ln++;
+  if (!t || row >= t->rows || i == l->nlines) return -1;
+  forget_widths();
+  h = row_height(c, d, t, row, m, ctx, 0);
+  if (h == ln->height) return 0;
+  dy = (gx_u32)h - ln->height;                      /* wraps when the row shrinks; the sums do not */
+  ln->height = h; p = ln->par;
+  for (i++, ln++; i < l->nlines; i++, ln++) ln->y += dy;
+  for (p++; p < l->npar; p++) l->pary[p] += dy;
+  return 1;
 }

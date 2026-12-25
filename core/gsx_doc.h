@@ -287,6 +287,9 @@ int  gx_layout_update(const gx_common *c, const gx_wdoc *d, const gx_story *s, g
  * length. paged, lo and hi as above; with paged NULL the other two are not used. */
 int  gx_layout_splice(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx_u16 width, gx_measure_fn m, void *ctx,
                       gx_layout *l, gx_u32 eoff, gx_u32 added, long delta, gx_layout *paged, gx_u32 *lo, gx_u32 *hi);
+/* Both take the heights of table rows from l: when the text or look of a cell changed, and nothing else, call this first.
+ * 1: the row has a new height and the lines after it moved; 0: l is as it was; -1: the row is not in l, lay out again. */
+int  gx_layout_row(const gx_common *c, const gx_wdoc *d, gx_measure_fn m, void *ctx, gx_layout *l, gx_u32 oid, gx_u32 row);
 /* ---------- sections and pages ---------- */
 /* Section 0 is d->sect; each later one is a GP_SECT property on the body paragraph that starts it (on a new page). */
 gx_u32 gx_sect_count(const gx_wdoc *d);

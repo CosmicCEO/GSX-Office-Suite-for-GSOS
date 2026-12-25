@@ -250,6 +250,15 @@ static void LayoutAfterEdit(gx_u32 eoff, int delta) {
   }
 }
 
+/* The text or look of the active cell changed: only its row can get another height. 1 if lines moved. */
+static int LayoutAfterCell(void) {
+  int r;
+  InvalFace();
+  r = haveGal ? gx_layout_row(&doc->c, doc, Measure, NULL, &glay, cellTab->oid, cellIdx / cellTab->cols) : -1;
+  if (r > 0) FinishLayout(); else if (r < 0) LayoutDocument();
+  return r != 0;
+}
+
 /* ---- pages --------------------------------------------------------------------------------- */
 
 static int Px(gx_u32 eighths) { return (int)(eighths * (gx_u32)zoom / 800UL); }
@@ -851,17 +860,12 @@ static void RedrawAfterEdit(gx_u32 eoff, int delta) {
   if (!cellStory) NoteEdit(eoff, delta);              /* delta is 0 only for a new look in a cell, header or footer */
   StartDrawing(docWindow);
   if (cellStory) {                       /* cell text changed: relayout, repaint just the cell if nothing else moved */
-    int same = 1; Rect b;
+    int same = 0; Rect b; gx_u32 at = 0;
     if (!cellTab) InvalFace();           /* header or footer: the body's lines and pages do not depend on it */
-    else { const gx_line *t = TableLine(cellTab); if (t) LayoutAfterEdit(t->start, 0); else LayoutDocument(); }   /* only the table's paragraph */
+    else { const gx_line *t = TableLine(cellTab); if (t) at = t->start; same = !LayoutAfterCell(); }
     if (caret > CaretMax()) caret = CaretMax();
     if (anchor > CaretMax()) anchor = CaretMax();
     snapWanted = 0;
-    if (!oldLines || oldN != lay.nlines) same = 0;
-    else for (i = 0; i < lay.nlines; i++) {
-      const gx_line *n = &lay.lines[i], *o = &oldLines[i];
-      if (n->y != o->y || n->height != o->height || n->x != o->x || n->table_oid != o->table_oid) { same = 0; break; }
-    }
     scrolled = delta ? Follow() : 0;     /* a new look (delta 0) leaves the window where it is */
     StartDrawing(docWindow);
     if (same && !scrolled && cellTab && CellBox(cellTab, cellIdx, &b)) {
@@ -869,7 +873,8 @@ static void RedrawAfterEdit(gx_u32 eoff, int delta) {
       EraseRect(&e);
       DrawBoxedCell(cellTab, cellIdx, &b);
       caretShown = 0; InvertCaret();
-    } else DrawContents();
+    } else if (cellTab && !scrolled) DrawFrom(ChangedFrom(at));         /* from the table's first row down */
+    else DrawContents();
     if (oldLines) { free(oldLines); oldLines = NULL; oldN = 0; }
     return;
   }
@@ -1251,13 +1256,12 @@ static void TypeKey(int c, unsigned mods) {
 /* After a story undo or redo: lay out only the paragraphs it changed (a whole layout takes most of a minute on a
  * long document), then repaint. was is the story's length before. */
 static void RefreshUndone(gx_u32 was) {
-  const gx_story *s = ES();
+  const gx_story *s = doc->body;
+  if (cellStory) { SnapLayout(); if (caret > CaretMax()) caret = CaretMax(); anchor = caret; RedrawAfterEdit(0, 0); return; }
   dirty = 1;
   InvalFace();
   StartDrawing(docWindow);
-  if (cellStory) {                      /* a header or footer leaves the body's lines alone */
-    if (cellTab) { const gx_line *t = TableLine(cellTab); if (t) LayoutAfterEdit(t->start, 0); else LayoutDocument(); }
-  } else if (haveGal && glay.nsect == 1 && gx_sect_count(doc) == 1) {
+  if (haveGal && glay.nsect == 1 && gx_sect_count(doc) == 1) {
     notesH = -1;
     if (gx_layout_splice(&doc->c, doc, s, 0, Measure, NULL, &glay, s->chg_head,
                          s->tlen - s->chg_head - s->chg_tail, (long)s->tlen - (long)was, NULL, NULL, NULL)) LayoutDocument();

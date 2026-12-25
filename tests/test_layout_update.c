@@ -67,18 +67,21 @@ static void run(int with_table, unsigned seed, int steps) {
         gx_layout_free(&paged); CHECK_EQ(gx_paginate(d, &cur, 96, &paged, &pages), 0); gx_pages_free(&pages); }
     }
   }
-  if (with_table == 1) {             /* typing in a cell: relay the table's paragraph only, with no change in length */
-    gx_table *t = d->tables[0]; gx_u32 i, at = 0;
-    for (i = 0; i < cur.nlines; i++) if (cur.lines[i].table_oid) { at = cur.lines[i].start; break; }
-    CHECK(i < cur.nlines);
-    for (i = 0; i < 6; i++) {
-      gx_story *cs = gx_common_find_story(&d->c, t->cells[i % 4].story_oid);
-      CHECK_EQ(gx_story_insert(cs, 0, "several more words in this cell ", 32), 0);
-      CHECK_EQ(gx_layout_update(&d->c, d, b, 1600, meas, NULL, &cur, at, 0, &paged, &lo, &hi), 0);
-      CHECK(lo > hi);
+  if (with_table == 1) {             /* typing in a cell: only its row can get another height */
+    gx_table *t = d->tables[0]; gx_u32 i; int moved = 0;
+    t->colw[0] = 700; t->colw[1] = 500;
+    gx_layout_free(&cur); CHECK_EQ(gx_layout_story(&d->c, d, b, 1600, 0, meas, NULL, &cur), 0);
+    for (i = 0; i < 12; i++) {
+      gx_story *cs = gx_common_find_story(&d->c, t->cells[i % 4].story_oid); int r;
+      if (i < 6) CHECK_EQ(gx_story_insert(cs, 0, "several more words in this cell ", 32), 0);
+      else CHECK_EQ(gx_story_delete(cs, 0, 20), 0);
+      r = gx_layout_row(&d->c, d, meas, NULL, &cur, t->oid, i % 4 / 2);
+      CHECK(r >= 0); moved += r;
       CHECK_EQ(gx_layout_story(&d->c, d, b, 1600, 0, meas, NULL, &full), 0);
       CHECK(same(&cur, &full)); gx_layout_free(&full);
     }
+    CHECK(moved > 2 && moved < 12);
+    CHECK_EQ(gx_layout_row(&d->c, d, meas, NULL, &cur, t->oid, t->rows), -1);
   }
   CHECK(patched > 0);
   gx_layout_free(&cur); gx_layout_free(&paged); gx_wdoc_free(d);
@@ -149,6 +152,11 @@ static void run_look(int with_table, unsigned seed, int steps) {
       case 3: len = 1; gx_story_par_prop(b, off, GP_ALIGN, v, 1); break;
       case 4: len = 1; v[0] = (gx_u8)(v[0] * 90); gx_story_par_prop(b, off, GP_INDENT_L, v, 2); break;
       default: len = 1; gx_story_par_prop(b, off, GP_SPACE_BEFORE, v, 2); break;
+    }
+    if (with_table && it % 5 == 0) {                /* a cell changed before: the splice takes the row heights as they are now */
+      gx_table *t = d->tables[0]; gx_u32 k = (seed >> 7) % 4; gx_story *cs = gx_common_find_story(&d->c, t->cells[k].story_oid);
+      if (cs->tlen < 60) gx_story_insert(cs, 0, "some words ", 11); else gx_story_delete(cs, 0, 50);
+      if (gx_layout_row(&d->c, d, meas, NULL, &cur, t->oid, k / 2)) { gx_layout_free(&paged); CHECK_EQ(gx_paginate(d, &cur, 96, &paged, &pages), 0); gx_pages_free(&pages); }
     }
     CHECK_EQ(gx_layout_splice(&d->c, d, b, 0, meas, NULL, &cur, off, len, 0, &paged, &lo, &hi), 0);
     CHECK_EQ(gx_layout_story(&d->c, d, b, 0, 0, meas, NULL, &full), 0);
