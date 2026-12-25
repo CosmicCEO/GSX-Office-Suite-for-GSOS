@@ -469,7 +469,11 @@ static int load_deck(gx_deck *d, const gx_node *g) {
     } else if (!memcmp(k->tag, "SLID", 4)) {
       gx_slide *sl;
       if (d->nslides >= GX_MAX_SLIDES) return GX_E_LIMIT;
-      sl = (gx_slide *)grow(d->slides, d->nslides, sizeof *sl); if (!sl) return GX_E_NOMEM; d->slides = sl; sl += d->nslides; memset(sl, 0, sizeof *sl); d->nslides++;
+      if (!d->nslides) {                  /* room for all that can follow, at once */
+        gx_u32 n = 0; for (s = k; s && n < GX_MAX_SLIDES; s = s->next) n++;
+        d->slides = (gx_slide *)gx_alloc(n * (gx_u32)sizeof *sl); if (!d->slides) return GX_E_NOMEM;
+      }
+      sl = d->slides; sl += d->nslides; memset(sl, 0, sizeof *sl); d->nslides++;
       if ((rc = take_slide(sl, k))) return rc;
       gx_common_oid_floor(&d->c, sl->oid);
     } else if ((rc = gx_deckx_take(d, k))) { if (rc < 0) return rc; }
@@ -478,7 +482,7 @@ static int load_deck(gx_deck *d, const gx_node *g) {
   return seen ? GX_OK : GX_E_FORMAT;
 }
 int gx_deck_load(const void *data, gx_u32 len, gx_deck **out) {
-  gx_node *list = NULL, *n; gx_deck *d = NULL; int rc, seen_head = 0, seen_deck = 0; gx_u32 i, j;
+  gx_node *list = NULL, *n; gx_deck *d = NULL; int rc, seen_head = 0, seen_deck = 0; gx_u32 i, j, high;
   *out = NULL;
   if ((rc = gx_parse(data, len, &list))) return rc;
   d = (gx_deck *)gx_alloc(sizeof *d); if (!d) { gx_node_free_list(list); return GX_E_NOMEM; }
@@ -494,13 +498,17 @@ int gx_deck_load(const void *data, gx_u32 len, gx_deck **out) {
     else { rc = GX_E_CRITICAL; goto bad; }
   }
   if (!seen_head || !seen_deck || !d->nmasters || !d->nlayouts) { rc = GX_E_FORMAT; goto bad; }
-  for (i = 0; i < d->c.nstories; i++) for (j = i + 1; j < d->c.nstories; j++) if (d->c.stories[i]->oid == d->c.stories[j]->oid) { rc = GX_E_FORMAT; goto bad; }
+  /* no id twice. One above all before it is new; most files have nothing else, and comparing all pairs took seconds. */
+  for (i = 0, high = 0; i < d->c.nstories; i++) {
+    gx_u32 oid = d->c.stories[i]->oid;
+    if (oid > high) high = oid; else for (j = 0; j < i; j++) if (d->c.stories[j]->oid == oid) { rc = GX_E_FORMAT; goto bad; }
+  }
   for (i = 0; i < d->nlayouts; i++) if (!find_master(d, d->layouts[i].master_oid)) { rc = GX_E_FORMAT; goto bad; }
   for (i = 0; i < d->nmasters; i++) if (check_boxes(d, d->masters[i].boxes, d->masters[i].nboxes)) { rc = GX_E_FORMAT; goto bad; }
-  for (i = 0; i < d->nslides; i++) {
+  for (i = 0, high = 0; i < d->nslides; i++) {
     const gx_slide *s = &d->slides[i];
     if (!gx_deck_find_layout(d, s->layout_oid) || check_boxes(d, s->boxes, s->nboxes) || (s->notes_oid && !gx_common_find_story(&d->c, s->notes_oid))) { rc = GX_E_FORMAT; goto bad; }
-    for (j = i + 1; j < d->nslides; j++) if (d->slides[j].oid == s->oid) { rc = GX_E_FORMAT; goto bad; }
+    if (s->oid > high) high = s->oid; else for (j = 0; j < i; j++) if (d->slides[j].oid == s->oid) { rc = GX_E_FORMAT; goto bad; }
   }
   /* pixel widths from older files become points */
   for (i = 0; i < d->nmasters; i++) in_points(d->masters[i].boxes, d->masters[i].nboxes, d->sh);

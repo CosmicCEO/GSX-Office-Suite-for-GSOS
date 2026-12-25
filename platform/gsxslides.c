@@ -1530,7 +1530,12 @@ static void DrawWindow(void) {
   if (message) { MoveTo(LIST_W + 12, r.v2 - 18); DrawText((Pointer)message, (int)strlen(message)); }
 }
 
-static void RedrawWindow(void) { if (docWindow) { StartDrawing(docWindow); DrawWindow(); } }
+static void RedrawWindow(void) {
+  Rect r;
+  if (!docWindow) return;
+  StartDrawing(docWindow); DrawWindow();
+  GetPortRect(&r); ValidRect(&r);              /* what a dialog uncovered is drawn too: not once more in an update */
+}
 /* after a change of text: the slide, the status line and the list row of this slide */
 static void RedrawEdit(void) {
   if (!docWindow || !deck) return;

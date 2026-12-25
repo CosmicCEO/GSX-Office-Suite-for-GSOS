@@ -61,6 +61,27 @@ static void test_outline(void) {
   gx_wb_init(&w); CHECK_EQ(gx_deck_to_text(d, &w), 0); CHECK(w.len > 20); gx_wb_free(&w);
   gx_deck_free(d);
 }
+/* a file in which two slides or two stories have one id is refused, whatever the order of the ids */
+static void test_repeated_ids(void) {
+  int k, order;
+  for (order = 0; order < 2; order++) for (k = 0; k < 7; k++) {
+    gx_deck *d = gx_deck_new(), *q = NULL; gx_wbuf w; int i, want = k ? GX_E_FORMAT : GX_OK;
+    for (i = 0; i < 4; i++) CHECK_EQ(gx_deck_add_slide(d, d->layouts[1].oid, d->nslides, NULL), 0);
+    if (order) {                          /* ids that fall instead of rise */
+      gx_story *t = d->c.stories[0]; gx_u32 n = d->c.nstories;
+      CHECK_EQ(gx_deck_move_slide(d, 0, 3), 0); CHECK_EQ(gx_deck_move_slide(d, 0, 2), 0); CHECK_EQ(gx_deck_move_slide(d, 0, 1), 0);
+      CHECK(d->slides[0].oid > d->slides[1].oid && d->slides[1].oid > d->slides[2].oid);
+      d->c.stories[0] = d->c.stories[n - 1]; d->c.stories[n - 1] = t;
+    }
+    if (k >= 1 && k <= 3) d->slides[k].oid = d->slides[k == 3 ? 1 : 0].oid;
+    if (k >= 4) { gx_story *t = gx_common_new_story(&d->c, 0); CHECK(t != NULL); t->oid = d->c.stories[k == 4 ? 0 : k == 5 ? 3 : d->c.nstories - 2]->oid; }   /* one no box uses, so nothing else is wrong */
+    gx_wb_init(&w); CHECK_EQ(gx_deck_save(d, &w), 0);
+    CHECK_EQ(gx_deck_load(w.p, w.len, &q), want);
+    if (q) gx_deck_free(q);
+    gx_wb_free(&w); gx_deck_free(d);
+  }
+}
+
 static void test_hostile(void) {
   gx_deck *d = gx_deck_new(); gx_wbuf w; gx_u32 i; unsigned seed = 5; const char *o = "A\n\tx\nB\n\ty\n";
   gx_deck_from_outline(d, o, (gx_u32)strlen(o)); gx_story_set_utf8(gx_deck_notes(d, &d->slides[0], 1), "n", 1);
@@ -412,4 +433,4 @@ static void test_set_layout(void) {      /* 0.8.1: the Layout drop-down changes 
   CHECK(gx_deck_set_layout(d, 1, 999999u) != 0); CHECK(gx_deck_set_layout(d, 9, d->layouts[0].oid) != 0);
   gx_deck_free(d);
 }
-int main(void) { RUN(test_set_layout); RUN(test_073); RUN(test_line_geometry); RUN(test_072); RUN(test_dtable); RUN(test_layouts_reset_align_size); RUN(test_master_view); RUN(test_themes); RUN(test_text_extras); RUN(test_tabs); RUN(test_objects); RUN(test_history); RUN(test_slide_records); RUN(test_tables_master_layouts); RUN(test_duplicate); RUN(test_build); RUN(test_title_style); RUN(test_roundtrip); RUN(test_outline); RUN(test_hostile); DONE(); }
+int main(void) { RUN(test_set_layout); RUN(test_073); RUN(test_line_geometry); RUN(test_072); RUN(test_dtable); RUN(test_layouts_reset_align_size); RUN(test_master_view); RUN(test_themes); RUN(test_text_extras); RUN(test_tabs); RUN(test_objects); RUN(test_history); RUN(test_slide_records); RUN(test_tables_master_layouts); RUN(test_duplicate); RUN(test_build); RUN(test_title_style); RUN(test_roundtrip); RUN(test_outline); RUN(test_repeated_ids); RUN(test_hostile); DONE(); }
