@@ -388,11 +388,34 @@ void gx_grid_delete_name(gx_grid *g, gx_u32 i) {
 }
 
 /* ---------- number formats ---------- */
+/* n in decimal, at least min digits, written before end. Returns the first digit. */
+static char *digits_of(long n, int min, char *end) {
+  unsigned u;
+  for (; n > 0xFFFFL; n /= 10, min--) *--end = (char)('0' + (int)(n % 10));
+  for (u = (unsigned)n; u || min > 0; u /= 10, min--) *--end = (char)('0' + u % 10);
+  return end;
+}
+/* a times 10^dec, rounded, if that is certain without decimal text (several ms on the IIgs); else -1. Below 1e9 the product
+ * and a value cut to 15 digits are each within 1e-5 of the true one, so they only disagree on fractions close to a half. */
+static long quick_round(double a, int dec) {
+  static const long ten[] = { 1, 10, 100, 1000, 10000, 100000L, 1000000L }; long n;
+  if (dec > 6) return -1;
+  if (dec) a *= ten[dec];
+  if (!(a >= 0 && a < 1e9)) return -1;
+  n = (long)a; a -= n;
+  if (a < 0) { n--; a += 1; }
+  return a > 0.4999 && a < 0.5001 ? -1 : a > 0.5 ? n + 1 : n;
+}
 static void digits_round(double a, int maxdec, char *ip, size_t ipcap, char *fp, size_t fpcap, int *carry_zero) {
   char buf[64]; int exp10, i, iplen; char dg[16]; char ipb[400]; char fpb[64]; int round_idx;
   (void)ipcap; (void)fpcap; *carry_zero = 0;
   if (maxdec > 30) maxdec = 30;
   if (a == 0) { strcpy(ip, "0"); memset(fp, '0', (size_t)maxdec); fp[maxdec] = 0; *carry_zero = 1; return; }
+  { long q = quick_round(a, maxdec);
+    if (q >= 0) {
+      char *e = buf + sizeof buf, *d = digits_of(q, maxdec + 1, e); i = (int)(e - d) - maxdec;
+      memcpy(ip, d, (size_t)i); ip[i] = 0; memcpy(fp, d + i, (size_t)maxdec); fp[maxdec] = 0; *carry_zero = !q; return;
+    } }
   snprintf(buf, sizeof buf, "%.14e", a);
   dg[0] = buf[0]; for (i = 0; i < 14; i++) dg[1 + i] = buf[2 + i]; dg[15] = 0;
   exp10 = atoi(strchr(buf, 'e') + 1);
@@ -417,6 +440,10 @@ static void digits_round(double a, int maxdec, char *ip, size_t ipcap, char *fp,
 static void general_text(double v, gx_wbuf *w) {
   char b[64];
   if (!isfinite(v)) { gx_wb_bytes(w, "#NUM!", 5); return; }
+  if (v > -1e9 && v < 1e9) {
+    long n = (long)v;
+    if (n == v) { char *e = b + sizeof b, *d = digits_of(n < 0 ? -n : n, 1, e); if (n < 0) *--d = '-'; gx_wb_bytes(w, d, (gx_u32)(e - d)); return; }
+  }
   if (v == floor(v) && fabs(v) < 1e15) snprintf(b, sizeof b, "%.0f", v); else snprintf(b, sizeof b, "%.11g", v);
   if (!strcmp(b, "-0")) strcpy(b, "0");
   gx_wb_bytes(w, b, (gx_u32)strlen(b));
@@ -498,9 +525,46 @@ static int date_text(const char *fmt, double v, gx_wbuf *w) {
   return w->err;
 }
 
+typedef struct { char pre[128], suf[128]; size_t pl, sl; int thousands, pct, int_min, dec_min, dec_max; } NumFmt;
+static int number_out(const NumFmt *f, double v, int showminus, gx_wbuf *w) {
+  char ip[420], fp[64], *d = ip; int zeroflag, fl; size_t il, k;
+  if (f->pct) v *= 100.0;
+  if (!isfinite(v) || v > 1e299) { gx_wb_bytes(w, "#NUM!", 5); return w->err; }
+  digits_round(v, f->dec_max, ip, sizeof ip, fp, sizeof fp, &zeroflag);
+  /* trim optional decimals */
+  fl = (int)strlen(fp); while (fl > f->dec_min && fp[fl - 1] == '0') fp[--fl] = 0;
+  /* integer digits */
+  il = strlen(ip); while (il > 1 && *d == '0') { d++; il--; }
+  if (il == 1 && *d == '0' && f->int_min == 0 && fl) il = 0;
+  if (showminus && !zeroflag) gx_wb_u8(w, '-');
+  gx_wb_bytes(w, f->pre, (gx_u32)f->pl);
+  if ((int)il < f->int_min) { memmove(ip + f->int_min - il, d, il); memset(ip, '0', (size_t)f->int_min - il); d = ip; il = (size_t)f->int_min; }
+  if (f->thousands) for (; il > 3; d += k, il -= k) { k = (il - 1) % 3 + 1; gx_wb_bytes(w, d, (gx_u32)k); gx_wb_u8(w, ','); }
+  gx_wb_bytes(w, d, (gx_u32)il);
+  if (fl) { gx_wb_u8(w, '.'); gx_wb_bytes(w, fp, (gx_u32)fl); }
+  /* a '-' typed first in the prefix (e.g. "-0.0") would double up, keep as is */
+  gx_wb_bytes(w, f->suf, (gx_u32)f->sl);
+  return w->err;
+}
+/* Most codes hold only $ # , 0 . % and one section: read those in one pass. 0: not such a code. */
+static int plain_code(const char *p, NumFmt *f) {
+  int dot = 0, digit = 0;
+  f->pl = f->sl = 0; f->thousands = f->pct = f->int_min = f->dec_min = f->dec_max = 0;
+  if (*p == '$') { f->pre[f->pl++] = '$'; p++; }
+  for (; *p; p++) switch (*p) {
+    case '0': digit = 1; if (dot) { f->dec_max++; f->dec_min++; } else f->int_min++; break;
+    case '#': digit = 1; if (dot) f->dec_max++; break;
+    case ',': if (!digit || dot) return 0; f->thousands = 1; break;
+    case '.': if (dot) return 0; dot = digit = 1; break;
+    case '%': if (!digit || p[1]) return 0; f->pct = 1; f->suf[f->sl++] = '%'; break;
+    default: return 0;
+  }
+  return digit && f->int_min < 100;
+}
 int gx_numfmt(const char *code, double v, gx_wbuf *w) {
-  char sec[3][128]; int nsec = 0; size_t i = 0, k = 0; int inq = 0; const char *use; int neg = v < 0, showminus = 0; double v0 = v;
+  char sec[3][128]; int nsec = 0; size_t i = 0, k = 0; int inq = 0; const char *use; int neg = v < 0, showminus = 0; double v0 = v; NumFmt f;
   if (!code || !*code || !strcmp(code, "General")) { general_text(v, w); return w->err; }
+  if (plain_code(code, &f)) return number_out(&f, neg ? -v : v, neg, w);
   memset(sec, 0, sizeof sec);
   for (i = 0; code[i]; i++) {
     if (code[i] == '"') inq = !inq;
@@ -513,8 +577,8 @@ int gx_numfmt(const char *code, double v, gx_wbuf *w) {
   else { use = sec[0]; if (neg) { showminus = 1; v = -v; } }
   if (fmt_is_date(use)) return date_text(use, v0, w);
   {
-    char prefix[128], suffix[128]; size_t pl = 0, sl = 0; int seen_digit = 0, seen_dot = 0, thousands = 0, pct = 0, int_min = 0, dec_min = 0, dec_max = 0, after_digits = 0;
-    char ip[420], fp[64]; int zeroflag; gx_wbuf tmp; const char *p;
+    char *prefix = f.pre, *suffix = f.suf; size_t pl = 0, sl = 0; int seen_digit = 0, seen_dot = 0, thousands = 0, pct = 0, int_min = 0, dec_min = 0, dec_max = 0, after_digits = 0;
+    const char *p;
     for (p = use; *p; p++) if (*p == '%') pct = 1;
     for (p = use; *p; p++) {
       char ch = *p;
@@ -535,31 +599,10 @@ int gx_numfmt(const char *code, double v, gx_wbuf *w) {
       if (ch == '[') { while (p[1] && *p != ']') p++; continue; }    /* [Red]: the colour is the screen's job */
       { char *dst = seen_digit ? suffix : prefix; size_t *dl = seen_digit ? &sl : &pl; if (*dl < 120) dst[(*dl)++] = ch; if (seen_digit) after_digits = 1; }
     }
-    prefix[pl] = 0; suffix[sl] = 0;
     if (!seen_digit) { gx_wb_bytes(w, prefix, (gx_u32)pl); gx_wb_bytes(w, suffix, (gx_u32)sl); return w->err; }
-    if (pct) v *= 100.0;
-    if (!isfinite(v) || v > 1e299) { gx_wb_bytes(w, "#NUM!", 5); return w->err; }
-    digits_round(v, dec_max, ip, sizeof ip, fp, sizeof fp, &zeroflag);
-    if (zeroflag) showminus = 0;
-    /* trim optional decimals */
-    { int fl = (int)strlen(fp); while (fl > dec_min && fp[fl - 1] == '0') fp[--fl] = 0; }
-    /* integer digits */
-    { size_t il = strlen(ip), lead = 0; while (lead + 1 < il && ip[lead] == '0') lead++;
-      memmove(ip, ip + lead, il - lead + 1); il -= lead;
-      if (il == 1 && ip[0] == '0' && int_min == 0 && fp[0]) { ip[0] = 0; il = 0; }
-      while ((int)il < int_min) { memmove(ip + 1, ip, il + 1); ip[0] = '0'; il++; } }
-    gx_wb_init(&tmp);
-    if (showminus) gx_wb_u8(&tmp, '-');
-    gx_wb_bytes(&tmp, prefix, (gx_u32)pl);
-    if (thousands) { size_t il = strlen(ip), q; for (q = 0; q < il; q++) { if (q && (il - q) % 3 == 0) gx_wb_u8(&tmp, ','); gx_wb_u8(&tmp, (gx_u8)ip[q]); } }
-    else gx_wb_bytes(&tmp, ip, (gx_u32)strlen(ip));
-    if (fp[0]) { gx_wb_u8(&tmp, '.'); gx_wb_bytes(&tmp, fp, (gx_u32)strlen(fp)); }
-    gx_wb_bytes(&tmp, suffix, (gx_u32)sl);
-    if (tmp.err) { int e = tmp.err; gx_wb_free(&tmp); return e; }
-    /* a '-' typed first in the prefix (e.g. "-0.0") would double up, keep as is */
-    gx_wb_bytes(w, tmp.p, tmp.len); gx_wb_free(&tmp);
+    f.pl = pl; f.sl = sl; f.thousands = thousands; f.pct = pct; f.int_min = int_min; f.dec_min = dec_min; f.dec_max = dec_max;
+    return number_out(&f, v, showminus, w);
   }
-  return w->err;
 }
 
 int gx_grid_display(const gx_grid *g, const gx_sheet *sh, const gx_gcell *c, gx_wbuf *w) {

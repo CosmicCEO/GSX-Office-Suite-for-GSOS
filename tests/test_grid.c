@@ -212,6 +212,14 @@ static void test_numfmt(void) {
   CHECK(!strcmp(numf("$#,##0.00", 1234.5), "$1,234.50")); CHECK(!strcmp(numf("0.00;(0.00)", -3.14159), "(3.14)")); CHECK(!strcmp(numf("0;-0;\"zero\"", 0), "zero"));
   CHECK(!strcmp(numf("#.##", 0.5), ".5")); CHECK(!strcmp(numf("0.###", 2.5), "2.5")); CHECK(!strcmp(numf("00000", 42), "00042")); CHECK(!strcmp(numf("0.00", 99.999), "100.00"));
   CHECK(!strcmp(numf("0.00", -0.001), "0.00")); CHECK(!strcmp(numf("0.0", 1e15), "1000000000000000.0"));
+  { long i; char t[24];                                       /* around the whole numbers and halves where rounding goes wrong */
+    for (i = 1; i < 90000000L; i += i / 3 + 1) {
+      sprintf(t, "%ld.%02d", i / 100, (int)(i % 100)); CHECK(!strcmp(numf("0.00", (double)i / 100), t)); CHECK(!strcmp(numf("0.00;x", (double)i / 100), t));
+      sprintf(t, "-%ld", i); CHECK(!strcmp(numf("0", 0.5 - (double)i), t)); CHECK(!strcmp(numf("General", -(double)i), t));
+      sprintf(t, "%ld%%", i); CHECK(!strcmp(numf("0%", (double)i / 100), t));
+    } }
+  CHECK(!strcmp(numf("$#,##0", 65536), "$65,536")); CHECK(!strcmp(numf("#,##0", -123456789), "-123,456,789")); CHECK(!strcmp(numf("$0.0", -0.04), "$0.0"));
+  CHECK(!strcmp(numf("#,##0", 999999999.5), "1,000,000,000")); CHECK(!strcmp(numf("0.#0", 1.5), "1.5")); CHECK(!strcmp(numf("0.0.0", 1.25), "1.25."));
 }
 static void test_csv_sort_input(void) {
   gx_wbuf w; gx_grid *h = NULL; const char *csv = "name,qty,note\r\nwidget,10,\"has, comma\"\r\ngadget,3,\"say \"\"hi\"\"\"\r\nbolt,25,\"two\nlines\"\r\n"; gx_u32 r; gx_u16 c;
