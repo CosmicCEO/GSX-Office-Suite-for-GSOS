@@ -52,6 +52,7 @@ gx_story *gx_deck_notes(gx_deck *d, gx_slide *s, int create);
 int  gx_deck_set_transition(gx_deck *d, gx_slide *s, const gx_trans *t);   /* validates kind/dir */
 /* Bullets on body boxes and centred subtitles, for paragraphs that say nothing about it (GL_NONE turns them off). */
 void gx_deck_defaults(gx_deck *d);
+void gx_deck_slide_defaults(gx_deck *d, gx_u32 i);                       /* for one slide */
 enum { GO_FRONT = 1, GO_FORWARD, GO_BACKWARD, GO_BACK };
 int  gx_deck_order_box(gx_slide *s, gx_u32 i, int how);                  /* the box's new index, or -1 */
 /* Copy and paste. A clip is a deck of one slide holding the slide (box < 0) or one box; free it with gx_deck_free. */
@@ -65,6 +66,14 @@ int  gx_deck_from_outline(gx_deck *d, const char *utf8, gx_u32 n);          /* "
 int  gx_deck_to_text(const gx_deck *d, gx_wbuf *w);                         /* slide titles/bodies/notes as UTF-8 */
 int  gx_deck_save(const gx_deck *d, gx_wbuf *out);
 int  gx_deck_load(const void *data, gx_u32 len, gx_deck **out);
+/* An undo record of some slides, much smaller than the saved deck: it puts back the n slides now at `at`, with their
+ * text and notes, in place of the del slides that will be there after the change (n = del = 1: a slide is edited; n = 0,
+ * del = 1: one is added). swap applies a record and writes its inverse; GX_E_FORMAT if the deck no longer has the number
+ * of slides the change should have left. On an error the deck is unchanged. Palette, fonts and layouts only ever grow
+ * between two whole-deck records, so they are not in it. */
+#define GX_IS_SLIDES(p) ((p)[0] == 's')
+int  gx_slides_snap(const gx_deck *d, gx_u32 at, gx_u32 n, gx_u32 del, gx_wbuf *w);
+int  gx_slides_swap(gx_deck *d, const gx_u8 *rec, gx_u32 len, gx_wbuf *inverse);
 
 /* ---- 0.7: properties, layouts, masters, themes, arranging, sizes (gsx_deckx.c) ---- */
 enum { BX_VALIGN = 1, BX_ML, BX_MT, BX_MR, BX_MB, BX_NOWRAP, BX_AUTOFIT, BX_COLS, BX_LINK, BX_TABLE, BX_EFFECT, BX_DASH, BX_CAP, BX_JOIN, BX_ALPHA, BX_LINEPT };

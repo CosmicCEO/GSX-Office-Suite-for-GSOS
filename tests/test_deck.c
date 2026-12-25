@@ -61,6 +61,27 @@ static void test_outline(void) {
   gx_wb_init(&w); CHECK_EQ(gx_deck_to_text(d, &w), 0); CHECK(w.len > 20); gx_wb_free(&w);
   gx_deck_free(d);
 }
+/* a file in which two slides or two stories have one id is refused, whatever the order of the ids */
+static void test_repeated_ids(void) {
+  int k, order;
+  for (order = 0; order < 2; order++) for (k = 0; k < 7; k++) {
+    gx_deck *d = gx_deck_new(), *q = NULL; gx_wbuf w; int i, want = k ? GX_E_FORMAT : GX_OK;
+    for (i = 0; i < 4; i++) CHECK_EQ(gx_deck_add_slide(d, d->layouts[1].oid, d->nslides, NULL), 0);
+    if (order) {                          /* ids that fall instead of rise */
+      gx_story *t = d->c.stories[0]; gx_u32 n = d->c.nstories;
+      CHECK_EQ(gx_deck_move_slide(d, 0, 3), 0); CHECK_EQ(gx_deck_move_slide(d, 0, 2), 0); CHECK_EQ(gx_deck_move_slide(d, 0, 1), 0);
+      CHECK(d->slides[0].oid > d->slides[1].oid && d->slides[1].oid > d->slides[2].oid);
+      d->c.stories[0] = d->c.stories[n - 1]; d->c.stories[n - 1] = t;
+    }
+    if (k >= 1 && k <= 3) d->slides[k].oid = d->slides[k == 3 ? 1 : 0].oid;
+    if (k >= 4) { gx_story *t = gx_common_new_story(&d->c, 0); CHECK(t != NULL); t->oid = d->c.stories[k == 4 ? 0 : k == 5 ? 3 : d->c.nstories - 2]->oid; }   /* one no box uses, so nothing else is wrong */
+    gx_wb_init(&w); CHECK_EQ(gx_deck_save(d, &w), 0);
+    CHECK_EQ(gx_deck_load(w.p, w.len, &q), want);
+    if (q) gx_deck_free(q);
+    gx_wb_free(&w); gx_deck_free(d);
+  }
+}
+
 static void test_hostile(void) {
   gx_deck *d = gx_deck_new(); gx_wbuf w; gx_u32 i; unsigned seed = 5; const char *o = "A\n\tx\nB\n\ty\n";
   gx_deck_from_outline(d, o, (gx_u32)strlen(o)); gx_story_set_utf8(gx_deck_notes(d, &d->slides[0], 1), "n", 1);
@@ -224,6 +245,56 @@ static void test_history(void) {
   gx_hist_clear(&h); gx_deck_free(e); gx_deck_free(d);
 }
 
+/* every slide with its text and notes, in slide order */
+static void all_slides(const gx_deck *d, gx_wbuf *w) { gx_wb_init(w); CHECK_EQ(gx_slides_snap(d, 0, d->nslides, 0, w), 0); }
+static int slides_are(const gx_deck *d, const gx_wbuf *b) { gx_wbuf a; int r; all_slides(d, &a); r = a.len == b->len && !memcmp(a.p, b->p, (size_t)a.len); gx_wb_free(&a); return r; }
+static unsigned long rnd_ = 7; static gx_u32 rnd(gx_u32 n) { rnd_ = (rnd_ * 1103515245UL + 12345UL) & 0x7FFFFFFFUL; return (gx_u32)(rnd_ >> 8) % n; }
+/* Edits with a record of only the slides they change, now and then a whole-deck record: undoing them all and doing them
+ * all again passes through the same decks. */
+#define NREC 12
+static void test_slide_records(void) {
+  static gx_wbuf was[NREC + 1], rec[NREC]; gx_deck *d = gx_deck_new(), *e; int round, i, k;
+  for (i = 0; i < 5; i++) gx_deck_add_slide(d, d->layouts[i % 2].oid, d->nslides, NULL);
+  for (round = 0; round < T_STEPS_DECK / 150; round++) {
+    for (i = 0; i < NREC; i++) {
+      gx_u32 at = rnd(d->nslides), b = 0; gx_slide *s = &d->slides[at]; gx_story *st; gx_u8 v = 1;
+      all_slides(d, &was[i]); gx_wb_init(&rec[i]);
+      switch (rnd(9)) {
+        case 0: gx_slides_snap(d, at, 0, 1, &rec[i]); CHECK_EQ(gx_deck_add_slide(d, d->layouts[rnd(4)].oid, at, NULL), 0); break;
+        case 1: if (d->nslides > 1) { gx_slides_snap(d, at, 1, 0, &rec[i]); CHECK_EQ(gx_deck_delete_slide(d, at), 0); } break;
+        case 2: gx_slides_snap(d, at + 1, 0, 1, &rec[i]); CHECK_EQ(gx_deck_duplicate_slide(d, at, NULL), 0); break;
+        case 3: b = rnd(d->nslides); gx_slides_snap(d, at < b ? at : b, (at < b ? b - at : at - b) + 1, (at < b ? b - at : at - b) + 1, &rec[i]); CHECK_EQ(gx_deck_move_slide(d, at, b), 0); break;
+        case 4: gx_slides_snap(d, at, 1, 1, &rec[i]); CHECK_EQ(gx_deck_add_box(d, s, (gx_u8)(rnd(2) ? GB_TEXT : GB_ELLIPSE), 100, 100, 900, 900, NULL), 0); break;
+        case 5: if (s->nboxes) { gx_slides_snap(d, at, 1, 1, &rec[i]); CHECK_EQ(gx_deck_delete_box(d, s, rnd(s->nboxes)), 0); } break;
+        case 6: gx_slides_snap(d, at, 1, 1, &rec[i]); st = gx_deck_notes(d, s, 1); CHECK_EQ(gx_story_insert(st, 0, "say", 3), 0); gx_props_set(&s->p, SL_HIDDEN, &v, 1); s->tran.kind = GT_WIPE; break;
+        case 7: CHECK_EQ(gx_deck_save(d, &rec[i]), 0); gx_deck_theme(d, (int)rnd(GX_NTHEMES)); break;
+        default: gx_slides_snap(d, at, 1, 1, &rec[i]);
+          for (b = 0; b < s->nboxes; b++) if ((st = gx_deck_box_story(d, &s->boxes[b])) != NULL) { CHECK_EQ(gx_story_insert(st, 0, "ab\rc", 4), 0); gx_story_format(st, 1, 2, GP_FACE, &v, 1); }
+      }
+    }
+    all_slides(d, &was[NREC]);
+    for (k = 0; k < 2; k++) for (i = k ? 0 : NREC - 1; k ? i < NREC : i >= 0; i += k ? 1 : -1) {
+      gx_wbuf inv; gx_wb_init(&inv);
+      if (!rec[i].len) continue;
+      if (GX_IS_SLIDES(rec[i].p)) CHECK_EQ(gx_slides_swap(d, rec[i].p, rec[i].len, &inv), 0);
+      else {
+        CHECK_EQ(gx_deck_save(d, &inv), 0); CHECK_EQ(gx_deck_load(rec[i].p, rec[i].len, &e), 0);
+        gx_common_oid_floor(&e->c, d->c.next_oid); gx_deck_free(d); d = e;
+      }
+      gx_wb_free(&rec[i]); rec[i] = inv;
+      CHECK(slides_are(d, &was[i + k]));
+    }
+    { gx_wbuf w; gx_wb_init(&w); CHECK_EQ(gx_deck_save(d, &w), 0); CHECK_EQ(gx_deck_load(w.p, w.len, &e), 0); gx_deck_free(e); gx_wb_free(&w); }    /* no story lost or twice */
+    { gx_u32 n = 0; for (i = 0; i < (int)d->nslides; i++) { gx_slide *s = &d->slides[i]; gx_u32 j; n += s->notes_oid != 0; for (j = 0; j < s->nboxes; j++) n += GX_BOX_HAS_STORY(s->boxes[j].kind); } for (i = 0; i < (int)d->masters[0].nboxes; i++) n += GX_BOX_HAS_STORY(d->masters[0].boxes[i].kind); CHECK_EQ(d->c.nstories, n); }
+    for (i = 0; i <= NREC; i++) gx_wb_free(&was[i]);
+    for (i = 0; i < NREC; i++) gx_wb_free(&rec[i]);
+    while (d->nslides > 8) gx_deck_delete_slide(d, 0);
+  }
+  { gx_wbuf w, inv, w0; all_slides(d, &w0); gx_wb_init(&w); gx_wb_init(&inv);          /* the change never happened: refused, nothing touched */
+    gx_slides_snap(d, 0, 0, 1, &w); CHECK_EQ(gx_slides_swap(d, w.p, w.len, &inv), GX_E_FORMAT); CHECK(slides_are(d, &w0)); gx_wb_free(&w0); gx_wb_free(&w); gx_wb_free(&inv); }
+  gx_deck_free(d);
+}
+
 static void test_objects(void) {
   gx_deck *d = gx_deck_new(), *c, *e = NULL; gx_box *b = NULL; gx_story *st; gx_eff ef; gx_wbuf w; gx_u32 idx = 9; int red;
   CHECK_EQ(gx_deck_add_slide(d, d->layouts[1].oid, 0, NULL), 0);
@@ -362,4 +433,4 @@ static void test_set_layout(void) {      /* 0.8.1: the Layout drop-down changes 
   CHECK(gx_deck_set_layout(d, 1, 999999u) != 0); CHECK(gx_deck_set_layout(d, 9, d->layouts[0].oid) != 0);
   gx_deck_free(d);
 }
-int main(void) { RUN(test_set_layout); RUN(test_073); RUN(test_line_geometry); RUN(test_072); RUN(test_dtable); RUN(test_layouts_reset_align_size); RUN(test_master_view); RUN(test_themes); RUN(test_text_extras); RUN(test_tabs); RUN(test_objects); RUN(test_history); RUN(test_tables_master_layouts); RUN(test_duplicate); RUN(test_build); RUN(test_title_style); RUN(test_roundtrip); RUN(test_outline); RUN(test_hostile); DONE(); }
+int main(void) { RUN(test_set_layout); RUN(test_073); RUN(test_line_geometry); RUN(test_072); RUN(test_dtable); RUN(test_layouts_reset_align_size); RUN(test_master_view); RUN(test_themes); RUN(test_text_extras); RUN(test_tabs); RUN(test_objects); RUN(test_history); RUN(test_slide_records); RUN(test_tables_master_layouts); RUN(test_duplicate); RUN(test_build); RUN(test_title_style); RUN(test_roundtrip); RUN(test_outline); RUN(test_repeated_ids); RUN(test_hostile); DONE(); }
