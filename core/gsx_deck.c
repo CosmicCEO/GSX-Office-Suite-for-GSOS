@@ -165,7 +165,17 @@ int gx_deck_delete_box(gx_deck *d, gx_slide *s, gx_u32 i) {
   gx_props_free(&s->boxes[i].p);
   memmove(&s->boxes[i], &s->boxes[i + 1], (s->nboxes - i - 1) * sizeof(gx_box)); s->nboxes--; return GX_OK;
 }
-gx_story *gx_deck_box_story(const gx_deck *d, const gx_box *b) { return GX_BOX_HAS_STORY(b->kind) && b->ref ? gx_common_find_story(&d->c, b->ref) : NULL; }
+gx_story *gx_deck_box_story(const gx_deck *d, const gx_box *b) {
+  static gx_u32 hint[8], last;          /* where stories were found: looked at first, then the one after the last */
+  gx_u32 *h = &hint[(int)b->ref & 7], i, k, n = d->c.nstories;
+  if (!GX_BOX_HAS_STORY(b->kind) || !b->ref) return NULL;
+  if (*h < n && d->c.stories[*h]->oid == b->ref) return d->c.stories[*h];
+  for (i = last + 1, k = n; k; k--, i++) {
+    if (i >= n) i = 0;
+    if (d->c.stories[i]->oid == b->ref) { *h = last = i; return d->c.stories[i]; }
+  }
+  return NULL;
+}
 int gx_deck_master_box(gx_deck *d, gx_u8 role, const char *u) {
   gx_master *m = &d->masters[0]; gx_box *b = gx_deck_master_find(d, role); gx_slide tmp; int rc;
   memset(&tmp, 0, sizeof tmp); tmp.boxes = m->boxes; tmp.nboxes = m->nboxes;
