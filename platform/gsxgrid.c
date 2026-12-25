@@ -1338,7 +1338,7 @@ static void ShiftBy(gx_shift *op) {
   else if (op->columns) rc = gx_grid_shift_cells(grid, sheet, op->lo, (gx_u16)op->at, op->hi, (gx_u16)(op->at + (op->n < 0 ? -op->n : op->n) - 1), 0, op->n > 0);
   else rc = gx_grid_shift_cells(grid, sheet, op->at, (gx_u16)op->lo, op->at + (op->n < 0 ? -op->n : op->n) - 1, (gx_u16)op->hi, 1, op->n > 0);
   if (rc && rc != GX_E_NOMEM) { gx_wb_free(&w); SysBeep(); if (docWindow) ShowSelection(); return; }     /* refused: nothing changed */
-  if (bad) { gx_wb_free(&w); gx_hist_clear(&hist); SysBeep(); } else gx_hist_mark(&hist, &w, Place());
+  if (bad) { gx_wb_free(&w); gx_hist_clear(&hist); SysBeep(); } else gx_hist_add(&hist, &w, Place());
   if (rc) Edited(rc); else ShownMoved(op, spill);
 }
 static void Shift(int columns, long sign) {

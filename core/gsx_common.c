@@ -205,6 +205,10 @@ void gx_hist_mark(gx_hist *h, gx_wbuf *w, gx_u32 tag) {
   if (hist_same(h, 0, w)) { h->s[0][h->n[0] - 1].tag = tag; gx_wb_free(w); return; }
   hist_push(h, 0, w, tag);
 }
+void gx_hist_add(gx_hist *h, gx_wbuf *w, gx_u32 tag) {
+  while (h->n[1]) hist_drop(h, 1, h->n[1] - 1);
+  hist_push(h, 0, w, tag);
+}
 int gx_hist_step(gx_hist *h, int redo, gx_wbuf *cur, gx_u32 curtag, gx_u8 **p, gx_u32 *n, gx_u32 *tag) {
   gx_snap e;
   while (hist_same(h, redo, cur)) hist_drop(h, redo, h->n[redo] - 1);
