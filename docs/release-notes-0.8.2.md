@@ -62,9 +62,9 @@ Also: GSX-Write shows the first screen before layout is finished, and long opera
 
 ## Changes in behaviour
 
-- Grids opens with the formula results stored in the file instead of recalculating. **Risk (decision pending):**
-  0.8.1 keeps the "results are current" mark when it saves, so a file edited there in manual calculation mode can
-  show out-of-date results in 0.8.2 until recalculated. Files saved by 0.8.1 before this are recalculated once.
+- Grids opens with the formula results stored in the file instead of recalculating. A file saved by an earlier
+  release is recalculated once, so its first open is slow. Going back to an earlier release is not supported: a
+  file edited in 0.8.1 in manual calculation mode can show out-of-date results until recalculated.
 - Slides: adding or resetting a slide no longer restores bullets removed from other slides.
 - Grids: inserting or deleting in an empty area is an undo step.
 - Write: the scroll bar starts from an estimate and corrects itself.
