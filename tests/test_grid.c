@@ -493,6 +493,9 @@ static void test_reach(void) {
     CHECK_EQ(gx_grid_set_number(G, S(), a.r1, 0, 100), 0); CHECK_EQ(gx_grid_recalc_area(G, &a), 0);
     CHECK(numat("B1") == 149); same_as_full(); gx_grid_free(G);
   }
+  G = gx_grid_new(); sh = gx_grid_add_sheet(G, "Two"); IN("A1", "1");           /* a name on the other sheet, read before it is reached */
+  CHECK_EQ(gx_grid_set_formula(G, sh, 4, 0, "Sheet1!A1+1", NULL), 0); CHECK_EQ(gx_grid_define_name(G, "away", 1, 4, 0, 4, 0), 0); F("C1", "away*2");
+  gx_grid_recalc(G); a.sheet = 0; a.r1 = a.r2 = 0; a.c1 = a.c2 = 0; IN("A1", "5"); CHECK_EQ(gx_grid_recalc_area(G, &a), 0); CHECK(numat("C1") == 12); gx_grid_free(G);
   for (i = 0; i < T_STEPS_GRID / 40; i++) {
     rnd_doc(i & 1);
     for (k = 0; k < 8; k++) {
