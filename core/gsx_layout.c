@@ -436,6 +436,7 @@ static int update_range(const gx_common *c, const gx_wdoc *d, const gx_story *s,
                         gx_layout *l, gx_u32 eoff, gx_u32 added, long delta, gx_layout *paged, gx_u32 *lo, gx_u32 *hi) {
   gx_u32 np = s->npars, pf, pl, last, k, h, tl, ntail = 0, nmid, mpar, i, nl; long dpar, dy = 0, next_old = -1;
   gx_layout mid; gx_u32 *mpary, *mparline, yend = 0; int rc, has_tail, same;
+  gx_u32 look = delta ? 0 : added;          /* length unchanged: all of the range can look different, wherever its lines end */
   if (paged) { *lo = 1; *hi = 0; }
   if (!l->pary || !l->parline || l->npar == 0 || l->nlines == 0 || np == 0 || s->tlen == 0)
     return update_full(c, d, s, width, m, ctx, l);
@@ -473,7 +474,7 @@ static int update_range(const gx_common *c, const gx_wdoc *d, const gx_story *s,
     gx_line *q = paged->lines + h; const gx_line *a = l->lines + h, *b = mid.lines;
     for (i = 0; i < nmid; i++, q++, a++, b++) {
       gx_u32 expect = a->start > eoff ? (gx_u32)((long)a->start + delta) : a->start;
-      if ((b->start <= eoff + 1 && eoff <= b->start + b->len + 1) || b->start != expect || b->len != a->len || b->x != a->x || b->width != a->width) {
+      if ((b->start <= eoff + look + 1 && eoff <= b->start + b->len + 1) || b->start != expect || b->len != a->len || b->x != a->x || b->width != a->width) {
         if (*lo > *hi) *lo = h + i;
         *hi = h + i + 1;
       }
@@ -508,6 +509,6 @@ int gx_layout_update(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx
   return update_range(c, d, s, width, m, ctx, l, eoff, delta > 0 ? (gx_u32)delta : 0, delta, paged, lo, hi);
 }
 int gx_layout_splice(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx_u16 width, gx_measure_fn m, void *ctx,
-                     gx_layout *l, gx_u32 eoff, gx_u32 added, long delta) {
-  return update_range(c, d, s, width, m, ctx, l, eoff, added, delta, NULL, NULL, NULL);
+                     gx_layout *l, gx_u32 eoff, gx_u32 added, long delta, gx_layout *paged, gx_u32 *lo, gx_u32 *hi) {
+  return update_range(c, d, s, width, m, ctx, l, eoff, added, delta, paged, lo, hi);
 }

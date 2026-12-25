@@ -283,9 +283,10 @@ int  gx_layout_doc(const gx_wdoc *d, gx_measure_fn m, void *ctx, gx_layout *out)
  * paginates again. */
 int  gx_layout_update(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx_u16 width, gx_measure_fn m, void *ctx,
                       gx_layout *l, gx_u32 eoff, long delta, gx_layout *paged, gx_u32 *lo, gx_u32 *hi);
-/* The same after any change, such as an undo: eoff to eoff+added is what differs now, delta the change in length. */
+/* The same after any change, such as an undo or a new font: eoff to eoff+added is what differs now, delta the change in
+ * length. paged, lo and hi as above; with paged NULL the other two are not used. */
 int  gx_layout_splice(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx_u16 width, gx_measure_fn m, void *ctx,
-                      gx_layout *l, gx_u32 eoff, gx_u32 added, long delta);
+                      gx_layout *l, gx_u32 eoff, gx_u32 added, long delta, gx_layout *paged, gx_u32 *lo, gx_u32 *hi);
 /* ---------- sections and pages ---------- */
 /* Section 0 is d->sect; each later one is a GP_SECT property on the body paragraph that starts it (on a new page). */
 gx_u32 gx_sect_count(const gx_wdoc *d);

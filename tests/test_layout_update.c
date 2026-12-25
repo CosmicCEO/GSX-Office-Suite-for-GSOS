@@ -113,7 +113,7 @@ static void run_undo(unsigned seed, int steps) {
     for (k = 0; k < 3; k++) {                       /* undo, redo, undo */
       was = b->tlen;
       CHECK_EQ(k == 1 ? gx_story_redo(b) : gx_story_undo(b), 0);
-      CHECK_EQ(gx_layout_splice(&d->c, d, b, 1600, meas, NULL, &cur, b->chg_head, b->tlen - b->chg_head - b->chg_tail, (long)b->tlen - (long)was), 0);
+      CHECK_EQ(gx_layout_splice(&d->c, d, b, 1600, meas, NULL, &cur, b->chg_head, b->tlen - b->chg_head - b->chg_tail, (long)b->tlen - (long)was, NULL, NULL, NULL), 0);
       CHECK_EQ(gx_layout_story(&d->c, d, b, 1600, 0, meas, NULL, &full), 0);
       if (!same(&cur, &full)) { CHECK(0); printf("  splice mismatch at step %d op %d k %d head %u tail %u\n", it, op, k, b->chg_head, b->chg_tail); }
       gx_layout_free(&full);
@@ -124,6 +124,49 @@ static void run_undo(unsigned seed, int steps) {
   gx_layout_free(&cur); gx_wdoc_free(d);
 }
 static void test_update_undo(void) { run_undo(31u, T_STEPS_WORD); }
+
+/* after a new look for a range, relaying only its paragraphs equals a full layout and pagination, sections and tables
+ * included; when no line moved, [lo, hi) holds every line that can read differently */
+static void run_look(int with_table, unsigned seed, int steps) {
+  gx_wdoc *d = gx_wdoc_new(); gx_story *b = d->body; gx_layout cur, full, paged, pfull; gx_pages pages; gx_u32 lo, hi; int it, patched = 0; gx_u32 i;
+  const char *txt = "The quick brown fox jumps over the lazy dog and keeps running far away from here\nSecond paragraph with some more words to wrap around the narrow width ok\nThird short\nFourth paragraph that is also fairly long so that it needs several lines of text\nFifth one\n";
+  gx_sect sx;
+  CHECK_EQ(gx_wdoc_from_text(d, txt, (gx_u32)strlen(txt)), 0);
+  CHECK_EQ(gx_sect_break(d, 100), 0); gx_sect_get(d, 1, &sx); sx.columns = 2; sx.pageh = 2400; CHECK_EQ(gx_sect_put(d, 1, &sx), 0);
+  d->sect.pageh = 2000; d->sect.present = 1;
+  if (with_table) CHECK(gx_wdoc_insert_table(d, 200, 2, 2) != NULL);
+  CHECK_EQ(gx_layout_story(&d->c, d, b, 0, 0, meas, NULL, &cur), 0);
+  CHECK_EQ(gx_paginate(d, &cur, 96, &paged, &pages), 0); gx_pages_free(&pages);
+  for (it = 0; it < steps; it++) {
+    gx_u32 off, len; gx_u8 v[2]; int op;
+    seed = seed * 1103515245u + 12345u; op = (int)((seed >> 16) % 6);
+    off = (seed >> 3) % b->tlen; len = 1 + (seed >> 9) % ((seed >> 5) % 5 ? 12 : 300); if (len > b->tlen - off) len = b->tlen - off;
+    v[0] = (gx_u8)((seed >> 11) % 3); v[1] = 0;
+    switch (op) {
+      case 0: gx_story_format(b, off, len, GP_FACE, v, 1); break;
+      case 1: gx_story_format(b, off, len, GP_COLOR, v, 1); break;
+      case 2: v[0] = (gx_u8)(72 + v[0] * 24); gx_story_format(b, off, len, GP_SIZE, v, 2); break;
+      case 3: len = 1; gx_story_par_prop(b, off, GP_ALIGN, v, 1); break;
+      case 4: len = 1; v[0] = (gx_u8)(v[0] * 90); gx_story_par_prop(b, off, GP_INDENT_L, v, 2); break;
+      default: len = 1; gx_story_par_prop(b, off, GP_SPACE_BEFORE, v, 2); break;
+    }
+    CHECK_EQ(gx_layout_splice(&d->c, d, b, 0, meas, NULL, &cur, off, len, 0, &paged, &lo, &hi), 0);
+    CHECK_EQ(gx_layout_story(&d->c, d, b, 0, 0, meas, NULL, &full), 0);
+    CHECK_EQ(gx_paginate(d, &full, 96, &pfull, &pages), 0); gx_pages_free(&pages);
+    if (lo > hi) { gx_layout_free(&paged); CHECK_EQ(gx_paginate(d, &cur, 96, &paged, &pages), 0); gx_pages_free(&pages); }
+    else {
+      patched++;
+      for (i = 0; i < cur.nlines; i++) if ((i < lo || i >= hi) && cur.lines[i].start < off + len && cur.lines[i].start + cur.lines[i].len > off) break;
+      CHECK_EQ(i, cur.nlines);
+    }
+    if (!same(&cur, &full) || !same(&paged, &pfull)) { CHECK(0); printf("  look mismatch at step %d op %d off %u len %u\n", it, op, (unsigned)off, (unsigned)len); it = steps; }
+    CHECK(1);
+    gx_layout_free(&full); gx_layout_free(&pfull);
+  }
+  CHECK(patched > steps / 10);
+  gx_layout_free(&cur); gx_layout_free(&paged); gx_wdoc_free(d);
+}
+static void test_update_look(void) { run_look(0, 5u, T_STEPS_WORD / 3); run_look(1, 17u, T_STEPS_WORD / 3); }
 
 /* Host only: with this in the device build the whole suite hangs on the IIgs, even when the test is not called.
  * The cause is not known. The layout code it covers passes the device suite. */
@@ -146,4 +189,4 @@ int main(void) {
 #ifndef __ORCAC__
   RUN(test_update_drop_section);
 #endif
-  RUN(test_update_plain); RUN(test_update_table); RUN(test_update_breaks); RUN(test_update_undo); DONE(); }
+  RUN(test_update_plain); RUN(test_update_table); RUN(test_update_breaks); RUN(test_update_undo); RUN(test_update_look); DONE(); }

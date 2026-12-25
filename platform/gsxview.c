@@ -599,6 +599,7 @@ static void CaretOff(void);
 static int EnsureCaretVisible(void);
 static int Follow(void);
 static void RefreshAll(void);
+static void RefreshLook(gx_u32 lo, gx_u32 hi, int below);
 static void DrawLine(const gx_line *ln);
 
 /* ---- caret and editing (stage 1: caret, click, type, delete, arrows, undo) ------------------- */
@@ -847,7 +848,7 @@ static void RepaintLine(const gx_line *n, const Rect *vis) {
 static void RedrawAfterEdit(gx_u32 eoff, int delta) {
   dirty = 1;
   Rect vis, was; gx_u32 i; int full = 1, scrolled, big = !typing && (delta > 1 || delta < -1);
-  if (!cellStory) NoteEdit(eoff, delta);
+  if (!cellStory) NoteEdit(eoff, delta);              /* delta is 0 only for a new look in a cell, header or footer */
   StartDrawing(docWindow);
   if (cellStory) {                       /* cell text changed: relayout, repaint just the cell if nothing else moved */
     int same = 1; Rect b;
@@ -861,7 +862,7 @@ static void RedrawAfterEdit(gx_u32 eoff, int delta) {
       const gx_line *n = &lay.lines[i], *o = &oldLines[i];
       if (n->y != o->y || n->height != o->height || n->x != o->x || n->table_oid != o->table_oid) { same = 0; break; }
     }
-    scrolled = Follow();
+    scrolled = delta ? Follow() : 0;     /* a new look (delta 0) leaves the window where it is */
     StartDrawing(docWindow);
     if (same && !scrolled && cellTab && CellBox(cellTab, cellIdx, &b)) {
       Rect e; e.v1 = b.v1 + 1; e.h1 = b.h1 + 1; e.v2 = b.v2 - 1; e.h2 = b.h2 - 1;
@@ -872,7 +873,7 @@ static void RedrawAfterEdit(gx_u32 eoff, int delta) {
     if (oldLines) { free(oldLines); oldLines = NULL; oldN = 0; }
     return;
   }
-  if (delta != 0) LayoutAfterEdit(eoff, delta); else LayoutDocument();
+  LayoutAfterEdit(eoff, delta);
   if (caret > CaretMax()) caret = CaretMax();
   if (anchor > CaretMax()) anchor = CaretMax();
   GetPortRect(&was);
@@ -1071,7 +1072,7 @@ static void PasteFormatted(void) {
       if (gx_story_format(ES(), at, len, runProp[i], v, v ? vl : 0) == GX_OK) gx_story_undo_join(ES());
     }
   }
-  RefreshAll(); CaretOn();
+  RefreshLook(pastedAt, pastedAt + pastedLen, 0); CaretOn();
 }
 
 static void DoCut(void)   { DoCopy(); if (Editable()) DeleteSelection(); }
@@ -1111,7 +1112,7 @@ static void ApplyPending(gx_u32 at) {
   if (pendFace >= 0) { v[0] = (gx_u8)pendFace; if (gx_story_format(ES(), at, 1, GP_FACE, v, 1) == GX_OK) { gx_story_undo_join(ES()); any = 1; } }
   if (pendFont >= 0) { v[0] = (gx_u8)pendFont; if (gx_story_format(ES(), at, 1, GP_FONT, v, 1) == GX_OK) { gx_story_undo_join(ES()); any = 1; } }
   if (pendSize >= 0) { v[0] = (gx_u8)(pendSize * 8); v[1] = (gx_u8)((pendSize * 8) >> 8); if (gx_story_format(ES(), at, 1, GP_SIZE, v, 2) == GX_OK) { gx_story_undo_join(ES()); any = 1; } }
-  if (any) RefreshAll();
+  if (any) RefreshLook(at, at + 1, 0);
 }
 
 /* A repaint takes longer than a keystroke at 2.8 MHz and the event queue holds only about 20 events, so every
@@ -1231,7 +1232,7 @@ static void TypeKey(int c, unsigned mods) {
     if (doc->body->pars[pi].len == 1 && EffAt(doc->body, st)->list) {
       if (EffAt(doc->body, st)->level) { ListLevel(-1); return; }
       CaretOff();
-      if (gx_story_par_prop(doc->body, st, GP_LIST, NULL, 0) == GX_OK) RefreshAll();
+      if (gx_story_par_prop(doc->body, st, GP_LIST, NULL, 0) == GX_OK) RefreshLook(st, st, 1);
       return;
     }
   }
@@ -1259,7 +1260,7 @@ static void RefreshUndone(gx_u32 was) {
   } else if (haveGal && glay.nsect == 1 && gx_sect_count(doc) == 1) {
     notesH = -1;
     if (gx_layout_splice(&doc->c, doc, s, 0, Measure, NULL, &glay, s->chg_head,
-                         s->tlen - s->chg_head - s->chg_tail, (long)s->tlen - (long)was)) LayoutDocument();
+                         s->tlen - s->chg_head - s->chg_tail, (long)s->tlen - (long)was, NULL, NULL, NULL)) LayoutDocument();
     else FinishLayout();
   } else LayoutDocument();              /* sections set the width of everything below them */
   if (caret > CaretMax()) caret = CaretMax();
@@ -1762,6 +1763,32 @@ static void RefreshAll(void) {            /* after a change that alters how text
   DrawContents();
 }
 
+/* After a new look for [lo, hi) of the story being edited, its length the same: lay out and draw only what that touches.
+ * below: what follows can read differently as well (list numbers). */
+static void RefreshLook(gx_u32 lo, gx_u32 hi, int below) {
+  gx_u32 i; Rect vis; int from, single;
+  if (cellStory) { SnapLayout(); RedrawAfterEdit(lo, 0); return; }
+  dirty = 1;
+  InvalFace(); StartDrawing(docWindow); SnapLayout();
+  dirtyLo = 1; dirtyHi = 0;
+  if (!haveGal || gx_layout_splice(&doc->c, doc, doc->body, 0, Measure, NULL, &glay, lo, hi - lo, 0,
+                                   haveLay && doc->body->nmarks == notesMarks ? &lay : NULL, &dirtyLo, &dirtyHi) != 0) { snapWanted = 0; RefreshAll(); return; }
+  if (dirtyLo > dirtyHi) FinishLayout();
+  snapWanted = 0;
+  StartDrawing(docWindow);
+  single = doc->sect.columns <= 1 && gx_sect_count(doc) == 1;
+  if (single && !below && dirtyLo <= dirtyHi) {        /* no line moved: draw these; the caret or selection is on them */
+    GetPortRect(&vis);
+    for (i = dirtyLo; i < dirtyHi; i++) RepaintLine(&lay.lines[i], &vis);
+    caretShown = 0; DrawRuler(); InvertCaret();
+  } else {
+    if (dirtyLo > dirtyHi) from = ChangedFrom(lo);
+    else from = single && dirtyLo < lay.nlines ? (int)(lay.lines[dirtyLo].y / 8) + topPad : 0;
+    DrawFrom(from);
+  }
+  if (oldLines) { free(oldLines); oldLines = NULL; oldN = 0; }
+}
+
 static int Other(int bit) { return bit == GF_SUPER ? GF_SUB : bit == GF_SUB ? GF_SUPER : 0; }
 static void DoFace(int bit) {             /* toggle a face bit on the selection, or for the next typed character */
   gx_u32 lo = SelLo(), hi = SelHi(); gx_u8 f, nf;
@@ -1773,7 +1800,7 @@ static void DoFace(int bit) {             /* toggle a face bit on the selection,
   }
   f = EffAt(ES(), lo)->face;
   nf = (f & bit) ? (gx_u8)(f & ~bit) : (gx_u8)((f & ~Other(bit)) | bit);
-  if (SelFormat(GP_FACE, &nf, 1) == GX_OK) RefreshAll();
+  if (SelFormat(GP_FACE, &nf, 1) == GX_OK) RefreshLook(lo, hi, 0);
 }
 
 /* Font by family: names go into the document's font table. Entry 0 is what unmarked text uses, so keep it Shaston. */
@@ -1785,7 +1812,7 @@ static void DoFont(int which) {
   if (idx < 0) return;
   if (lo == hi) { pendFont = idx; return; }
   v = (gx_u8)idx;
-  if (SelFormat(GP_FONT, &v, 1) == GX_OK) RefreshAll();
+  if (SelFormat(GP_FONT, &v, 1) == GX_OK) RefreshLook(lo, hi, 0);
 }
 
 static void DoSize(int pt) {
@@ -1793,7 +1820,7 @@ static void DoSize(int pt) {
   if (!Editable()) return;
   if (lo == hi) { pendSize = pt; return; }
   v[0] = (gx_u8)(pt * 8); v[1] = (gx_u8)((pt * 8) >> 8);
-  if (SelFormat(GP_SIZE, v, 2) == GX_OK) RefreshAll();
+  if (SelFormat(GP_SIZE, v, 2) == GX_OK) RefreshLook(lo, hi, 0);
 }
 
 static const int sizes[6] = { 9, 10, 12, 14, 18, 24 };
@@ -1811,7 +1838,7 @@ static void DoClearFormat(void) {         /* Plain: drop face, font and size */
   if (!Editable()) return;
   if (lo == hi) { pendFace = 0; pendFont = 0; pendSize = 12; return; }
   for (i = 0; i < 3; i++) if (SelFormat(ids[i], NULL, 0) == GX_OK && i) gx_story_undo_join(ES());
-  RefreshAll();
+  RefreshLook(lo, hi, 0);
 }
 
 /* Apply a property (or, with style >= 0, a paragraph style) to every paragraph the selection touches. */
@@ -1826,7 +1853,7 @@ static void ForPars(gx_u8 id, const void *val, gx_u32 n, int style) {
     done1 = 1;
     off = st + story->pars[pi].len;
   } while (off < hi && off < story->tlen);
-  RefreshAll();
+  RefreshLook(lo, hi, style >= 0 || id == GP_LIST);
 }
 static void DoAlign(int al) { gx_u8 v = (gx_u8)al; ForPars(GP_ALIGN, &v, 1, -1); }
 static void ParWord(gx_u8 id, int value) {
@@ -1834,7 +1861,7 @@ static void ParWord(gx_u8 id, int value) {
   ForPars(id, v, 2, -1);
 }
 static void ListLevel(int dir) {
-  if (gx_story_list_level(&doc->c, ES(), SelLo(), SelHi(), dir)) RefreshAll(); else SysBeep();
+  if (gx_story_list_level(&doc->c, ES(), SelLo(), SelHi(), dir)) RefreshLook(SelLo(), SelHi(), 1); else SysBeep();
   CaretOn();
 }
 static void DoIndent(int dir) {           /* half an inch, in eighth-points */
@@ -1859,7 +1886,7 @@ static void DoStyle(const char *name) {
   for (i = 0; i < doc->c.nstyles; i++) if (!strcmp(doc->c.styles[i].name, name)) break;
   if (i == doc->c.nstyles) { SysBeep(); return; }          /* this document has no such style */
   if (doc->c.styles[i].kind == GS_PARA) ForPars(0, NULL, 0, (int)doc->c.styles[i].id);
-  else if (lo < hi && gx_story_set_run_style(ES(), lo, hi - lo, doc->c.styles[i].id) == GX_OK) RefreshAll();
+  else if (lo < hi && gx_story_set_run_style(ES(), lo, hi - lo, doc->c.styles[i].id) == GX_OK) RefreshLook(lo, hi, 0);
   else SysBeep();
 }
 
@@ -1867,18 +1894,18 @@ static void DoStyle(const char *name) {
 static void DoColor(gx_u8 id, int rgb) {
   gx_u32 lo = SelLo(), hi = SelHi(); gx_u8 v; int idx;
   if (!Editable() || lo == hi) { SysBeep(); return; }           /* select the text first */
-  if (rgb < 0) { if (SelFormat(id, NULL, 0) == GX_OK) RefreshAll(); return; }
+  if (rgb < 0) { if (SelFormat(id, NULL, 0) == GX_OK) RefreshLook(lo, hi, 0); return; }
   idx = gx_common_add_color(&doc->c, (gx_u16)rgb);
   if (idx < 0) { SysBeep(); return; }
   v = (gx_u8)idx;
-  if (SelFormat(id, &v, 1) == GX_OK) RefreshAll();
+  if (SelFormat(id, &v, 1) == GX_OK) RefreshLook(lo, hi, 0);
 }
 
 static void DoList(int kind) {            /* toggle bullets or numbering on the selected paragraphs */
   gx_eff e;
   if (!Editable() || cellStory) return;
   gx_eff_par(&doc->c, ES(), SelLo(), &e);
-  if (gx_story_set_list(&doc->c, ES(), SelLo(), SelHi(), e.list == kind ? GL_NONE : kind)) RefreshAll();
+  if (gx_story_set_list(&doc->c, ES(), SelLo(), SelHi(), e.list == kind ? GL_NONE : kind)) RefreshLook(SelLo(), SelHi(), 1);
 }
 
 static int askMax = FIND_MAX;
@@ -2010,15 +2037,14 @@ static void DoShade(int rgb) {                               /* the cell being e
       if (!(blk ? r >= blkR0 && r <= blkR1 && c >= blkC0 && c <= blkC1 : k == cellIdx)) continue;
       if (idx < 0) gx_props_del(&cellTab->cells[k].props, GP_SHADING); else gx_props_set(&cellTab->cells[k].props, GP_SHADING, &v, 1);
     }
-    dirty = 1;
-    RefreshAll();
+    dirty = 1; CaretOff(); StartDrawing(docWindow); DrawContents();      /* moves nothing: no layout */
   } else ForPars(GP_SHADING, idx < 0 ? NULL : &v, idx < 0 ? 0u : 1u, -1);
 }
 
 static void DoBorder(void) {
   gx_u8 b[3]; gx_u32 ps, pi;
   if (!Editable()) { SysBeep(); return; }
-  if (cellStory) { cellTab->flags ^= GX_TABLE_NOBORDER; RefreshAll(); return; }   /* in a table: its rules */
+  if (cellStory) { cellTab->flags ^= GX_TABLE_NOBORDER; dirty = 1; CaretOff(); StartDrawing(docWindow); DrawContents(); return; }   /* in a table: its rules */
   pi = gx_story_par_index(doc->body, SelLo(), &ps);
   b[0] = 15; b[1] = 1; b[2] = 0;                             /* all four sides, one pixel, black */
   if (gx_props_u8(&doc->body->pars[pi].props, GP_BORDER, 0)) ForPars(GP_BORDER, NULL, 0, -1);
@@ -2042,8 +2068,7 @@ static void PasteFormat(void) {
   gx_story_format(ES(), lo, n, GP_COLOR, &paint.color, paint.color == 255 ? 0u : 1u); gx_story_undo_join(ES());
   gx_story_format(ES(), lo, n, GP_BG, &paint.back, paint.back == 255 ? 0u : 1u); gx_story_undo_join(ES());
   al = paint.align;
-  if (!cellStory) ForPars(GP_ALIGN, &al, 1, -1);
-  RefreshAll();
+  if (cellStory) RefreshLook(lo, lo + n, 0); else ForPars(GP_ALIGN, &al, 1, -1);
 }
 
 static void DoPageBreak(void) { gx_u8 b = 0x0C; if (Editable() && !cellStory) InsertBytes(&b, 1); else SysBeep(); }
@@ -2060,7 +2085,7 @@ static void DoWordCount(void) {
 static void DoCase(int mode) {
   gx_u32 lo = SelLo(), hi = SelHi();
   if (!Editable() || lo == hi) { SysBeep(); return; }
-  if (gx_story_change_case(ES(), lo, hi - lo, mode) == GX_OK) RefreshAll();
+  if (gx_story_change_case(ES(), lo, hi - lo, mode) == GX_OK) RefreshLook(lo, hi, 0);
 }
 
 /* ---- tables ------------------------------------------------------------------------------ */
@@ -2898,7 +2923,7 @@ static void CharStyleCommand(void) {
   k = Pick();
   if (k >= 0) {
     id = pickStyle[k] < 0 ? 0 : pickStyle[k];
-    if (gx_story_set_run_style(ES(), SelLo(), SelHi() - SelLo(), (gx_u8)id) == GX_OK) RefreshAll();
+    if (gx_story_set_run_style(ES(), SelLo(), SelHi() - SelLo(), (gx_u8)id) == GX_OK) RefreshLook(SelLo(), SelHi(), 0);
   }
   CaretOn();
 }
@@ -2912,7 +2937,7 @@ static void CreateStyle(void) {
   id = gx_style_capture(doc, ES(), off, (gx_u8)kind, name);
   if (id < 0) { Ask("That name is taken.", "OK", NULL); return; }
   if (kind == GS_PARA) ApplyStyle(id);
-  else if (SelLo() < SelHi() && gx_story_set_run_style(ES(), off, SelHi() - off, (gx_u8)id) == GX_OK) RefreshAll();
+  else if (SelLo() < SelHi() && gx_story_set_run_style(ES(), off, SelHi() - off, (gx_u8)id) == GX_OK) RefreshLook(off, SelHi(), 0);
   dirty = 1; CaretOn();
 }
 static void ModifyStyleId(int id) {
@@ -3006,12 +3031,12 @@ static void StyleInspector(void) {
     if (k == 5 || k == 6) {
       CaretOff();
       if (k == 5) { static const gx_u8 ids[8] = { GP_ALIGN, GP_INDENT_L, GP_INDENT_R, GP_INDENT_FIRST, GP_SPACE_BEFORE, GP_SPACE_AFTER, GP_LINE_SPACING, GP_TABS };
-        int i, done1 = 0; for (i = 0; i < 8; i++) if (gx_story_par_prop(ES(), off, ids[i], NULL, 0) == GX_OK) { if (done1) gx_story_undo_join(ES()); done1 = 1; } RefreshAll(); }
+        int i, done1 = 0; for (i = 0; i < 8; i++) if (gx_story_par_prop(ES(), off, ids[i], NULL, 0) == GX_OK) { if (done1) gx_story_undo_join(ES()); done1 = 1; } RefreshLook(off, off, 0); }
       else {
         gx_u32 lo = SelLo(), hi = SelHi(); int i;
         if (lo == hi) { gx_u32 s0; gx_u32 p = gx_story_par_index(ES(), lo, &s0); lo = s0; hi = s0 + ES()->pars[p].len; }
         for (i = 0; i < 5; i++) if (gx_story_format(ES(), lo, hi - lo, runProp[i], NULL, 0) == GX_OK && i) gx_story_undo_join(ES());
-        RefreshAll();
+        RefreshLook(lo, hi, 0);
       }
       continue;
     }
@@ -3032,7 +3057,7 @@ static void ClearAllFormatting(void) {
   if (lo == hi) { p = gx_story_par_index(ES(), lo, &st); lo = st; hi = st + ES()->pars[p].len; }
   pendFace = pendFont = pendSize = -1;
   CaretOff();
-  if (gx_story_clear_format(ES(), lo, hi - lo) == GX_OK) RefreshAll(); else SysBeep();
+  if (gx_story_clear_format(ES(), lo, hi - lo) == GX_OK) RefreshLook(lo, hi, 1); else SysBeep();
   CaretOn();
 }
 
@@ -3061,7 +3086,7 @@ static void Promote(int dir) {
   if (!Editable() || cellStory) { SysBeep(); return; }
   CaretOff();
   if (gx_story_promote(doc, ES(), SelLo(), dir) != GX_OK) { SysBeep(); CaretOn(); return; }
-  RefreshAll(); CaretOn();
+  RefreshLook(SelLo(), SelLo(), 1); CaretOn();
 }
 static void NextFootnote(void) {
   gx_u32 i, n, from;
@@ -3302,7 +3327,7 @@ static void DoIndentSpacing(void) {
       else if (i < 5 ? v[i] == (was[i] + 4) / 8 * 8 : v[i] == was[i]) continue;
       changed = ParValue(ids[i], v[i], changed);
     } }
-  if (changed) RefreshAll();
+  if (changed) RefreshLook(SelLo(), SelHi(), 0);
 }
 #define MAX_TABS 8
 static void DoTabs(void) {
@@ -3333,7 +3358,7 @@ static void DoListStyle(void) {
   PickClear("Multilevel List (Tab, Shift-Tab: level)");
   PickAdd("1.  a.  i.", -1); PickAdd("1.  1.1.  1.1.1.", -1); PickAdd("Bullets by level", -1); PickAdd("No list", -1);
   k = Pick();
-  if (k >= 0 && gx_story_set_list(&doc->c, ES(), SelLo(), SelHi(), k == 0 ? GL_NUMBER : k == 1 ? GL_OUTLINE : k == 2 ? GL_BULLET : GL_NONE)) RefreshAll();
+  if (k >= 0 && gx_story_set_list(&doc->c, ES(), SelLo(), SelHi(), k == 0 ? GL_NUMBER : k == 1 ? GL_OUTLINE : k == 2 ? GL_BULLET : GL_NONE)) RefreshLook(SelLo(), SelHi(), 1);
   CaretOn();
 }
 static void DoPageBorder(int kind) {
@@ -3389,7 +3414,7 @@ static int Submenu(int item) {
 /* None, Bullets, Numbering from the panel: set, not toggle */
 static void SetList(int kind) {
   if (!Editable() || cellStory) { SysBeep(); return; }
-  if (gx_story_set_list(&doc->c, ES(), SelLo(), SelHi(), kind)) RefreshAll();
+  if (gx_story_set_list(&doc->c, ES(), SelLo(), SelHi(), kind)) RefreshLook(SelLo(), SelHi(), 1);
 }
 
 static void HandleMenu(int item) {
