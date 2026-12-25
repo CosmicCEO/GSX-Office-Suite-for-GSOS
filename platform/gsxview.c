@@ -15,6 +15,7 @@
 
 #include <types.h>
 #include <quickdraw.h>
+#include <qdaux.h>
 #include <misctool.h>
 #include <event.h>
 #include <control.h>
@@ -74,6 +75,23 @@ static int notesH = -1; static int notesW = 0; static gx_u32 notesMarks = 0;   /
 /* The lines as they were before an edit, so that afterwards only what changed is repainted. */
 static gx_line *oldLines = NULL; static gx_u32 oldN = 0, oldPages = 0; static int snapWanted = 0;
 static int docH = 0;                   /* laid-out height in pixels */
+/* Layout in parts: opening and long changes lay out what the window shows, the idle loop the rest. While behind is set,
+ * glay can lack paragraphs at the end (glay.rest) and lay can lack lines that glay has. */
+static int behind = 0;
+static gx_u32 countDrawn = 0;          /* the page count last drawn, 0 if none was */
+static gx_u32 allPages = 0;            /* the page count when the whole layout was last done */
+static LongWord inputAt = 0;           /* when the last event other than idle came */
+static int redraw = 0;                 /* drawn without what needs the whole layout: the page count or the footnotes */
+static int guessed = 0;                /* docH was guessed */
+static int inDraw = 0, sizeDue = 0;    /* a window update must not set the scroll bars: do it when the layout is done */
+static gx_layout wasGal; static int haveWas = 0;   /* the layout before: row heights for the tables still to come */
+
+/* The watch, for what takes about a second or more. The event loops and dialogs bring the arrow back. */
+static int busy = 0;
+static void Busy(void) { if (!busy && QDAuxStatus()) { WaitCursor(); busy = 1; } }
+static void Ready(void) { if (busy) { InitCursor(); busy = 0; } }
+#define BUSY_CHARS 1000                /* layout and drawing of new text, or loading and saving, take that long */
+static int Large(void) { return doc && (doc->body->tlen > BUSY_CHARS || doc->c.nstories > 30); }
 static gx_u32 caret = 0;               /* caret offset in the body story */
 static gx_u32 anchor = 0;               /* other end of the selection; equal to caret when nothing is selected */
 static gx_pageundo pageUndo;                /* page setup steps, ordered against the body's edits */
@@ -137,6 +155,7 @@ static void LoadDocument(const char *path) {
     rewind(f);
     buf = (unsigned char *)malloc((size_t)size + 1); }
   if (!buf) { fclose(f); SetDocText("Out of memory.", 1); return; }
+  if (size > 2 * BUSY_CHARS) Busy();
   n = fread(buf, 1, (size_t)size, f);
   fclose(f);
   rc = gx_wdoc_load(buf, (gx_u32)n, &d);
@@ -178,7 +197,7 @@ static const gx_eff *EffAt(const gx_story *st, gx_u32 off) {
   gx_u32 ps = 0, rs = 0, pe, re;
   if (st == fcSt && off >= fcStart && off < fcEnd) return &fcEff;
   fcSt = st; fcW = NULL;
-  gx_eff_par(&doc->c, st, off, &fcEff); gx_eff_char(&doc->c, st, off, &fcEff);
+  gx_eff_char(&doc->c, st, off, &fcEff);
   if (st->npars == 0 || st->nruns == 0) { fcStart = off; fcEnd = off + 1; return &fcEff; }
   { gx_u32 pi = gx_story_par_index(st, off, &ps), ri = gx_story_run_index(st, off, &rs);
     pe = ps + st->pars[pi].len; re = rs + st->runs[ri].len; }
@@ -205,38 +224,152 @@ static void TakeOldLines(void) {
   oldLines = lay.lines; oldN = lay.nlines; lay.lines = NULL; snapWanted = 0;
 }
 
-/* Flow the lines into pages and tell the window the size. */
-static void FinishLayout(void) {
-  gx_layout nl; gx_pages np; gx_u32 i; int w = 0, h;
+/* shortcut: columns and sections are laid out whole; the lines of a page need not come from top to bottom there. */
+static int InParts(void) { return doc && !cellStory && doc->sect.columns <= 1 && gx_sect_count(doc) == 1; }
+
+/* Flow the lines into pages and tell the window the size. part: after an edit, only as far as LayWindow goes; all of a
+ * long document takes 0.4 s, which can wait until no key does. */
+static void FinishLayout(int part) {
+  gx_layout nl, g = glay; gx_pages np; gx_u32 i; int w = 0, h;
+  if (part && docWindow && !cellStory && doc->sect.columns <= 1 && glay.nsect == 1) {
+    Rect vis; const gx_line *ln = glay.lines; gx_u32 end;
+    GetPortRect(&vis); end = (gx_u32)(vis.v2 + (vis.v2 - vis.v1)) * 8UL;
+    for (i = 0; i < glay.nlines && ln->y <= end; i++) ln++;
+    if (i + 40 < glay.nlines) { g.nlines = i + 1; behind = 1; }
+  }
   SetTextFace(0);
   TakeOldLines();
   if (haveLay) { gx_layout_free(&lay); haveLay = 0; }
   gx_pages_free(&pages);
-  if (gx_paginate(doc, &glay, PAGE_GAP * 8, &nl, &np) != 0) return;
+  if (gx_paginate(doc, &g, PAGE_GAP * 8, &nl, &np) != 0) return;
   lay = nl; pages = np; haveLay = 1;
   for (i = 0; i < pages.n; i++) if ((int)(pages.p[i].w / 8) > w) w = (int)(pages.p[i].w / 8);
   w += 8;
-  if (notesH < 0 || notesW != DOCW || notesMarks != doc->body->nmarks) { notesH = Notes(0, 0); notesW = DOCW; notesMarks = doc->body->nmarks; }
-  h = (int)((pages.p[pages.n - 1].y + pages.p[pages.n - 1].h) / 8) + 4 + topPad + notesH;
-  if (h != docH || w != docW) { docH = h; docW = w; DataSize(); }
+  h = (int)((pages.p[pages.n - 1].y + pages.p[pages.n - 1].h) / 8) + 4 + topPad;
+  if (behind) {                            /* guess the height once, from the share of the text that is laid out */
+    if (!docH && lay.nlines) {
+      const gx_line *ln = &lay.lines[lay.nlines - 1]; long all = (long)h * (long)(doc->body->tlen / 16 + 1) / (long)((ln->start + ln->len) / 16 + 1);
+      if (all > h) h = all > 32000L ? 32000 : (int)all;
+      guessed = 1;
+    }
+    if (docH > h) h = docH;
+    if (docW > w) w = docW;
+    if (notesMarks != doc->body->nmarks) notesH = -1;
+  } else {
+    if (notesH < 0 || notesW != DOCW || notesMarks != doc->body->nmarks) { notesH = Notes(0, 0); notesW = DOCW; }
+    h += notesH; allPages = pages.n;
+  }
+  notesMarks = doc->body->nmarks;
+  if (h != docH || w != docW) { docH = h; docW = w; if (inDraw) sizeDue = 1; else DataSize(); }
 }
 
+static void DropWas(void) { if (haveWas) { gx_layout_free(&wasGal); haveWas = 0; } }
 static void DropLayout(void) {
   TakeOldLines();
   if (haveGal) { gx_layout_free(&glay); haveGal = 0; }
   if (haveLay) { gx_layout_free(&lay); haveLay = 0; }
   gx_pages_free(&pages);
+  DropWas(); behind = redraw = 0; countDrawn = allPages = 0;
 }
 
 /* Lay the whole document out. Must be called with the window as the port. */
 static void LayoutDocument(void) {
+  if (Large()) Busy();
   InvalFace();
   notesH = -1; dirtyLo = 1; dirtyHi = 0;
   DropLayout();
   if (!doc) return;
   if (gx_layout_story(&doc->c, doc, doc->body, 0, 0, Measure, NULL, &glay) != 0) return;
   haveGal = 1;
-  FinishLayout();
+  FinishLayout(0);
+}
+
+/* The last paragraph is laid out: the exact pages and height. */
+static void LayDone(void) {
+  Rect vis;
+  behind = 0; DropWas();
+  if (sizeDue) { sizeDue = 0; docH = -1; }
+  FinishLayout(0);
+  if (countDrawn && countDrawn != pages.n) redraw = 1;
+  GetPortRect(&vis);
+  if (guessed && vis.v1 > 0 && vis.v2 > docH) {          /* scrolled past the end: back, and only then does the bar take the size */
+    ScrollTo(vis.h1, docH > vis.v2 - vis.v1 ? docH - (vis.v2 - vis.v1) : 0); DataSize(); redraw = 1;
+  }
+  guessed = 0;
+}
+/* Where the text that has lines in l ends. */
+static gx_u32 LaidEnd(const gx_layout *l) { const gx_line *ln = l->lines + l->nlines; return l->nlines ? ln[-1].start + ln[-1].len : 0; }
+/* Is off in text that has no lines yet? */
+static int Unlaid(gx_u32 off) {
+  if (!behind || cellStory) return 0;
+  return !haveLay || (off >= LaidEnd(&lay) && (glay.rest || lay.nlines < glay.nlines));
+}
+static int LayMore(gx_u32 until, int (*stop)(void)) {
+  return gx_layout_more(&doc->c, doc, doc->body, 0, Measure, NULL, &glay, haveWas ? &wasGal : NULL, until, stop);
+}
+/* Go on with the layout until it reaches row v of the document and offset off. */
+static void LayTo(int v, gx_u32 off) {
+  int bot; const gx_line *ln;
+  while (behind) {
+    if (haveLay && lay.nlines) {
+      ln = lay.lines + lay.nlines; bot = (int)((ln[-1].y + ln[-1].height) / 8) + topPad;
+      if (bot >= v && !Unlaid(off)) return;
+    } else bot = 0;
+    if (haveLay && lay.nlines == glay.nlines) {
+      if (!glay.rest) { if (!inDraw) LayDone(); return; }
+      if (off >= LaidEnd(&glay)) Busy();
+      if (LayMore(glay.yend + (v > bot ? (gx_u32)(v - bot + 40) * 8UL : 1UL), NULL)) { LayoutDocument(); return; }
+      while (glay.rest && off >= LaidEnd(&glay)) if (LayMore(glay.yend + 800UL, NULL)) { LayoutDocument(); return; }
+    }
+    if (!glay.rest && !inDraw) LayDone(); else FinishLayout(0);
+    if (!haveLay) return;                    /* no memory */
+  }
+}
+/* All of it, for a command that uses more than the window shows. */
+static void LayRest(void) {
+  if (!behind || !docWindow) return;
+  Busy(); StartDrawing(docWindow);
+  if (LayMore((gx_u32)-1, NULL)) LayoutDocument(); else LayDone();
+}
+static LongWord sliceAt;
+static int SliceOver(void) { static EventRecord ev; return TickCount() - sliceAt >= 8 || EventAvail(0x002A, &ev); }   /* click, key, auto-key */
+/* No event waits: lay out some more. A table is done in one go.
+ * shortcut: a table of 50 rows holds up a key for about 3 s, once; stop between rows if that is noticed. */
+static void LayIdle(void) {
+  static EventRecord ev;
+  if (EventAvail(0x002A, &ev)) return;
+  StartDrawing(docWindow); sliceAt = TickCount();
+  if (behind && glay.rest) { if (LayMore((gx_u32)-1, SliceOver)) LayoutDocument(); }
+  else if (TickCount() - inputAt < 60) return;           /* between keys only the pages further on are missing */
+  else if (behind) LayDone();
+  else { if (sizeDue) DataSize(); sizeDue = redraw = 0; Repaint(); }
+}
+/* What the window shows and one window more, so that arrows and dragging find lines there. */
+static void LayWindow(void) {
+  Rect vis; int high; gx_u32 until;
+  GetPortRect(&vis); high = vis.v2 - vis.v1;
+  behind = 1; until = (gx_u32)(vis.v2 + high) * 8UL;
+  if (LayMore(until > glay.yend ? until : glay.yend + 1, NULL)) { LayoutDocument(); return; }
+  if (glay.rest) { FinishLayout(0); LayTo(vis.v2 + high, 0); } else LayDone();
+}
+/* Lay out a new document, or all of it in another size, the window first. */
+static void LayoutStart(void) {
+  if (!InParts()) { LayoutDocument(); return; }
+  if (Large()) Busy();
+  InvalFace(); notesH = -1; dirtyLo = 1; dirtyHi = 0; docH = 0;
+  DropLayout();
+  if (gx_layout_start(&doc->c, doc, doc->body, &glay) != 0) return;
+  haveGal = 1; LayWindow();
+}
+/* The text of the body changed from off on, too far or in too many places to patch the layout: the window first.
+ * No cell of a table changed. */
+static void LayoutFrom(gx_u32 off) {
+  gx_layout cut; const gx_story *b = doc->body;
+  if (!InParts() || !haveGal || glay.nsect != 1 || !b->tlen ||
+      gx_layout_cut(&doc->c, doc, b, &glay, gx_story_par_index(b, off < b->tlen ? off : b->tlen - 1, NULL), &cut) != 0) { LayoutDocument(); return; }
+  InvalFace(); dirtyLo = 1; dirtyHi = 0;
+  DropWas(); wasGal = glay; haveWas = 1; glay = cut;
+  LayWindow();
 }
 
 /* After inserting (delta > 0) or deleting (delta < 0) bytes at eoff: lay out only the paragraphs the edit touched. */
@@ -245,10 +378,9 @@ static void LayoutAfterEdit(gx_u32 eoff, int delta) {
   dirtyLo = 1; dirtyHi = 0;
   if (haveGal && doc && gx_layout_update(&doc->c, doc, doc->body, 0, Measure, NULL, &glay, eoff, (long)delta,
                                          haveLay && doc->body->nmarks == notesMarks ? &lay : NULL, &dirtyLo, &dirtyHi) == 0) {
-    if (dirtyLo > dirtyHi) FinishLayout();      /* lines moved: the pages are made again */
-  } else {
-    LayoutDocument();
-  }
+    if (dirtyLo > dirtyHi) FinishLayout(1);     /* lines moved: the pages are made again */
+  } else if (behind) LayoutFrom(eoff);
+  else LayoutDocument();
 }
 
 /* The text or look of the active cell changed: only its row can get another height. 1 if lines moved. */
@@ -256,7 +388,7 @@ static int LayoutAfterCell(void) {
   int r;
   InvalFace();
   r = haveGal ? gx_layout_row(&doc->c, doc, Measure, NULL, &glay, cellTab->oid, cellIdx / cellTab->cols) : -1;
-  if (r > 0) FinishLayout(); else if (r < 0) LayoutDocument();
+  if (r > 0) FinishLayout(0); else if (r < 0) LayoutDocument();
   return r != 0;
 }
 
@@ -325,7 +457,10 @@ static int EditBox(Rect *b) {          /* the table cell, header or footer being
 /* The text a field marker stands for. */
 static void FieldText(const gx_story *s, gx_u32 off, char *buf) {
   const gx_mark *m = &s->marks[gx_story_marker_index(s, off)];
-  if (m->len && m->data[0] == GFD_PAGES) gx_page_label((gx_u32)pages.n, fieldFmt, buf);
+  if (m->len && m->data[0] == GFD_PAGES) {
+    countDrawn = behind && allPages > pages.n ? allPages : pages.n;     /* LayDone puts it right if it is not */
+    gx_page_label(countDrawn, fieldFmt, buf);
+  }
   else gx_page_label(fieldPage, fieldFmt, buf);
 }
 
@@ -690,7 +825,7 @@ static int LineIn(const gx_layout *l, gx_u32 off) {     /* index of the text lin
   }
   return last;
 }
-static int FindLine(gx_u32 off) { int ox, oy; const gx_layout *l = Active(&ox, &oy); return l ? LineIn(l, off) : -1; }
+static int FindLine(gx_u32 off) { int ox, oy; const gx_layout *l; if (Unlaid(off)) LayTo(0, off); l = Active(&ox, &oy); return l ? LineIn(l, off) : -1; }
 
 static int XAt(const gx_line *ln, gx_u32 off, int ox) {
   int x = ln->x / 8 + ox, gaps = !cellStory && ln->justify; gx_u32 i, end = ln->start + ln->len; const gx_u8 *t = ES()->text;
@@ -710,7 +845,9 @@ static int XAt(const gx_line *ln, gx_u32 off, int ox) {
 static void LineRect(const gx_line *ln, int oy, Rect *r) { r->v1 = oy + (int)(ln->y / 8); r->v2 = r->v1 + (int)(ln->height / 8) + 1; }
 
 static int CaretRect(Rect *r, gx_u32 off) {
-  int ox, oy, li; const gx_layout *l = Active(&ox, &oy);
+  int ox, oy, li; const gx_layout *l;
+  if (Unlaid(off)) LayTo(0, off);
+  l = Active(&ox, &oy);
   if (!l || (li = LineIn(l, off)) < 0) return 0;
   LineRect(&l->lines[li], oy, r);
   r->h1 = XAt(&l->lines[li], off, ox); r->h2 = r->h1 + 1;
@@ -763,6 +900,7 @@ static void InvertCaret(void) {       /* inverts the caret, or the selection; th
   Rect r;
   if (!Editable()) return;
   if (anchor == caret) {
+    if (Unlaid(caret)) return;             /* it is below the window */
     if (CaretRect(&r, caret) && !(topPad && r.v1 < orgY + topPad)) { InvertRect(&r); caretShown = !caretShown; }
   } else {
     gx_u32 lo = anchor < caret ? anchor : caret, hi = anchor < caret ? caret : anchor, i;
@@ -798,7 +936,9 @@ static void CaretOn(void)  { if (docWindow && !caretShown) { StartDrawing(docWin
 
 static gx_u32 PointOffset(int x, int y) {   /* document coordinates -> offset in the body or the active cell */
   gx_u32 i; int li = -1, acc, ox, oy; gx_s32 lo8;
-  const gx_layout *l = Active(&ox, &oy); const gx_line *ln;
+  const gx_layout *l; const gx_line *ln;
+  if (behind && !cellStory) LayTo(y, 0);
+  l = Active(&ox, &oy);
   if (!l) return caret;
   lo8 = Lo8(y, oy);
   for (i = 0; i < l->nlines; i++) {
@@ -861,7 +1001,7 @@ static void NoteEdit(gx_u32 eoff, int delta) {
  * Everything above the edited paragraph that kept its place is already right. */
 static int ChangedFrom(gx_u32 eoff) {
   const gx_story *b = doc->body; gx_u32 i, ps = 0; int y, oy;
-  if (!oldLines || oldPages != pages.n || doc->sect.columns > 1 || gx_sect_count(doc) != 1 || !b->tlen || !b->npars) return 0;
+  if (!oldLines || (oldPages != pages.n && !behind) || doc->sect.columns > 1 || gx_sect_count(doc) != 1 || !b->tlen || !b->npars) return 0;
   gx_story_par_index(b, eoff < b->tlen ? eoff : b->tlen - 1, &ps);
   for (i = 0; i < lay.nlines && i < oldN; i++) {
     const gx_line *n = &lay.lines[i], *o = &oldLines[i];
@@ -1541,6 +1681,7 @@ static void DrawContents(void) {
   caretShown = 0; curFont = -1;
   orgX = r.h1; orgY = r.v1;
   if (!doc || !haveLay || docTextIsMessage) { DrawMessage(&r); return; }
+  if (behind) { inDraw = 1; LayTo(r.v2 + (r.v2 - r.v1), 0); inDraw = 0; if (!haveLay) return; }
   if (docWindow) Showing(&r);              /* in an update only part is visible: skip the lines above and below it */
   lo8 = Lo8(r.v1, topPad); hi8 = Hi8(r.v2, topPad);
   for (i = 0; i < pages.n; i++)
@@ -1553,7 +1694,8 @@ static void DrawContents(void) {
     SetField(ln->page);
     DrawLine(ln);
   }
-  if (lay.nlines && notesH) {                    /* notesH is 0 when there are no footnotes */
+  if (behind) { if (!lay.nlines || (gx_s32)lay.lines[lay.nlines - 1].y < hi8) redraw = 1; }          /* the end of the text shows: footnotes may follow */
+  else if (lay.nlines && notesH) {               /* notesH is 0 when there are no footnotes */
     const gx_line *last = &lay.lines[lay.nlines - 1]; int y = (int)((last->y + last->height) / 8) + topPad + 4;
     if (y <= r.v2) Notes(1, y);
   }
@@ -1582,6 +1724,7 @@ static void DrawFrom(int from) {
   high = vis.v2 - vis.v1; moved = orgY - vis.v1;
   r.h1 = 0; r.h2 = vis.h2 - vis.h1; r.v1 = from - vis.v1; r.v2 = high;
   if (r.v1 < 0) r.v1 = 0;
+  if (high - r.v1 > 60) Busy();               /* most of a window of text: up to 2 s */
   Park();
   if (r.v1 < high) InvalRect(&r);
   if (topPad) {                               /* a scroll took the ruler's pixels with it */
@@ -1618,7 +1761,7 @@ static void OpenDocWindow(void) {
     SetContentDraw((VoidProcPtr)UpdateContents, docWindow);
     orgX = orgY = 0;
     StartDrawing(docWindow);
-    LayoutDocument();
+    LayoutStart();
   }
 }
 
@@ -1796,6 +1939,13 @@ static void RefreshAll(void) {            /* after a change that alters how text
   DrawContents();
 }
 
+/* Where the text below the window starts. */
+static gx_u32 Below(void) {
+  Rect vis; gx_u32 i; const gx_line *ln = lay.lines; gx_s32 hi8;
+  GetPortRect(&vis); hi8 = Hi8(vis.v2, topPad);
+  for (i = 0; i < lay.nlines; i++, ln++) if ((gx_s32)ln->y > hi8) return ln->start;
+  return doc->body->tlen;
+}
 /* [lo, hi) of the body reads or looks different, and its length changed by delta: lay out and draw only what that touches.
  * below: what follows can read differently as well (list numbers). */
 static void Relook(gx_u32 lo, gx_u32 hi, long delta, int below) {
@@ -1803,9 +1953,16 @@ static void Relook(gx_u32 lo, gx_u32 hi, long delta, int below) {
   dirty = 1;
   InvalFace(); StartDrawing(docWindow); SnapLayout();
   dirtyLo = 1; dirtyHi = 0;
+  if (hi - lo > BUSY_CHARS) Busy();
+  if (haveGal && hi - lo > 2 * BUSY_CHARS && hi > Below() && InParts()) {      /* more than the window needs now */
+    LayoutFrom(lo); snapWanted = 0; StartDrawing(docWindow); DrawFrom(0); goto done;
+  }
   if (!haveGal || gx_layout_splice(&doc->c, doc, doc->body, 0, Measure, NULL, &glay, lo, hi - lo, delta,
-                                   haveLay && notesH >= 0 && doc->body->nmarks == notesMarks ? &lay : NULL, &dirtyLo, &dirtyHi) != 0) { snapWanted = 0; RefreshAll(); return; }
-  if (dirtyLo > dirtyHi) FinishLayout();
+                                   haveLay && (notesH >= 0 || behind) && doc->body->nmarks == notesMarks ? &lay : NULL, &dirtyLo, &dirtyHi) != 0) {
+    if (!behind) { snapWanted = 0; RefreshAll(); return; }
+    LayoutFrom(lo); snapWanted = 0; StartDrawing(docWindow); DrawFrom(0); goto done;
+  }
+  if (dirtyLo > dirtyHi) FinishLayout(1);
   snapWanted = 0;
   StartDrawing(docWindow);
   single = doc->sect.columns <= 1 && gx_sect_count(doc) == 1;
@@ -1818,6 +1975,7 @@ static void Relook(gx_u32 lo, gx_u32 hi, long delta, int below) {
     else from = single && dirtyLo < lay.nlines ? (int)(lay.lines[dirtyLo].y / 8) + topPad : 0;
     DrawFrom(from);
   }
+done:
   if (oldLines) { free(oldLines); oldLines = NULL; oldN = 0; }
 }
 /* After a new look for [lo, hi) of the story being edited, its length the same. */
@@ -1968,7 +2126,7 @@ static void Rezoom(int percent) {
   ScrollTo(0, 0);
   DataSize();
   CaretOff(); InvalFace(); StartDrawing(docWindow);
-  LayoutDocument();
+  LayoutStart();
   StartDrawing(docWindow); DrawContents();
 }
 
@@ -2041,7 +2199,7 @@ static void InsertSymbol(void) {
   SetContentDraw((VoidProcPtr)SymContents, win);
   StartDrawing(win); SymContents();
   while (result == -1) {
-    int ev = TaskMaster(0x076E, &lastEvent);
+    int ev; Ready(); ev = TaskMaster(0x076E, &lastEvent);
     if (FrontWindow() != win) SelectWindow(win);
     if (ev == wInGoAway) result = 0;
     else if (ev == wInSpecial || ev == wInMenuBar) HiliteMenu(0, (int)(lastEvent.wmTaskData >> 16));
@@ -2362,13 +2520,14 @@ static void TableCommand(int item) {
 
 static int WriteTo(const char *path) {
   gx_wbuf w; int saved; gx_meta m;
+  if (Large()) Busy();
   RecalcTable(cellTab);
   gx_meta_get(&doc->c, &m);                     /* dates are kept once the document has properties */
   if (m.created) { m.modified = (gx_u32)time(NULL); gx_meta_put(&doc->c, &m); }
   gx_wb_init(&w);
-  if (gx_wdoc_save(doc, &w) != 0 || w.err) { gx_wb_free(&w); return 0; }
+  if (gx_wdoc_save(doc, &w) != 0 || w.err) { gx_wb_free(&w); Ready(); return 0; }
   saved = sf_write(path, w.p, w.len);
-  gx_wb_free(&w);
+  gx_wb_free(&w); Ready();                          /* an alert may follow */
   return saved;
 }
 
@@ -2379,7 +2538,7 @@ static int SaveAs(void) {
   char path[130]; int n;
   if (!Editable()) return 0;
   Park();
-  SFPutFile(100, 50, (Pointer)prompt, (Pointer)defname, 15, &reply);
+  Ready(); SFPutFile(100, 50, (Pointer)prompt, (Pointer)defname, 15, &reply);
   if (!reply.good) return 0;
   n = (unsigned char)reply.fullPathname[0];
   memcpy(path, reply.fullPathname + 1, (size_t)n);
@@ -2440,7 +2599,7 @@ static int Ask(const char *msg, const char *yes, const char *other) {
   SetContentDraw((VoidProcPtr)AskContents, askWin);
   StartDrawing(askWin); UseFont(0, 0); AskContents();
   while (result < 0) {
-    int ev = TaskMaster(0x076E, &lastEvent);
+    int ev; Ready(); ev = TaskMaster(0x076E, &lastEvent);
     if (FrontWindow() != askWin) SelectWindow(askWin);
     if (ev == wInGoAway) result = 0;
     else if (ev == wInSpecial || ev == wInMenuBar) HiliteMenu(0, (int)(lastEvent.wmTaskData >> 16));
@@ -2505,7 +2664,7 @@ static int AskText(const char *prompt, char *buf) {
   SetContentDraw((VoidProcPtr)TextContents, win);
   StartDrawing(win); UseFont(0, 0); TextContents();
   while (result < 0) {
-    int ev = TaskMaster(0x076E, &lastEvent);
+    int ev; Ready(); ev = TaskMaster(0x076E, &lastEvent);
     if (FrontWindow() != win) SelectWindow(win);
     if (ev == wInGoAway) result = 0;
     else if (ev == wInSpecial || ev == wInMenuBar) HiliteMenu(0, (int)(lastEvent.wmTaskData >> 16));
@@ -2546,6 +2705,7 @@ static void DoReplaceAll(void) {
   if (!Editable() || cellStory) return;
   if (!AskText("Replace every:", findText) || !findText[0] || !AskText("With:", replText)) return;
   SetCaret(0, 0);
+  if (Large()) Busy();
   if (gx_story_replace_all(doc->body, findText, (gx_u32)strlen(findText), replText, (gx_u32)strlen(replText), 0)) RefreshAll();
   else SysBeep();
 }
@@ -2582,7 +2742,7 @@ static int OpenWithDialog(void) {
   char path[130]; int n;
   if (!ConfirmClose()) return 0;
   Park();
-  SFGetFile(100, 50, (Pointer)prompt, NULL, NULL, &reply);
+  Ready(); SFGetFile(100, 50, (Pointer)prompt, NULL, NULL, &reply);
   if (!reply.good) return 0;
   n = (unsigned char)reply.fullPathname[0];
   memcpy(path, reply.fullPathname + 1, (size_t)n);
@@ -2603,6 +2763,7 @@ static void Repaint(void) { DrawFrom(0); }
 /* Open the header (or footer) of a page for typing, making it if there is none yet. */
 static void EditHF(gx_u32 page, int footer) {
   gx_sect s; gx_u32 oid; gx_story *st; int v; Rect b;
+  LayRest();
   if (!Editable() || page >= pages.n) return;
   if (cellStory) ExitCell();
   CaretOff();
@@ -2873,7 +3034,7 @@ static int Pick(void) {
   SetContentDraw((VoidProcPtr)PickContents, win);
   StartDrawing(win); PickContents();
   while (result < -1) {
-    int ev = TaskMaster(0x076E, &lastEvent), old = pickSel;
+    int ev, old = pickSel; Ready(); ev = TaskMaster(0x076E, &lastEvent);
     if (FrontWindow() != win) SelectWindow(win);
     if (ev == wInGoAway) result = -1;
     else if (ev == wInSpecial || ev == wInMenuBar) HiliteMenu(0, (int)(lastEvent.wmTaskData >> 16));
@@ -3106,6 +3267,7 @@ static void PageMove(int dir, int extend) {   /* one window height; lands in a t
   StartDrawing(docWindow); GetPortRect(&vis);
   high = vis.v2 - vis.v1 - topPad - LINE_H;
   y = c.v1 + dir * high + 2;
+  if (behind) LayTo(y, 0);
   if (!extend && y >= 0 && CellHit(c.h1, y, &t, &idx)) { EnterCell(t, idx, 0); Follow(); Repaint(); return; }
   SetCaret(y < 0 ? 0 : OffsetAtPoint(c.h1, y), extend);
 }
@@ -3306,7 +3468,7 @@ static void NewFromTemplate(void) {
   if (!ConfirmClose()) return;
   if (k < 3) { UseTemplate(gx_wdoc_template(k)); return; }
   Park();
-  SFGetFile(100, 50, (Pointer)prompt, NULL, NULL, &reply);
+  Ready(); SFGetFile(100, 50, (Pointer)prompt, NULL, NULL, &reply);
   if (!reply.good) return;
   n = (unsigned char)reply.fullPathname[0];
   memcpy(path, reply.fullPathname + 1, (size_t)n); path[n] = 0;
@@ -3453,11 +3615,19 @@ static void SetList(int kind) {
   if (gx_story_set_list(&doc->c, ES(), SelLo(), SelHi(), kind)) RefreshLook(SelLo(), SelHi(), 1);
 }
 
+/* Commands that work on a layout still being made: they leave the document, or go by RefreshLook, RedrawAfterEdit,
+ * SetCaret or Rezoom. */
+static int NearOnly(int item) {
+  return (item >= 251 && item <= 263) || item == 264 || item == 265 || (item >= 270 && item <= 277) || (item >= 280 && item <= 285) ||
+         (item >= 290 && item <= 297) || (item >= 300 && item <= 307) || (item >= 320 && item <= 326) || (item >= 340 && item <= 342) ||
+         (item >= 380 && item <= 384) || item == 628 || item == 629 || item == 700 || item == 710 || (item >= 720 && item <= 722);
+}
 static void HandleMenu(int item) {
   int menu = (int)(lastEvent.wmTaskData >> 16);   /* read now: the save dialog reuses lastEvent */
   /* with no document open the other commands would use a document that is not there, which hangs the machine */
   if (!docWindow && item != 263 && item != file_Open && item != file_OpenDlg && item != file_Quit && item != apple_About) { SysBeep(); HiliteMenu(0, menu); return; }
   item = Submenu(item);
+  if (behind && !NearOnly(item)) LayRest();
   if (item == 670 || item == 671) { TableSize(item == 671); HiliteMenu(0, menu); return; }
   if (item >= tab_Insert && item <= tab_AutoFit) { TableCommand(item); HiliteMenu(0, menu); return; }
   switch (item) {
@@ -3664,7 +3834,7 @@ int main(void) {
   OpenDocWindow();
   done = 0;
   do {
-    Park();
+    Park(); Ready();
     event = TaskMaster(0x076E, &lastEvent);
     pn_idle(event);
     if (topPad && docWindow && Editable()) {        /* a scroll moves only the pixels: redraw the ruler */
@@ -3682,12 +3852,14 @@ int main(void) {
       case keyDownEvt:
       case autoKeyEvt:  TypeKey((int)(lastEvent.message & 0xFF), lastEvent.modifiers); break;
       default:
+        if (docWindow && (behind || redraw || sizeDue)) LayIdle();
         if (docWindow && Editable() && anchor == caret && !blk) {   /* blink the caret about twice a second */
           LongWord now = TickCount();
           if (now - lastBlink >= 30) { lastBlink = now; if (caretShown) CaretOff(); else CaretOn(); }
         }
         break;
     }
+    if (event) inputAt = TickCount();
   } while (!done);
   CloseDocWindow();
   FreeDocument();

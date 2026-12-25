@@ -6,7 +6,7 @@ static gx_u16 meas(void *ctx, gx_u8 font, gx_u16 size8, gx_u8 face, gx_u8 ch) { 
 
 static int same(const gx_layout *a, const gx_layout *b) {
   gx_u32 i;
-  if (a->nlines != b->nlines || a->npar != b->npar) return 0;
+  if (a->nlines != b->nlines || a->npar != b->npar || a->rest != b->rest) return 0;
   for (i = 0; i < a->nlines; i++) {
     const gx_line *x = &a->lines[i], *y = &b->lines[i];
     if (x->start != y->start || x->len != y->len || x->par != y->par || x->x != y->x || x->width != y->width || x->height != y->height
@@ -22,7 +22,7 @@ static int in_table_par(const gx_story *s, gx_u32 off) {
   gx_u32 st, i = gx_story_par_index(s, off, &st);
   return s->pars[i].len == 2 && s->text[st] == GM_OBJECT;
 }
-static void run(int with_table, unsigned seed, int steps) {
+static void run(int with_table, gx_u32 seed, int steps) {
   int breaks = with_table > 1;
   gx_wdoc *d = gx_wdoc_new(); gx_story *b = d->body; gx_layout cur, full, paged, pfull; gx_pages pages; gx_u32 lo, hi, patched = 0; int it, rc;
   const char *txt = "The quick brown fox jumps over the lazy dog and keeps running far away from here\nSecond paragraph with some more words to wrap around the narrow width ok\nThird short\nFourth paragraph that is also fairly long so that it needs several lines of text\n";
@@ -47,7 +47,7 @@ static void run(int with_table, unsigned seed, int steps) {
       rc = gx_story_delete(b, off - n, n); off = off - n; delta = -(long)n;
     } else {
       gx_u8 buf[16]; gx_u32 n = 1 + (seed >> 20) % 12, k;           /* insert up to 12 bytes, some of them Returns */
-      unsigned sd = seed;
+      gx_u32 sd = seed;
       for (k = 0; k < n; k++) { sd = sd * 1103515245u + 12345u; buf[k] = ((sd >> 16) % 9 == 0) ? 0x0D : breaks && (sd >> 16) % 37 == 1 ? 0x0C : breaks && (sd >> 16) % 37 == 2 ? GM_COLBREAK : (gx_u8)('a' + (sd >> 12) % 26); }
       rc = gx_story_insert(b, off, buf, n); delta = (long)n;
     }
@@ -92,7 +92,7 @@ static void test_update_table(void) { run(1, 23u, T_STEPS_WORD); }
 static void test_update_breaks(void) { run(2, 7u, T_STEPS_WORD); }
 
 /* after undo and redo of any edit, relaying only the reported range equals a full layout */
-static void run_undo(unsigned seed, int steps) {
+static void run_undo(gx_u32 seed, int steps) {
   gx_wdoc *d = gx_wdoc_new(); gx_story *b = d->body; gx_layout cur, full, paged, pfull; gx_pages pages; gx_u32 lo, hi, i; int it, k, patched = 0; gx_u8 *was_text;
   const char *txt = "The quick brown fox jumps over the lazy dog and keeps running far away from here\nSecond paragraph with some more words to wrap around the narrow width ok\nThird short\nFourth paragraph that is also fairly long so that it needs several lines of text\n";
   CHECK_EQ(gx_wdoc_from_text(d, txt, (gx_u32)strlen(txt)), 0);
@@ -146,7 +146,7 @@ static void test_update_undo(void) { run_undo(31u, T_STEPS_WORD); }
 
 /* after a new look for a range, relaying only its paragraphs equals a full layout and pagination, sections and tables
  * included; when no line moved, [lo, hi) holds every line that can read differently */
-static void run_look(int with_table, unsigned seed, int steps) {
+static void run_look(int with_table, gx_u32 seed, int steps) {
   gx_wdoc *d = gx_wdoc_new(); gx_story *b = d->body; gx_layout cur, full, paged, pfull; gx_pages pages; gx_u32 lo, hi; int it, patched = 0; gx_u32 i;
   const char *txt = "The quick brown fox jumps over the lazy dog and keeps running far away from here\nSecond paragraph with some more words to wrap around the narrow width ok\nThird short\nFourth paragraph that is also fairly long so that it needs several lines of text\nFifth one\n";
   gx_sect sx;
@@ -209,6 +209,65 @@ static void test_update_drop_section(void) {       /* removing a section break c
   gx_layout_free(&cur); gx_layout_free(&full); gx_wdoc_free(d);
 }
 #endif
+/* A layout made in parts, with edits, new looks and undo between them, is at every step the front of a full layout. An
+ * edit it cannot take leaves it as it was, and it is started again. */
+static gx_u32 stops; static int stop_some(void) { stops = stops * 1103515245u + 12345u; return (stops >> 16) % 3 == 0; }
+static int front(const gx_layout *a, const gx_layout *b) {
+  gx_layout t = *b; gx_u32 y = a->rest ? a->npar < b->npar ? b->pary[a->npar] : 0 : b->yend;
+  if (a->npar + a->rest != b->npar) return 0;
+  t.npar = a->npar; t.rest = a->rest; t.nlines = a->rest ? b->parline[a->npar] : b->nlines;
+  return a->yend == y && same(a, &t);
+}
+static void run_parts(int with_table, gx_u32 seed, int steps) {
+  gx_wdoc *d = gx_wdoc_new(); gx_story *b = d->body; gx_layout cur, full, old, paged, pfull; gx_pages pages; int it, round, refused = 0, partial = 0, kept = 0; gx_u32 lo, hi;
+  const char *txt = "The quick brown fox jumps over the lazy dog and keeps running far away from here\nSecond paragraph with some more words to wrap around the narrow width ok\nThird short\n";
+  CHECK_EQ(gx_wdoc_from_text(d, txt, (gx_u32)strlen(txt)), 0);
+  for (it = 0; it < 30; it++) gx_story_insert(b, b->tlen - 1, it % 3 ? "\rSeveral words that fill a line or so of it" : "\rAnother", it % 3 ? 43 : 8);
+  if (with_table) { CHECK(gx_wdoc_insert_table(d, 200, 3, 2) != NULL); CHECK(gx_wdoc_insert_table(d, 700, 2, 2) != NULL); }
+  b->undo_on = 1; memset(&old, 0, sizeof old);
+  for (round = 0; round < steps; round++) {
+    CHECK_EQ(gx_layout_start(&d->c, d, b, &cur), 0);
+    for (it = 0; it < 14; it++) {
+      gx_u32 off, len, was = b->tlen; gx_u8 v; int op, rc = 0; long delta = 0; gx_u32 at = 0, added = 0;
+      seed = seed * 1103515245u + 12345u; op = (int)((seed >> 16) % 7); stops = seed;
+      CHECK_EQ(gx_layout_more(&d->c, d, b, 0, meas, NULL, &cur, old.nlines ? &old : NULL, cur.yend + (seed >> 4) % 900, seed & 1 ? stop_some : NULL), 0);
+      if (cur.rest) partial++;
+      CHECK_EQ(gx_layout_story(&d->c, d, b, 0, 0, meas, NULL, &full), 0); CHECK(front(&cur, &full)); gx_layout_free(&full);
+      if (!cur.nlines) continue;
+      CHECK_EQ(gx_paginate(d, &cur, 96, &paged, &pages), 0); gx_pages_free(&pages);
+      if (seed & 8) paged.nlines = 1 + (seed >> 7) % paged.nlines;     /* pages of the first lines only will do */
+      off = (seed >> 3) % b->tlen; len = 1 + (seed >> 9) % 40; v = (gx_u8)((seed >> 11) % 4);
+      if (off + len > b->tlen) len = b->tlen - off;
+      switch (op) {
+        case 0: rc = gx_story_insert(b, off, "\rnew", 1 + v); at = off; break;
+        case 1: if (b->tlen < 600) continue; rc = gx_story_delete(b, off, len); at = off; break;
+        case 2: case 3: rc = gx_story_format(b, off, len, GP_FACE, &v, 1); at = off; added = len; break;
+        case 4: case 5: rc = gx_story_undo(b); at = b->chg_head; added = b->tlen - b->chg_head - b->chg_tail; break;
+        default: rc = gx_story_redo(b); at = b->chg_head; added = b->tlen - b->chg_head - b->chg_tail; break;
+      }
+      if (!rc) {
+        delta = (long)b->tlen - (long)was; if (!op) added = (gx_u32)delta;
+        if (gx_layout_splice(&d->c, d, b, 0, meas, NULL, &cur, at, added, delta, &paged, &lo, &hi)) {
+          gx_layout_free(&old); old = cur; refused++;                /* start again from the paragraph that changed */
+          CHECK_EQ(gx_layout_cut(&d->c, d, b, &old, gx_story_par_index(b, at < b->tlen ? at : b->tlen - 1, NULL), &cur), 0);
+        } else if (lo <= hi) {
+          CHECK(hi <= paged.nlines); CHECK_EQ(gx_paginate(d, &cur, 96, &pfull, &pages), 0); gx_pages_free(&pages);
+          pfull.nlines = paged.nlines; pfull.npar = paged.npar = 0; CHECK(same(&paged, &pfull)); gx_layout_free(&pfull); kept++;
+        }
+      }
+      gx_layout_free(&paged);
+      CHECK_EQ(gx_layout_story(&d->c, d, b, 0, 0, meas, NULL, &full), 0); if (cur.nlines) CHECK(front(&cur, &full)); gx_layout_free(&full);
+    }
+    CHECK_EQ(gx_layout_more(&d->c, d, b, 0, meas, NULL, &cur, NULL, (gx_u32)-1, NULL), 0); CHECK_EQ(cur.rest, 0);
+    CHECK_EQ(gx_layout_story(&d->c, d, b, 0, 0, meas, NULL, &full), 0); CHECK(front(&cur, &full)); CHECK(same(&cur, &full));
+    gx_layout_free(&full); gx_layout_free(&old); old = cur;
+    seed += 77u;
+  }
+  CHECK(refused > steps / 4); CHECK(partial > steps * 3); CHECK(kept > steps * 3);
+  gx_layout_free(&old); gx_wdoc_free(d);
+}
+static void test_update_parts(void) { run_parts(0, 3u, T_STEPS_WORD / 75); run_parts(1, 9u, T_STEPS_WORD / 75); }
+
 /* Write looks for footnotes with memchr: it must see past 64 KB on the IIgs too. */
 static void test_find_far(void) {
   gx_u32 n = 70000ul; gx_u8 *t = (gx_u8 *)gx_alloc(n);
@@ -222,4 +281,4 @@ int main(void) {
 #ifndef __ORCAC__
   RUN(test_update_drop_section);
 #endif
-  RUN(test_update_plain); RUN(test_update_table); RUN(test_update_breaks); RUN(test_update_undo); RUN(test_update_look); RUN(test_find_far); DONE(); }
+  RUN(test_update_plain); RUN(test_update_table); RUN(test_update_breaks); RUN(test_update_undo); RUN(test_update_look); RUN(test_update_parts); RUN(test_find_far); DONE(); }

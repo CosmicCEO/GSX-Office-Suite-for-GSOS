@@ -22,6 +22,9 @@
 #define gx_layout_update ref_layout_update
 #define gx_layout_splice ref_layout_splice
 #define gx_layout_row ref_layout_row
+#define gx_layout_start ref_layout_start
+#define gx_layout_more ref_layout_more
+#define gx_layout_cut ref_layout_cut
 #define GX_LAYOUT_SLOW 1
 #ifndef REF_FILE
 #define REF_FILE "../core/gsx_layout.c"
@@ -44,6 +47,9 @@
 #undef gx_layout_update
 #undef gx_layout_splice
 #undef gx_layout_row
+#undef gx_layout_start
+#undef gx_layout_more
+#undef gx_layout_cut
 
 static unsigned long seed = 1;
 static unsigned rnd(unsigned n) { seed = (seed * 1103515245ul + 12345ul) & 0xFFFFFFFFul; return (unsigned)((seed >> 12) % n); }

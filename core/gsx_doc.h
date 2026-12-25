@@ -258,7 +258,7 @@ void gx_eff_par(const gx_common *c, const gx_story *s, gx_u32 off, gx_eff *e);  
 void gx_eff_char(const gx_common *c, const gx_story *s, gx_u32 off, gx_eff *e);  /* char attrs at off, on top of paragraph */
 
 typedef struct { gx_u32 start, len; gx_u32 par; gx_s16 x; gx_u16 width; gx_u16 height; gx_u32 y; gx_u32 page; gx_u8 justify, brk; gx_u32 table_oid; gx_u16 slack; gx_u16 row, rep; } gx_line;   /* brk: the line ends in a page (2) or column (1) break; a table has one line per row; rep: height of header rows repeated above it */
-typedef struct { gx_line *lines; gx_u32 nlines, cap; gx_u32 npages; gx_u32 *pary, *parline, npar, nsect; } gx_layout;   /* pary/parline: per paragraph, y at its start and index of its first line */
+typedef struct { gx_line *lines; gx_u32 nlines, cap; gx_u32 npages; gx_u32 *pary, *parline, npar, nsect, rest, yend; } gx_layout;   /* pary/parline: per paragraph, y at its start and index of its first line; rest: how many at the end of the story are not laid out yet; yend: y after the last one that is */
 void gx_layout_free(gx_layout *l);
 /* Lay out a story into width (eighth-points). line.y is relative to the top of the line's page content area.
  * page_h = 0 means a single unbounded page. Tables (d may be NULL if none) are laid out as one block line per table.
@@ -287,6 +287,15 @@ int  gx_layout_update(const gx_common *c, const gx_wdoc *d, const gx_story *s, g
  * length. paged, lo and hi as above; with paged NULL the other two are not used. */
 int  gx_layout_splice(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx_u16 width, gx_measure_fn m, void *ctx,
                       gx_layout *l, gx_u32 eoff, gx_u32 added, long delta, gx_layout *paged, gx_u32 *lo, gx_u32 *hi);
+/* A layout in parts. start makes a layout with no lines and every paragraph in rest. more lays out the next ones until
+ * yend reaches `until`, or stop() (may be NULL; asked after each paragraph) returns nonzero, or rest is 0. The parts add
+ * up to gx_layout_story's result. Row heights come from `was` (may be NULL), a layout made since any cell last changed.
+ * update and splice work on a layout with a rest; they return an error, and change nothing, when the edit reaches into it. */
+int  gx_layout_start(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx_layout *out);
+/* As start, with the first par paragraphs taken from `from`: a change further on in the text did not touch those. */
+int  gx_layout_cut(const gx_common *c, const gx_wdoc *d, const gx_story *s, const gx_layout *from, gx_u32 par, gx_layout *out);
+int  gx_layout_more(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx_u16 width, gx_measure_fn m, void *ctx,
+                    gx_layout *l, const gx_layout *was, gx_u32 until, int (*stop)(void));
 /* Both take the heights of table rows from l: when the text or look of a cell changed, and nothing else, call this first.
  * 1: the row has a new height and the lines after it moved; 0: l is as it was; -1: the row is not in l, lay out again. */
 int  gx_layout_row(const gx_common *c, const gx_wdoc *d, gx_measure_fn m, void *ctx, gx_layout *l, gx_u32 oid, gx_u32 row);
