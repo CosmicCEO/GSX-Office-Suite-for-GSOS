@@ -178,6 +178,57 @@ static gx_u16 adv(LCtx *L, const gx_eff *pe, const gx_ovr *o, gx_u8 ch, gx_u32 x
     return (gx_u16)(w > 0 ? w : 0); }
 }
 
+#ifndef GX_LAYOUT_SLOW                 /* tests/test_layout_same.c compiles a copy with only the loop for any character */
+#define GX_LAYOUT_SLOW 0
+#endif
+/* Widths of the looks met during one layout, so that plain text is not measured by a call for each character. An entry
+ * is the advance, plus W_BREAK for a byte a line can end after; W_ASK and up: a control byte, or not measured yet. */
+#define W_LOOKS 4                      /* PLAN: 300 widths measured in a layout; 1,377 with 2 looks, 300 with 8 */
+#define W_BREAK 0x4000u
+#define W_ASK 0x8000u
+typedef struct { gx_u16 size; gx_u8 font, face, caps, used; signed char spacing; } gx_look;
+static gx_u16 wide[W_LOOKS][256];
+static gx_look look[W_LOOKS]; static int lookNext = 0;
+static void forget_widths(void) { int i; for (i = 0; i < W_LOOKS; i++) look[i].used = 0; }      /* fonts and zoom may change between layouts */
+static gx_u16 *widths_of(const gx_eff *pe, const gx_ovr *o) {
+  gx_look k; int i;
+  k.size = o->has_size ? o->size : pe->size8; k.font = o->has_font ? o->font : pe->font; k.face = o->has_face ? o->face : pe->face;
+  k.caps = o->has_caps ? o->caps : pe->caps; k.spacing = o->has_spacing ? o->spacing : pe->spacing; k.used = 1;
+  for (i = 0; i < W_LOOKS; i++)
+    if (look[i].used && look[i].size == k.size && look[i].font == k.font && look[i].face == k.face && look[i].caps == k.caps && look[i].spacing == k.spacing) return wide[i];
+  i = lookNext; lookNext = (lookNext + 1) % W_LOOKS;
+  look[i] = k; memset(wide[i], 255, sizeof wide[i]);
+  return wide[i];
+}
+
+/* A line being filled: width so far, width without trailing spaces, both at the last place to break. */
+typedef struct { unsigned w, lw, wbrk, lwbrk, nbrk; int over; } gx_fit;
+/* Takes bytes of one look from t while they are plain text and fit in avail (under 32768); returns how many. nbrk: how
+ * many up to the last place to break, 0 if none. over: the next byte does not fit. A line takes its first byte always. */
+static unsigned take_plain(const gx_u8 *t, unsigned n, const gx_u16 *wt, unsigned avail, int first, gx_fit *f) {
+  unsigned x = f->w, left = n, cw, clean = n;      /* clean: bytes left after the last space; text since then widens lw */
+  f->nbrk = 0; f->over = 0;
+  for (; left; left--) {
+    cw = wt[*t++];
+    if (cw >= W_BREAK) {
+      if (cw >= W_ASK || x >= W_ASK) break;
+      cw -= W_BREAK;
+      if (t[-1] == ' ') { if (left != clean) f->lw = x; x += cw; }        /* spaces may pass the edge */
+      else {
+        if (x + cw > avail && !(first && left == n)) { f->over = 1; break; }
+        x += cw; f->lw = x;
+      }
+      clean = left - 1; f->nbrk = n - clean; f->wbrk = x; f->lwbrk = f->lw;
+      continue;
+    }
+    x += cw;
+    if (x > avail && !(first && left == n)) { x -= cw; f->over = 1; break; }
+  }
+  if (left != clean) f->lw = x;
+  f->w = x;
+  return n - left;
+}
+
 static gx_u32 story_height(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx_u16 width, gx_measure_fn m, void *ctx, int depth);
 /* the advance of the byte at k: a date field is as wide as its date */
 static gx_u16 adv_at(LCtx *L, const gx_eff *pe, const gx_ovr *o, gx_u32 k, gx_u32 xnow) {
@@ -205,6 +256,7 @@ static int table_rows(const gx_common *c, const gx_wdoc *d, const gx_table *t, g
   return GX_OK;
 }
 int gx_table_row_heights(const gx_common *c, const gx_wdoc *d, const gx_table *t, gx_measure_fn m, void *ctx, gx_u16 *rowh) {
+  forget_widths();
   return table_rows(c, d, t, m, ctx, rowh, 0);
 }
 
@@ -214,6 +266,7 @@ static int layout_range(const gx_common *c, const gx_wdoc *d, const gx_story *s,
                         gx_u32 p0, gx_u32 p1, gx_u32 y_start, gx_u32 *pary, gx_u32 *parline, gx_u32 *yend) {
   LCtx L; gx_u32 p, pos = 0, y = y_start, page = 0, mi, rc = GX_OK, first_on_page = (p0 == 0); gx_u32 r; int autow = 0;
   gx_u32 run = 0, rs = 0, r0, r1, end; const gx_par *par;      /* run and its start are carried from paragraph to paragraph */
+  if (!depth) forget_widths();
   L.c = c; L.d = d; L.s = s; L.m = m; L.ctx = ctx; L.depth = depth;
   /* only the runs and paragraphs in [p0, p1) are resolved: ovr[0] is run r0, pareff[0] paragraph p0 */
   for (par = s->pars, p = 0; p < p0; p++, par++) pos += par->len;
@@ -267,12 +320,36 @@ static int layout_range(const gx_common *c, const gx_wdoc *d, const gx_story *s,
       if (avail < 16) avail = 16;
       lend = pend;
       const gx_run *rp = s->runs + rr; const gx_ovr *ov = L.ovr + (rr - r0); gx_u32 rend = rrs + rp->len;   /* walk pointers: indexing is a 32-bit multiply per character */
+      gx_u16 *wt = NULL;                                          /* the widths of run rr */
       /* one pass: w is the width so far, lw without trailing spaces, maxsize the tallest; *brk are those at the last break point */
       for (k = lstart; k < pend; k++) {
-        gx_u8 ch = s->text[k]; gx_u16 cw, sz; int end;
-        while (k >= rend && rr + 1 < s->nruns) { rrs = rend; rr++; rp++; ov++; rend += rp->len; }
-        cw = ch == 0x09 && pe->tabn ? gx_tab_advance(c, s, k, org + w, m, ctx) : adv_at(&L, pe, ov, k, org + w);
+        gx_u8 ch; gx_u16 cw, sz; int end;
+        while (k >= rend && rr + 1 < s->nruns) { rrs = rend; rr++; rp++; ov++; rend += rp->len; wt = NULL; }
         sz = ov->has_size ? ov->size : pe->size8;
+        if (!GX_LAYOUT_SLOW && avail < 0x8000L && w < 0x8000UL) {
+          gx_fit f; gx_u32 room = pend - k; unsigned got;
+          if (rr + 1 < s->nruns && rend - k < room) room = rend - k;
+          if (!wt) wt = widths_of(pe, ov);
+          f.w = (unsigned)w; f.lw = (unsigned)lw;
+          got = take_plain(s->text + k, room > 0x7FFFUL ? 0x7FFFu : (unsigned)room, wt, (unsigned)avail, k == lstart, &f);
+          if (got) {
+            if (sz > maxsize) maxsize = sz;
+            if (f.nbrk) { lastbrk = k + f.nbrk; wbrk = f.wbrk; lwbrk = f.lwbrk; maxbrk = maxsize; }
+            w = f.w; lw = f.lw; k += got;
+          }
+          if (f.over) {
+            if (lastbrk > lstart) { lend = lastbrk; w = wbrk; lw = lwbrk; maxsize = maxbrk; } else lend = k;
+            break;
+          }
+          if (got == room) { k--; continue; }
+          ch = s->text[k];
+          if (ch >= 32 && wt[ch] >= W_ASK) {                 /* measure it, then go on */
+            cw = adv(&L, pe, ov, ch, 0);
+            if (cw < W_BREAK) { wt[ch] = ch == ' ' || ch == '-' ? cw + W_BREAK : cw; k--; continue; }
+          }
+        }
+        ch = s->text[k];
+        cw = ch == 0x09 && pe->tabn ? gx_tab_advance(c, s, k, org + w, m, ctx) : adv_at(&L, pe, ov, k, org + w);
         end = ch == GM_CR || ch == 0x0B || ch == GM_COLBREAK || ch == 0x0C;
         if (!end && (gx_s32)(w + cw) > avail && k > lstart && ch != ' ') {
           if (lastbrk > lstart) { lend = lastbrk; w = wbrk; lw = lwbrk; maxsize = maxbrk; } else lend = k;

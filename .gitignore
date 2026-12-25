@@ -8,6 +8,7 @@ __pycache__/
 tests/test_fuzz
 tests/test_f64
 tests/test_layout_update
+tests/test_layout_same
 bridge-rs/target/
 .DS_Store
 *.dSYM/
