@@ -1057,10 +1057,15 @@ static void Transition(gx_u32 from, gx_u32 to, const Rect *at, int kind, int dir
   Rect full = *at, strip, rest; int i, W, H, steps, pause; Handle in, out = NULL;
   W = full.h2 - full.h1; H = full.v2 - full.v1;
   if (!ms) ms = 500;
-  in = Render(to, &full);                              /* before anything changes on screen */
+  if (ahead && aheadOf == to) { in = ahead; ahead = NULL; }
+  else { DropAhead(); in = Render(to, &full); }        /* before anything changes on screen */
   if (kind == GT_PUSH || kind == GT_UNCOVER) out = Grab();
   ClipRect(&full);
   if ((kind == GT_CUT || kind == GT_FADE) && dir == 1) { SetSolidPenPat(0); PaintRect(&full); Wait((int)((long)ms * 30 / 1000)); }
+/* The next slide of the show, drawn while the one before it is up; NULL: none (there was no memory for aheadOf). */
+static Handle ahead = NULL; static gx_u32 aheadOf;
+static void DropAhead(void) { if (ahead) DisposeHandle(ahead); ahead = NULL; aheadOf = (gx_u32)-1; }
+
   if (kind == GT_NONE || kind == GT_CUT) steps = 0;                       /* straight to the last picture */
   else {
     steps = ms / 60; if (steps < 2) steps = 2; if (steps > 24) steps = 24; }
@@ -1185,6 +1190,7 @@ static void GoTo(gx_u32 to) {
   StartDrawing(showWindow);
   ShowRect(&at);
   t = &deck->slides[to].tran;
+  DropAhead();
   Transition(from, to, &at, t->kind, t->dir, t->duration_ms);
   cur = to;
   shownAt = GetTick();
@@ -1207,6 +1213,16 @@ static void ShowKey(int c) {
     case 0x1B: case 'q': case 'Q': EndShow(); break;
     default: break;
   }
+}
+
+/* Called when no key or click waits. Only with plenty of memory left: a picture is 32 KB, some transitions need another. */
+static void ShowAhead(void) {
+  gx_u32 to; Rect at;
+  if (!showWindow || !deck || (to = Step(cur, 1)) == cur || aheadOf == to || FreeMem() < 0x30000L) return;
+  DropAhead();
+  StartDrawing(showWindow);
+  ShowRect(&at);
+  ahead = Render(to, &at); aheadOf = to;
 }
 
 static int Ask(const char *msg, const char *yes, const char *other);
@@ -4204,7 +4220,7 @@ int main(void) {
       case keyDownEvt:
       case autoKeyEvt:  { int c = (int)(lastEvent.message & 0xFF);
                           if (showWindow) ShowKey(c); else if (editBox >= 0) EditKey(c, lastEvent.modifiers); else if (docWindow) ListKey(c, lastEvent.modifiers); } break;
-      default: ShowTick(); if (!event && !pn_dirty) MarkEarly(); break;
+      default: ShowTick(); if (!event) { ShowAhead(); if (!pn_dirty) MarkEarly(); } break;
     }
   } while (!done);
   EndShow();
