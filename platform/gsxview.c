@@ -172,11 +172,12 @@ static gx_u16 Measure(void *ctx, gx_u8 font, gx_u16 size8, gx_u8 face, gx_u8 ch)
 
 /* Effective attributes at an offset, cached for the stretch of text that shares one paragraph and one run. */
 static gx_u32 fcStart = 0, fcEnd = 0; static gx_eff fcEff; static const gx_story *fcSt = 0;
-static void InvalFace(void) { fcStart = fcEnd = 0; mzOk = 0; }
+static const unsigned char *fcW = NULL; static int fcGen;      /* the width table of that stretch, once CharW has asked for it */
+static void InvalFace(void) { fcStart = fcEnd = 0; mzOk = 0; fcW = NULL; }
 static const gx_eff *EffAt(const gx_story *st, gx_u32 off) {
   gx_u32 ps = 0, rs = 0, pe, re;
   if (st == fcSt && off >= fcStart && off < fcEnd) return &fcEff;
-  fcSt = st;
+  fcSt = st; fcW = NULL;
   gx_eff_par(&doc->c, st, off, &fcEff); gx_eff_char(&doc->c, st, off, &fcEff);
   if (st->npars == 0 || st->nruns == 0) { fcStart = off; fcEnd = off + 1; return &fcEff; }
   { gx_u32 pi = gx_story_par_index(st, off, &ps), ri = gx_story_run_index(st, off, &rs);
@@ -529,8 +530,10 @@ static int Notes(int draw, int y) {
   if (!doc) return 0;
   b = doc->body;
   for (i = 0; i < b->tlen; i++) {
-    gx_story *ns; gx_layout nl;
-    if (b->text[i] != GM_FOOTREF || !(ns = NoteAt(b, i))) continue;
+    gx_story *ns; gx_layout nl; const gx_u8 *hit = (const gx_u8 *)memchr(b->text + i, GM_FOOTREF, (size_t)(b->tlen - i));
+    if (!hit) break;                                         /* a loop over the text took 0.7 s of every repaint */
+    i = (gx_u32)(hit - b->text);
+    if (!(ns = NoteAt(b, i))) continue;
     if (gx_layout_story(&doc->c, doc, ns, (gx_u16)((DOCW - 32) * 8), 0, Measure, NULL, &nl) != 0) continue;
     if (!no && draw) { MoveTo(4, y + 3); LineTo(124, y + 3); }
     if (!no) h = 6;
@@ -609,6 +612,7 @@ static int EnsureCaretVisible(void);
 static int Follow(void);
 static void RefreshAll(void);
 static void RefreshLook(gx_u32 lo, gx_u32 hi, int below);
+static void Relook(gx_u32 lo, gx_u32 hi, long delta, int below);
 static void DrawLine(const gx_line *ln);
 
 /* ---- caret and editing (stage 1: caret, click, type, delete, arrows, undo) ------------------- */
@@ -616,12 +620,18 @@ static void DrawLine(const gx_line *ln);
 /* Table cells: when cellStory is set, caret/anchor are offsets into that cell's story, not the body. */
 static gx_story *ES(void) { return cellStory ? cellStory : doc->body; }
 
+/* Lines surely above lo8 or below hi8 are told without the two divisions that a line's exact place takes. */
+#define Lo8(v1, oy) (((gx_s32)(v1) - (oy) - 4) * 8)
+#define Hi8(v2, oy) (((gx_s32)(v2) - (oy) + 2) * 8)
+#define Outside(ln, lo8, hi8) ((gx_s32)(ln)->y > (hi8) || (gx_s32)((ln)->y + (ln)->height) < (lo8))
+
 /* Which cell (if any) is at document point x,y? */
 static int CellHit(int x, int y, gx_table **tout, gx_u32 *idxout) {
-  gx_u32 i, k;
+  gx_u32 i, k; gx_s32 lo8 = Lo8(y, topPad), hi8 = Hi8(y, topPad);
   for (i = 0; i < lay.nlines; i++) {
     gx_table *t; const gx_line *ln = &lay.lines[i]; int v;
     if (!ln->table_oid) continue;                       /* one line a table row: look at the cells only of a row under y */
+    if (Outside(ln, lo8, hi8)) continue;
     v = (int)(ln->y / 8) + topPad;
     if (y < v || y > (int)((ln->y + ln->height) / 8) + topPad) continue;
     t = gx_wdoc_find_table(doc, ln->table_oid);
@@ -643,7 +653,8 @@ static gx_u32 CaretMax(void) {        /* the final paragraph end cannot be passe
 
 /* Width in pixels of the character at off, 0 for control bytes. Needs the window as the port. */
 static int CharW(gx_u32 off) {
-  unsigned char c = ES()->text[off];
+  const gx_story *s = ES(); unsigned char c = s->text[off];
+  if (fcW && c >= 32 && c != 127 && fcGen == wgen && s == fcSt && off < fcEnd && off >= fcStart && fcW[c] != 255) return fcW[c];
   if (c == GM_FOOTREF) { const gx_eff *e = EffAt(ES(), off); return PxWidth(e->font, e->size8, e->face | GF_SUPER, '8'); }
   if (c == GM_FIELD) {
     char num[20]; int i, w = 0; const gx_eff *e = EffAt(ES(), off);
@@ -652,7 +663,7 @@ static int CharW(gx_u32 off) {
     return w;
   }
   if (c < 32 || c == 127) return 0;
-  { const gx_eff *e = EffAt(ES(), off); return PxWidth(e->font, e->size8, e->face, c); }
+  { const gx_eff *e = EffAt(s, off); int w = PxWidth(e->font, e->size8, e->face, c); fcW = wcache[wlast]; fcGen = wgen; return w; }
 }
 
 /* The lines being edited and where they are drawn: the body, or the active cell. */
@@ -669,20 +680,30 @@ static const gx_layout *Active(int *ox, int *oy) {
 }
 
 static int LineIn(const gx_layout *l, gx_u32 off) {     /* index of the text line holding off, or -1 */
+  static gx_u32 was = 0;                                 /* mostly the line of the last time */
   gx_u32 i; int last = -1; const gx_line *ln = l->lines;
+  if (was < l->nlines && !ln[was].table_oid && off >= ln[was].start && off < ln[was].start + ln[was].len) return (int)was;
   for (i = 0; i < l->nlines; i++, ln++) {
     if (ln->table_oid) continue;
     last = (int)i;
-    if (off >= ln->start && off < ln->start + ln->len) return (int)i;
+    if (off >= ln->start && off < ln->start + ln->len) { was = i; return (int)i; }
   }
   return last;
 }
 static int FindLine(gx_u32 off) { int ox, oy; const gx_layout *l = Active(&ox, &oy); return l ? LineIn(l, off) : -1; }
 
 static int XAt(const gx_line *ln, gx_u32 off, int ox) {
-  int x = ln->x / 8 + ox; gx_u32 i;
-  for (i = ln->start; i < off && i < ln->start + ln->len; i++)
-    x += ES()->text[i] == 9 ? TabW(ES(), i, TabOrg(ES(), ln) + x - ox - ln->x / 8) : CharW(i) + (cellStory ? 0 : GapExtra(ln, i));
+  int x = ln->x / 8 + ox, gaps = !cellStory && ln->justify; gx_u32 i, end = ln->start + ln->len; const gx_u8 *t = ES()->text;
+  if (off < end) end = off;
+  for (i = ln->start; i < end; i++) {
+    if (fcW && fcGen == wgen && fcSt == ES() && i >= fcStart && i < fcEnd) {      /* plain text of one look: add from the table */
+      unsigned n = (unsigned)((fcEnd < end ? fcEnd : end) - i), left = n; const gx_u8 *p = t + i;
+      for (; left && *p >= 32 && *p != 127 && fcW[*p] != 255 && !(gaps && *p == ' '); left--) x += fcW[*p++];
+      i += n - left;
+      if (i >= end) break;
+    }
+    x += t[i] == 9 ? TabW(ES(), i, TabOrg(ES(), ln) + x - ox - ln->x / 8) : CharW(i) + (gaps ? GapExtra(ln, i) : 0);
+  }
   return x;
 }
 
@@ -696,6 +717,13 @@ static int CaretRect(Rect *r, gx_u32 off) {
   return 1;
 }
 
+/* The part of the window that shows what is drawn now: in an update only a strip of it. */
+static void Showing(Rect *r) {
+  const Rect *b = &(**GetVisHandle()).rgnBBox;
+  GetPortRect(r);
+  if (b->v1 > r->v1) r->v1 = b->v1;
+  if (b->v2 < r->v2) r->v2 = b->v2;
+}
 /* The selection as ranges: one, or one per line for a column selection. */
 #define MAX_SEGS 40
 static gx_u32 segLo[MAX_SEGS], segHi[MAX_SEGS];
@@ -738,8 +766,9 @@ static void InvertCaret(void) {       /* inverts the caret, or the selection; th
     if (CaretRect(&r, caret) && !(topPad && r.v1 < orgY + topPad)) { InvertRect(&r); caretShown = !caretShown; }
   } else {
     gx_u32 lo = anchor < caret ? anchor : caret, hi = anchor < caret ? caret : anchor, i;
-    int ox, oy; const gx_layout *l = Active(&ox, &oy);
+    int ox, oy; const gx_layout *l = Active(&ox, &oy); Rect vis; gx_s32 lo8, hi8;
     if (!l) return;
+    Showing(&vis); lo8 = Lo8(vis.v1, oy); hi8 = Hi8(vis.v2, oy);
     if (colMode && !cellStory) {
       int k, ns = Segs();
       for (k = 0; k < ns; k++) {
@@ -752,9 +781,7 @@ static void InvertCaret(void) {       /* inverts the caret, or the selection; th
     } else for (i = 0; i < l->nlines; i++) {
       const gx_line *ln = &l->lines[i];
       gx_u32 s0, e0;
-      Rect vis;
-      if (ln->table_oid) continue;
-      GetPortRect(&vis);                  /* only lines in the window are measured: Select All took 18 s without this */
+      if (ln->table_oid || Outside(ln, lo8, hi8)) continue;       /* only lines in the window are measured: Select All took 18 s without this */
       if (oy + (int)(ln->y / 8) > vis.v2 || oy + (int)((ln->y + ln->height) / 8) + 1 < vis.v1) continue;
       s0 = lo > ln->start ? lo : ln->start;
       e0 = hi < ln->start + ln->len ? hi : ln->start + ln->len;
@@ -770,12 +797,14 @@ static void CaretOff(void) { if (docWindow && caretShown) { StartDrawing(docWind
 static void CaretOn(void)  { if (docWindow && !caretShown) { StartDrawing(docWindow); InvertCaret(); } }
 
 static gx_u32 PointOffset(int x, int y) {   /* document coordinates -> offset in the body or the active cell */
-  gx_u32 i; int li = -1, acc, ox, oy;
+  gx_u32 i; int li = -1, acc, ox, oy; gx_s32 lo8;
   const gx_layout *l = Active(&ox, &oy); const gx_line *ln;
   if (!l) return caret;
+  lo8 = Lo8(y, oy);
   for (i = 0; i < l->nlines; i++) {
     if (l->lines[i].table_oid) continue;
     li = (int)i;
+    if ((gx_s32)(l->lines[i].y + l->lines[i].height) < lo8) continue;
     if (y < oy + (int)(l->lines[i].y / 8) + (int)(l->lines[i].height / 8) + 1) break;
   }
   if (li < 0) return caret;
@@ -1253,33 +1282,30 @@ static void TypeKey(int c, unsigned mods) {
     if (gx_story_insert(ES(), at, more, (gx_u32)n) == GX_OK) { caret = anchor = at + n; typing = 1; RedrawAfterEdit(at, n); typing = 0; } }
 }
 
-/* After a story undo or redo: lay out only the paragraphs it changed (a whole layout takes most of a minute on a
- * long document), then repaint. was is the story's length before. */
+/* After a story undo or redo: lay out and draw only what it changed (a whole layout takes most of a minute on a
+ * long document). was is the story's length before. */
 static void RefreshUndone(gx_u32 was) {
-  const gx_story *s = doc->body;
-  if (cellStory) { SnapLayout(); if (caret > CaretMax()) caret = CaretMax(); anchor = caret; RedrawAfterEdit(0, 0); return; }
-  dirty = 1;
-  InvalFace();
-  StartDrawing(docWindow);
-  if (haveGal && glay.nsect == 1 && gx_sect_count(doc) == 1) {
-    notesH = -1;
-    if (gx_layout_splice(&doc->c, doc, s, 0, Measure, NULL, &glay, s->chg_head,
-                         s->tlen - s->chg_head - s->chg_tail, (long)s->tlen - (long)was, NULL, NULL, NULL)) LayoutDocument();
-    else FinishLayout();
-  } else LayoutDocument();              /* sections set the width of everything below them */
+  const gx_story *s = doc->body; gx_u32 end;
   if (caret > CaretMax()) caret = CaretMax();
   anchor = caret;
-  StartDrawing(docWindow);
-  DrawContents();
+  if (cellStory) { SnapLayout(); RedrawAfterEdit(0, 0); return; }
+  if (glay.nsect != 1 || gx_sect_count(doc) != 1) { RefreshAll(); return; }     /* sections set the width of everything below them */
+  end = s->tlen - s->chg_tail;
+  if (memchr(s->text + s->chg_head, GM_FOOTREF, (size_t)(end - s->chg_head))) notesH = -1;
+  /* a range that ends with a paragraph can have changed its list: the numbers below follow */
+  Relook(s->chg_head, end, (long)s->tlen - (long)was, end == s->tlen || gx_story_par_index(s, s->chg_head, NULL) != gx_story_par_index(s, end, NULL));
 }
 
 static void DoUndoRedo(int redo) {
   gx_u32 was;
   if (!Editable()) return;
-  /* no CaretOff: the repaint erases it, and un-inverting a long selection takes seconds */
   oldN = 0; if (oldLines) { free(oldLines); oldLines = NULL; }
   if (!cellStory && gx_page_undo(doc, &pageUndo, redo)) { anchor = caret; RefreshAll(); }
-  else { was = ES()->tlen; if ((redo ? gx_story_redo(ES()) : gx_story_undo(ES())) != GX_OK) return; RefreshUndone(was); }
+  else {
+    was = ES()->tlen; CaretOff();              /* only changed lines are drawn: the selection can be on others */
+    if ((redo ? gx_story_redo(ES()) : gx_story_undo(ES())) != GX_OK) { CaretOn(); return; }
+    RefreshUndone(was);
+  }
   StartDrawing(docWindow); CaretOn();
 }
 
@@ -1509,25 +1535,26 @@ static void DrawPage(gx_u32 k, const Rect *vis) {
 
 static int noCaret = 0;
 static void DrawContents(void) {
-  Rect r; gx_u32 i; int top;
+  Rect r; gx_u32 i; gx_s32 lo8, hi8;
   GetPortRect(&r);
   EraseRect(&r);
   caretShown = 0; curFont = -1;
   orgX = r.h1; orgY = r.v1;
-  top = (**GetVisHandle()).rgnBBox.v1;     /* in an update only part is visible: skip the lines above it */
-  if (top > r.v1 && docWindow) r.v1 = top;
   if (!doc || !haveLay || docTextIsMessage) { DrawMessage(&r); return; }
+  if (docWindow) Showing(&r);              /* in an update only part is visible: skip the lines above and below it */
+  lo8 = Lo8(r.v1, topPad); hi8 = Hi8(r.v2, topPad);
   for (i = 0; i < pages.n; i++) DrawPage(i, &r);
   for (i = 0; i < lay.nlines; i++) {
-    const gx_line *ln = &lay.lines[i];
-    int top = (int)(ln->y / 8) + topPad, bot = top + (int)(ln->height / 8) + 1;
+    const gx_line *ln = &lay.lines[i]; int top, bot;
+    if (Outside(ln, lo8, hi8)) continue;
+    top = (int)(ln->y / 8) + topPad; bot = top + (int)(ln->height / 8) + 1;
     if (bot < r.v1 || top > r.v2) continue;          /* columns: a later line can be higher up */
     SetField(ln->page);
     DrawLine(ln);
   }
-  if (lay.nlines) {
-    const gx_line *last = &lay.lines[lay.nlines - 1];
-    Notes(1, (int)((last->y + last->height) / 8) + topPad + 4);
+  if (lay.nlines && notesH) {                    /* notesH is 0 when there are no footnotes */
+    const gx_line *last = &lay.lines[lay.nlines - 1]; int y = (int)((last->y + last->height) / 8) + topPad + 4;
+    if (y <= r.v2) Notes(1, y);
   }
   DrawRuler();
   if (!noCaret) InvertCaret();         /* the caret is part of every full repaint */
@@ -1537,11 +1564,12 @@ static void DrawContents(void) {
  * it found it: drawing it when it was off would set the flag while the caret shows only inside the strip. */
 static int hold = 0;
 static void UpdateContents(void) {
-  int was = caretShown, x = orgX, y = orgY;
+  int was = caretShown, x = orgX, y = orgY, no = noCaret;
   if (hold) return;
+  if (!was) noCaret = 1;
   DrawContents();
+  noCaret = no;
   orgX = x; orgY = y;      /* a scroll's update draws one strip only: the main loop still has the ruler to redraw */
-  if (!was) InvertCaret();
 }
 
 /* Draw the window once from document row `from` down, together with whatever a scroll has just exposed: both go
@@ -1767,21 +1795,20 @@ static void RefreshAll(void) {            /* after a change that alters how text
   DrawContents();
 }
 
-/* After a new look for [lo, hi) of the story being edited, its length the same: lay out and draw only what that touches.
+/* [lo, hi) of the body reads or looks different, and its length changed by delta: lay out and draw only what that touches.
  * below: what follows can read differently as well (list numbers). */
-static void RefreshLook(gx_u32 lo, gx_u32 hi, int below) {
+static void Relook(gx_u32 lo, gx_u32 hi, long delta, int below) {
   gx_u32 i; Rect vis; int from, single;
-  if (cellStory) { SnapLayout(); RedrawAfterEdit(lo, 0); return; }
   dirty = 1;
   InvalFace(); StartDrawing(docWindow); SnapLayout();
   dirtyLo = 1; dirtyHi = 0;
-  if (!haveGal || gx_layout_splice(&doc->c, doc, doc->body, 0, Measure, NULL, &glay, lo, hi - lo, 0,
-                                   haveLay && doc->body->nmarks == notesMarks ? &lay : NULL, &dirtyLo, &dirtyHi) != 0) { snapWanted = 0; RefreshAll(); return; }
+  if (!haveGal || gx_layout_splice(&doc->c, doc, doc->body, 0, Measure, NULL, &glay, lo, hi - lo, delta,
+                                   haveLay && notesH >= 0 && doc->body->nmarks == notesMarks ? &lay : NULL, &dirtyLo, &dirtyHi) != 0) { snapWanted = 0; RefreshAll(); return; }
   if (dirtyLo > dirtyHi) FinishLayout();
   snapWanted = 0;
   StartDrawing(docWindow);
   single = doc->sect.columns <= 1 && gx_sect_count(doc) == 1;
-  if (single && !below && dirtyLo <= dirtyHi) {        /* no line moved: draw these; the caret or selection is on them */
+  if (single && !below && dirtyLo <= dirtyHi) {        /* no line moved: draw these; the caret or selection is on them, or off */
     GetPortRect(&vis);
     for (i = dirtyLo; i < dirtyHi; i++) RepaintLine(&lay.lines[i], &vis);
     caretShown = 0; DrawRuler(); InvertCaret();
@@ -1791,6 +1818,10 @@ static void RefreshLook(gx_u32 lo, gx_u32 hi, int below) {
     DrawFrom(from);
   }
   if (oldLines) { free(oldLines); oldLines = NULL; oldN = 0; }
+}
+/* After a new look for [lo, hi) of the story being edited, its length the same. */
+static void RefreshLook(gx_u32 lo, gx_u32 hi, int below) {
+  if (cellStory) { SnapLayout(); RedrawAfterEdit(lo, 0); } else Relook(lo, hi, 0, below);
 }
 
 static int Other(int bit) { return bit == GF_SUPER ? GF_SUB : bit == GF_SUB ? GF_SUPER : 0; }

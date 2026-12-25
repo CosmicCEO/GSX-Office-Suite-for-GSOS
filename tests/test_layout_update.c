@@ -93,7 +93,7 @@ static void test_update_breaks(void) { run(2, 7u, T_STEPS_WORD); }
 
 /* after undo and redo of any edit, relaying only the reported range equals a full layout */
 static void run_undo(unsigned seed, int steps) {
-  gx_wdoc *d = gx_wdoc_new(); gx_story *b = d->body; gx_layout cur, full; int it, k;
+  gx_wdoc *d = gx_wdoc_new(); gx_story *b = d->body; gx_layout cur, full, paged, pfull; gx_pages pages; gx_u32 lo, hi, i; int it, k, patched = 0; gx_u8 *was_text;
   const char *txt = "The quick brown fox jumps over the lazy dog and keeps running far away from here\nSecond paragraph with some more words to wrap around the narrow width ok\nThird short\nFourth paragraph that is also fairly long so that it needs several lines of text\n";
   CHECK_EQ(gx_wdoc_from_text(d, txt, (gx_u32)strlen(txt)), 0);
   b->undo_on = 0; b->undo_on = 1;
@@ -113,17 +113,33 @@ static void run_undo(unsigned seed, int steps) {
     }
     if (!b->undo) continue;
     gx_layout_free(&cur); CHECK_EQ(gx_layout_story(&d->c, d, b, 1600, 0, meas, NULL, &cur), 0);
+    CHECK_EQ(gx_paginate(d, &cur, 96, &paged, &pages), 0); gx_pages_free(&pages);
     for (k = 0; k < 3; k++) {                       /* undo, redo, undo */
-      was = b->tlen;
+      gx_line *before = (gx_line *)malloc(paged.nlines * sizeof(gx_line)); gx_u32 a, z;
+      was = b->tlen; was_text = (gx_u8 *)malloc(was); memcpy(was_text, b->text, was); memcpy(before, paged.lines, paged.nlines * sizeof(gx_line));
       CHECK_EQ(k == 1 ? gx_story_redo(b) : gx_story_undo(b), 0);
-      CHECK_EQ(gx_layout_splice(&d->c, d, b, 1600, meas, NULL, &cur, b->chg_head, b->tlen - b->chg_head - b->chg_tail, (long)b->tlen - (long)was, NULL, NULL, NULL), 0);
+      CHECK_EQ(gx_layout_splice(&d->c, d, b, 1600, meas, NULL, &cur, b->chg_head, b->tlen - b->chg_head - b->chg_tail, (long)b->tlen - (long)was, &paged, &lo, &hi), 0);
       CHECK_EQ(gx_layout_story(&d->c, d, b, 1600, 0, meas, NULL, &full), 0);
       if (!same(&cur, &full)) { CHECK(0); printf("  splice mismatch at step %d op %d k %d head %u tail %u\n", it, op, k, b->chg_head, b->chg_tail); }
-      gx_layout_free(&full);
+      CHECK_EQ(gx_paginate(d, &full, 96, &pfull, &pages), 0); gx_pages_free(&pages);
+      if (lo > hi) { gx_layout_free(&paged); CHECK_EQ(gx_paginate(d, &cur, 96, &paged, &pages), 0); gx_pages_free(&pages); }
+      else {                                        /* the lines not named read as they did and hold nothing that changed */
+        patched++; a = b->chg_head; z = b->tlen - b->chg_tail;
+        for (i = 0; i < paged.nlines; i++) {
+          const gx_line *n = &paged.lines[i], *o = &before[i];
+          if (i >= lo && i < hi) continue;
+          if (n->len != o->len || n->x != o->x || n->y != o->y || memcmp(b->text + n->start, was_text + o->start, n->len) || (n->start < z && n->start + n->len > a)) break;
+        }
+        CHECK_EQ(i, paged.nlines);
+      }
+      CHECK(same(&paged, &pfull));
+      gx_layout_free(&full); gx_layout_free(&pfull); free(was_text); free(before);
     }
+    gx_layout_free(&paged);
     CHECK_EQ(gx_story_redo(b), 0);
     if (b->tlen > 900) gx_story_delete(b, 0, b->pars[0].len);
   }
+  CHECK(patched > steps / 4);
   gx_layout_free(&cur); gx_wdoc_free(d);
 }
 static void test_update_undo(void) { run_undo(31u, T_STEPS_WORD); }
@@ -193,8 +209,17 @@ static void test_update_drop_section(void) {       /* removing a section break c
   gx_layout_free(&cur); gx_layout_free(&full); gx_wdoc_free(d);
 }
 #endif
+/* Write looks for footnotes with memchr: it must see past 64 KB on the IIgs too. */
+static void test_find_far(void) {
+  gx_u32 n = 70000ul; gx_u8 *t = (gx_u8 *)gx_alloc(n);
+  CHECK(t != NULL); if (!t) return;
+  CHECK(memchr(t, GM_FOOTREF, (size_t)n) == NULL);
+  t[n - 1] = GM_FOOTREF; CHECK(memchr(t, GM_FOOTREF, (size_t)n) == t + n - 1); CHECK(memchr(t, GM_FOOTREF, (size_t)(n - 1)) == NULL);
+  t[65536ul] = GM_FOOTREF; CHECK(memchr(t + 5, GM_FOOTREF, (size_t)(n - 5)) == t + 65536ul);
+  gx_free(t);
+}
 int main(void) {
 #ifndef __ORCAC__
   RUN(test_update_drop_section);
 #endif
-  RUN(test_update_plain); RUN(test_update_table); RUN(test_update_breaks); RUN(test_update_undo); RUN(test_update_look); DONE(); }
+  RUN(test_update_plain); RUN(test_update_table); RUN(test_update_breaks); RUN(test_update_undo); RUN(test_update_look); RUN(test_find_far); DONE(); }
