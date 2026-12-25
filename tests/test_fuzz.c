@@ -71,4 +71,18 @@ static void test_formula_text_garbage(void) {
   }
   gx_grid_recalc(g); gx_grid_free(g); CHECK(1);
 }
-int main(void) { RUN(test_random_bytes); RUN(test_mutated_word); RUN(test_mutated_grid_formulas); RUN(test_formula_text_garbage); DONE(); }
+/* A second STYL chunk after the real one: empty, then with a style that is cut off. */
+static void test_second_styles(void) {
+  gx_wdoc *d = gx_wdoc_new(), *h; gx_wbuf w; gx_u8 cnt; gx_u32 at = 8;
+  gx_wb_init(&w); CHECK_EQ(gx_wdoc_save(d, &w), 0); gx_wdoc_free(d);
+  while (memcmp(w.p + at, "STYL", 4)) at += 8 + (w.p[at + 4] | ((gx_u32)w.p[at + 5] << 8));
+  at += 8 + (w.p[at + 4] | ((gx_u32)w.p[at + 5] << 8));
+  for (cnt = 0; cnt < 2; cnt++) {
+    gx_u8 *m = (gx_u8 *)malloc(w.len + 9); gx_wbuf o; int rc;
+    memcpy(m, w.p, at); memcpy(m + at, "STYL\1\0\0\0", 8); m[at + 8] = cnt; memcpy(m + at + 9, w.p + at, w.len - at);
+    rc = gx_wdoc_load(m, w.len + 9, &h); free(m); CHECK_EQ(rc, cnt ? GX_E_FORMAT : GX_OK);
+    if (!rc) { CHECK_EQ(h->c.nstyles, 0); gx_wb_init(&o); CHECK_EQ(gx_wdoc_save(h, &o), 0); gx_wb_free(&o); gx_wdoc_free(h); }
+  }
+  gx_wb_free(&w);
+}
+int main(void) { RUN(test_random_bytes); RUN(test_second_styles); RUN(test_mutated_word); RUN(test_mutated_grid_formulas); RUN(test_formula_text_garbage); DONE(); }

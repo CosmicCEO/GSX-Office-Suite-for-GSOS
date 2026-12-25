@@ -93,6 +93,7 @@ int gx_common_take(gx_common *c, const gx_node *n, int *consumed) {
   }
   if (!memcmp(n->tag, "FONT", 4)) {
     gx_u8 cnt, i, j; gx_rb_init(&r, n->data, n->len); cnt = gx_rb_u8(&r);
+    gx_free(c->fonts); c->nfonts = 0;                             /* a damaged file can hold two: the last one counts */
     c->fonts = (gx_font *)gx_alloc((gx_u32)(cnt + 1) * (gx_u32)sizeof(gx_font)); if (!c->fonts) return GX_E_NOMEM;
     for (i = 0; i < cnt; i++) {
       gx_u8 ns;
@@ -105,6 +106,8 @@ int gx_common_take(gx_common *c, const gx_node *n, int *consumed) {
   }
   if (!memcmp(n->tag, "STYL", 4)) {
     gx_u8 cnt, i; gx_rb_init(&r, n->data, n->len); cnt = gx_rb_u8(&r);
+    while (c->nstyles) gx_props_free(&c->styles[--c->nstyles].props);
+    gx_free(c->styles);
     c->styles = (gx_style *)gx_alloc((gx_u32)(cnt + 1) * (gx_u32)sizeof(gx_style)); if (!c->styles) return GX_E_NOMEM;
     for (i = 0; i < cnt; i++) {
       gx_style *st = &c->styles[i]; gx_u32 pl; const gx_u8 *pv;
