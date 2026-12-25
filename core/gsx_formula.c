@@ -44,6 +44,13 @@ static const char *const CATS[GX_NCATS] = {
 const char *gx_func_category(int c) { return c >= 0 && c < GX_NCATS ? CATS[c] : ""; }
 int gx_func_known(const char *name) { return func_by_name(name) != NULL; }
 int gx_func_count(void) { return (int)NFUNCS; }
+/* The fewest arguments of each function, by id: a damaged file can hold a call with fewer than the function reads. */
+#define MAX_ID 160
+static int least_args(gx_u16 id) {
+  static gx_u8 least[MAX_ID + 1]; size_t i;
+  if (!least[1]) for (i = 0; i < NFUNCS; i++) least[FUNCS[i].id] = (gx_u8)FUNCS[i].minargs;
+  return id <= MAX_ID ? least[id] : 0;
+}
 static const FuncDef *func_by_id(gx_u16 id) { size_t i; for (i = 0; i < NFUNCS; i++) if (FUNCS[i].id == id) return &FUNCS[i]; return NULL; }
 
 int gx_fmt_double(double v, char *out, size_t cap) {
@@ -560,7 +567,7 @@ static gx_val run_on(gx_ectx *e, gx_u32 sheet, const gx_u8 *tok, gx_u32 n, gx_va
         gx_u16 id = 0; int argc; gx_val res; char nm[64];
         if (t == T_FUNC) id = gx_rb_u16(&r); else gx_rb_pstr(&r, nm, sizeof nm);
         argc = gx_rb_u8(&r); if (r.err || argc > sp) return v_err(GE_VALUE);
-        if (t == T_FUNCN) res = v_err(GE_NAME); else res = call_func(e, id, &st[sp - argc], argc);
+        if (t == T_FUNCN) res = v_err(GE_NAME); else if (argc < least_args(id)) res = v_err(GE_VALUE); else res = call_func(e, id, &st[sp - argc], argc);
         sp -= argc; st[sp++] = res; break; }
       case T_NEG: case T_POS: case T_PCT: {
         double d; gx_u8 er = 0; if (sp < 1) return v_err(GE_VALUE);

@@ -544,6 +544,18 @@ static void test_stored_results(void) {
   for (i = 0; i < T_STEPS_GRID / 40; i++) { rnd_doc(i & 1); if (reloaded() == 1) part++; gx_grid_free(G); }
   CHECK(part > i / 3);
 }
+/* A damaged file: a function with fewer arguments than it reads gives an error, not whatever the value stack held. */
+static void test_short_calls(void) {
+  gx_u16 id; gx_u8 argc, k, tok[8]; gx_u32 n; gx_gcell *x;
+  for (id = 0; id < 200; id++) for (argc = 0; argc < 3; argc++) {
+    G = gx_grid_new(); IN("A1", "3"); x = gx_sheet_touch(S(), 0, 3); CHECK(x != NULL); if (!x) return;
+    for (n = 0, k = 0; k < argc; k++) tok[n++] = T_MISSING;
+    tok[n++] = T_FUNC; tok[n++] = (gx_u8)id; tok[n++] = (gx_u8)(id >> 8); tok[n++] = argc;
+    x->type = GC_FORMULA; x->tok = (gx_u8 *)gx_alloc(n); memcpy(x->tok, tok, n); x->ntok = n;
+    CHECK_EQ(gx_grid_recalc(G), 0); if (id == 60 || (id == 78 && argc < 2)) CHECK_EQ(x->ctype, GC_ERR);    /* COUNTIF, EXACT */
+    gx_grid_free(G);
+  }
+}
 /* Everything a user can see of the sheets, as the file holds it (the string and format tables only grow). */
 static void sheets_of(gx_wbuf *out) {
   gx_wbuf w; gx_node *list = NULL, *n, *k;
@@ -1043,4 +1055,4 @@ static void test_review_08(void) {
   gx_wb_init(&w); CHECK_EQ(gx_grid_save(G, &w), 0); CHECK_EQ(gx_grid_load(w.p, w.len, &back), 0);
   gx_wb_free(&w); gx_grid_free(back); gx_grid_free(G);
 }
-int main(void) { RUN(test_review_08); RUN(test_nesting_limit); RUN(test_073); RUN(test_rules_filter_paint); RUN(test_copy_sheet_refs); RUN(test_copy_replace); RUN(test_cell_styles); RUN(test_format_choices); RUN(test_typed); RUN(test_func_set_c); RUN(test_071); RUN(test_library); RUN(test_names_tables); RUN(test_cells_merge_series); RUN(test_history); RUN(test_incremental); RUN(test_moved); RUN(test_reach); RUN(test_stored_results); RUN(test_block_undo); RUN(test_shift_undo); RUN(test_sheet_ops); RUN(test_replace); RUN(test_arith); RUN(test_func_set_a); RUN(test_func_set_b); RUN(test_edit_ops); RUN(test_decimals); RUN(test_chain); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }
+int main(void) { RUN(test_review_08); RUN(test_nesting_limit); RUN(test_073); RUN(test_rules_filter_paint); RUN(test_copy_sheet_refs); RUN(test_copy_replace); RUN(test_cell_styles); RUN(test_format_choices); RUN(test_typed); RUN(test_func_set_c); RUN(test_071); RUN(test_library); RUN(test_names_tables); RUN(test_cells_merge_series); RUN(test_history); RUN(test_incremental); RUN(test_moved); RUN(test_reach); RUN(test_stored_results); RUN(test_short_calls); RUN(test_block_undo); RUN(test_shift_undo); RUN(test_sheet_ops); RUN(test_replace); RUN(test_arith); RUN(test_func_set_a); RUN(test_func_set_b); RUN(test_edit_ops); RUN(test_decimals); RUN(test_chain); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }
