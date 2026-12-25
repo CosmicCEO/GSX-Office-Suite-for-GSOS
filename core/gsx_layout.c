@@ -47,15 +47,29 @@ static void apply_style_chain(const gx_common *c, gx_u8 id, gx_eff *e, gx_ovr *o
 static void eff_default(gx_eff *e) {
   memset(e, 0, sizeof *e); e->size8 = 96; e->line_pct = 100; e->color = e->back = 255;
 }
-static void eff_par_at(const gx_common *c, const gx_story *s, gx_u32 p, gx_eff *e) {
-  eff_default(e); apply_style_chain(c, s->pars[p].style, e, NULL); apply_props(&s->pars[p].props, e, NULL);
+/* own: the props of the paragraph itself, on top of its style */
+static void eff_par_own(const gx_props *own, gx_eff *e) {
+  apply_props(own, e, NULL);
   if (e->list) e->indent_l = (gx_s16)(e->indent_l + GX_LIST_INDENT * (e->level + 1));   /* room for the marker */
 }
 void gx_eff_par(const gx_common *c, const gx_story *s, gx_u32 off, gx_eff *e) {
-  gx_u32 st; eff_par_at(c, s, gx_story_par_index(s, off, &st), e);
+  gx_u32 st; const gx_par *p = &s->pars[gx_story_par_index(s, off, &st)];
+  eff_default(e); apply_style_chain(c, p->style, e, NULL); eff_par_own(&p->props, e);
+}
+/* The styles met during one layout, worked out: a chain takes 4 ms and most paragraphs share a few. */
+#define KEPT_STYLES 8
+static struct { gx_u8 id, used; gx_eff e; } kept[KEPT_STYLES];
+static void eff_par_kept(const gx_common *c, const gx_par *p, gx_eff *e) {
+  int i = p->style % KEPT_STYLES;
+  if (!kept[i].used || kept[i].id != p->style) {
+    eff_default(&kept[i].e); apply_style_chain(c, p->style, &kept[i].e, NULL); kept[i].id = p->style; kept[i].used = 1;
+  }
+  *e = kept[i].e; eff_par_own(&p->props, e);
 }
 static void run_ovr(const gx_common *c, const gx_run *r, gx_ovr *o) {
-  gx_eff tmp; memset(o, 0, sizeof *o); eff_default(&tmp);
+  gx_eff tmp; memset(o, 0, sizeof *o);
+  if (!r->style && !r->props.len) return;
+  eff_default(&tmp);
   if (r->style) apply_style_chain(c, r->style, &tmp, o);
   apply_props(&r->props, &tmp, o);
 }
@@ -102,7 +116,7 @@ static gx_u16 plain_advance(const gx_common *c, const gx_story *s, gx_u32 k, gx_
   return (gx_u16)((int)w + e.spacing > 0 ? (int)w + e.spacing : 0);
 }
 /* v eighth-points at the current zoom */
-#define zoomed(v) ((gx_s32)(v) * (gx_s32)gx_layout_zoom / 100)
+#define zoomed(v) (gx_layout_zoom == 100 ? (gx_s32)(v) : (gx_s32)(v) * (gx_s32)gx_layout_zoom / 100)
 /* stops fall on whole pixels, so the layout and the drawing agree at every zoom */
 #define stop_at(pos) ((gx_u32)zoomed(pos) & ~7UL)
 static gx_u16 default_tab(gx_u32 xnow) {
@@ -189,7 +203,11 @@ static gx_u16 adv(LCtx *L, const gx_eff *pe, const gx_ovr *o, gx_u8 ch, gx_u32 x
 typedef struct { gx_u16 size; gx_u8 font, face, caps, used; signed char spacing; } gx_look;
 static gx_u16 wide[W_LOOKS][256];
 static gx_look look[W_LOOKS]; static int lookNext = 0;
-static void forget_widths(void) { int i; for (i = 0; i < W_LOOKS; i++) look[i].used = 0; }      /* fonts and zoom may change between layouts */
+static void forget_looks(void) {                                    /* fonts, styles and zoom may change between layouts */
+  int i;
+  for (i = 0; i < W_LOOKS; i++) look[i].used = 0;
+  for (i = 0; i < KEPT_STYLES; i++) kept[i].used = 0;
+}
 static gx_u16 *widths_of(const gx_eff *pe, const gx_ovr *o) {
   gx_look k; int i;
   k.size = o->has_size ? o->size : pe->size8; k.font = o->has_font ? o->font : pe->font; k.face = o->has_face ? o->face : pe->face;
@@ -238,14 +256,15 @@ static gx_u16 adv_at(LCtx *L, const gx_eff *pe, const gx_ovr *o, gx_u32 k, gx_u3
   return w;
 }
 static gx_u16 row_height(const gx_common *c, const gx_wdoc *d, const gx_table *t, gx_u32 r, gx_measure_fn m, void *ctx, int depth) {
-  gx_u32 h = t->rowh[r], cidx;
-  for (cidx = 0; cidx < t->cols; cidx++) {
-    const gx_cell *ce = &t->cells[r * t->cols + cidx]; gx_story *cs; gx_u32 w = 0, k, ch;
+  gx_u32 h = t->rowh[r], cidx; const gx_cell *ce = &t->cells[r * t->cols];
+  for (cidx = 0; cidx < t->cols; cidx++, ce++) {
+    gx_story *cs; gx_u32 w = 0, k, ch;
     if (ce->flags & 1) continue;                                     /* covered by a merge */
     for (k = 0; k < (ce->colspan ? ce->colspan : 1u) && cidx + k < t->cols; k++) w += t->colw[cidx + k];
     cs = gx_common_find_story(c, ce->story_oid); if (!cs) continue;
     w = w > 2 * PAD_X + 16 ? w - 2 * PAD_X : 16;
-    ch = story_height(c, d, cs, (gx_u16)(w * gx_layout_zoom / 100u), m, ctx, depth + 1) + 2 * PAD_Y;
+    if (gx_layout_zoom != 100) w = w * gx_layout_zoom / 100u;
+    ch = story_height(c, d, cs, (gx_u16)w, m, ctx, depth + 1) + 2 * PAD_Y;
     if (ce->rowspan > 1) ch = ch / ce->rowspan;
     if (ch > h) h = ch;
   }
@@ -270,18 +289,19 @@ static const gx_line *rows_in(const gx_layout *l, gx_u32 oid, gx_u32 rows, gx_u3
   return NULL;
 }
 int gx_table_row_heights(const gx_common *c, const gx_wdoc *d, const gx_table *t, gx_measure_fn m, void *ctx, gx_u16 *rowh) {
-  forget_widths();
+  forget_looks();
   return table_rows(c, d, t, m, ctx, rowh, 0);
 }
 
 /* Lay out paragraphs p0..p1-1, appending lines to out, starting at vertical position y_start. pary/parline (may be NULL)
  * receive, for each laid-out paragraph, its starting y and the index of its first line in out. *yend is the y after the last.
+ * out may be NULL with no page_h: only *yend is wanted, and then it leaves out the space after the last line.
  * was (may be NULL): a layout made since any cell last changed; the heights of table rows are taken from it. */
 static int layout_range(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx_u16 width, gx_u16 page_h, gx_measure_fn m, void *ctx, gx_layout *out, int depth, const gx_layout *was,
                         gx_u32 p0, gx_u32 p1, gx_u32 y_start, gx_u32 *pary, gx_u32 *parline, gx_u32 *yend) {
-  LCtx L; gx_u32 p, pos = 0, y = y_start, page = 0, mi, rc = GX_OK, first_on_page = (p0 == 0); gx_u32 r; int autow = 0;
-  gx_u32 run = 0, rs = 0, r0, r1, end, wasat = 0; const gx_par *par;      /* run and its start are carried from paragraph to paragraph */
-  if (!depth) forget_widths();
+  LCtx L; gx_ovr ovr1; gx_eff eff1; gx_u32 p, pos = 0, y = y_start, page = 0, mi = 0, mpos = 0, lastlh = 0, lastmax = 0, rc = GX_OK, first_on_page = (p0 == 0); gx_u32 r; int autow = 0;
+  gx_u32 run = 0, rs = 0, r0, r1, end, wasat = 0, bottom = 0; const gx_par *par; const gx_eff *pe; const gx_run *cr; const gx_ovr *co;      /* run and its start are carried from paragraph to paragraph */
+  if (!depth) forget_looks();
   L.c = c; L.d = d; L.s = s; L.m = m; L.ctx = ctx; L.depth = depth;
   /* only the runs and paragraphs in [p0, p1) are resolved: ovr[0] is run r0, pareff[0] paragraph p0 */
   for (par = s->pars, p = 0; p < p0; p++, par++) pos += par->len;
@@ -289,24 +309,28 @@ static int layout_range(const gx_common *c, const gx_wdoc *d, const gx_story *s,
   while (run + 1 < s->nruns && pos >= rs + s->runs[run].len) rs += s->runs[run++].len;
   r0 = r1 = run;
   { gx_u32 at = rs; while (r1 + 1 < s->nruns && end > at + s->runs[r1].len) at += s->runs[r1++].len; }
-  L.ovr = (gx_ovr *)gx_alloc((r1 - r0 + 1) * (gx_u32)sizeof(gx_ovr)); L.pareff = (gx_eff *)gx_alloc((p1 - p0) * (gx_u32)sizeof(gx_eff));
-  if (!L.ovr || !L.pareff) { gx_free(L.ovr); gx_free(L.pareff); return GX_E_NOMEM; }
-  for (r = r0; r <= r1; r++) run_ovr(c, &s->runs[r], &L.ovr[r - r0]);
-  for (p = p0; p < p1; p++) eff_par_at(c, s, p, &L.pareff[p - p0]);
+  L.ovr = &ovr1; L.pareff = &eff1;                                /* a table cell mostly has one of each: no heap for those */
+  if (r1 != r0) L.ovr = (gx_ovr *)gx_alloc((r1 - r0 + 1) * (gx_u32)sizeof(gx_ovr));
+  if (p1 - p0 > 1) L.pareff = (gx_eff *)gx_alloc((p1 - p0) * (gx_u32)sizeof(gx_eff));
+  if (!L.ovr || !L.pareff) { rc = GX_E_NOMEM; goto done; }
+  cr = s->runs + r0; co = L.ovr;
+  { gx_ovr *o = L.ovr; const gx_run *q = cr; for (r = r0; r <= r1; r++, q++, o++) run_ovr(c, q, o); }
+  { gx_eff *e = L.pareff; for (par = s->pars + p0, p = p0; p < p1; p++, par++, e++) eff_par_kept(c, par, e); }
+  pe = L.pareff; par = s->pars + p0;
   if (!width && d) { gx_sect sx; gx_sect_get(d, p0 ? gx_sect_of_par(d, p0 - 1) : 0, &sx); width = (gx_u16)((gx_u32)gx_sect_colwidth(&sx) * gx_layout_zoom / 100u); autow = 1; }
-  for (p = p0; p < p1 && !rc; p++) {
+  for (p = p0; p < p1 && !rc; p++, par++, pe++) {
     if (pary) pary[p - p0] = y;
     if (parline) parline[p - p0] = out->nlines;
-    gx_u32 pstart = pos, pend = pos + s->pars[p].len, i = pos;
-    const gx_eff *pe = &L.pareff[p - p0]; int firstline = 1;
-    if (autow && p) { gx_u32 n; const gx_u8 *v = gx_props_get(&s->pars[p].props, GP_SECT, &n); gx_sect sx;
+    lastmax = 0;
+    gx_u32 pstart = pos, pend = pos + par->len, i = pos; int firstline = 1;
+    if (autow && p) { gx_u32 n; const gx_u8 *v = gx_props_get(&par->props, GP_SECT, &n); gx_sect sx;
       if (v && !gx_sect_decode(v, n, &sx)) width = (gx_u16)((gx_u32)gx_sect_colwidth(&sx) * gx_layout_zoom / 100u); }
     /* locate run containing pstart */
-    while (run + 1 < s->nruns && pstart >= rs + s->runs[run].len) rs += s->runs[run++].len;
+    while (run + 1 < s->nruns && pstart >= rs + cr->len) { rs += cr->len; run++; cr++; co++; }
     /* table block paragraph? */
-    if (d && s->pars[p].len == 2 && s->text[pstart] == GM_OBJECT && s->text[pstart + 1] == GM_CR) {
+    if (d && par->len == 2 && s->text[pstart] == GM_OBJECT && s->text[pstart + 1] == GM_CR) {
       gx_rbuf rb; gx_u32 oid; const gx_table *t;
-      mi = gx_story_marker_index(s, pstart);
+      { const gx_u8 *q = s->text + mpos; for (; mpos < pstart; mpos++, q++) if (*q <= GM_FIELD && gx_is_marker(*q)) mi++; }     /* markers before this one, counted on from the last table */
       gx_rb_init(&rb, s->marks[mi].data, s->marks[mi].len); oid = gx_rb_u32(&rb); t = gx_wdoc_find_table(d, oid);
       if (t && depth < MAX_TABLE_DEPTH) {
         gx_u16 *rh = (gx_u16 *)gx_alloc(t->rows * 2u); gx_u32 tw = 0, k; gx_line ln; const gx_line *old;
@@ -318,8 +342,8 @@ static int layout_range(const gx_common *c, const gx_wdoc *d, const gx_story *s,
           if (page_h && y + rh[k] > page_h && !first_on_page) { page++; y = 0; first_on_page = 1; }
           memset(&ln, 0, sizeof ln); ln.start = pstart; ln.len = 2; ln.par = p; ln.x = 0; ln.width = (gx_u16)(tw > 65535 ? 65535 : tw); ln.height = rh[k];
           ln.y = y; ln.page = page; ln.table_oid = oid; ln.row = (gx_u16)k;
-          rc = add_line(out, &ln);
-          y += rh[k]; first_on_page = 0;
+          if (out) rc = add_line(out, &ln);
+          y += rh[k]; first_on_page = 0; bottom = y;
         }
         gx_free(rh);
         if (rc) break;
@@ -335,7 +359,7 @@ static int layout_range(const gx_common *c, const gx_wdoc *d, const gx_story *s,
       avail = (gx_s32)width - (gx_s32)xoff - (pe->indent_r > 0 ? zoomed(pe->indent_r) : 0);
       if (avail < 16) avail = 16;
       lend = pend;
-      const gx_run *rp = s->runs + rr; const gx_ovr *ov = L.ovr + (rr - r0); gx_u32 rend = rrs + rp->len;   /* walk pointers: indexing is a 32-bit multiply per character */
+      const gx_run *rp = cr; const gx_ovr *ov = co; gx_u32 rend = rrs + rp->len;   /* walk pointers: indexing is a 32-bit multiply per character */
       gx_u16 *wt = NULL;                                          /* the widths of run rr */
       /* one pass: w is the width so far, lw without trailing spaces, maxsize the tallest; *brk are those at the last break point */
       for (k = lstart; k < pend; k++) {
@@ -379,7 +403,8 @@ static int layout_range(const gx_common *c, const gx_wdoc *d, const gx_story *s,
       }
       if (!maxsize) maxsize = pe->size8;
       {
-        gx_u32 lh = (maxsize * 12u / 10u) * pe->line_pct / 100u * gx_layout_zoom / 100u; if (!lh) lh = 1;
+        gx_u32 lh = lastlh;
+        if (maxsize != lastmax) { lh = (maxsize * 12u / 10u) * pe->line_pct / 100u * gx_layout_zoom / 100u; if (!lh) lh = 1; lastlh = lh; lastmax = maxsize; }
         if (page_h && y + lh > page_h && !first_on_page) { page++; y = 0; first_on_page = 1; }
         memset(&ln, 0, sizeof ln); ln.start = lstart; ln.len = lend - lstart; ln.par = p; ln.height = (gx_u16)lh;
         ln.width = (gx_u16)(lw > 65535 ? 65535 : lw); ln.y = y; ln.page = page;
@@ -391,18 +416,20 @@ static int layout_range(const gx_common *c, const gx_wdoc *d, const gx_story *s,
         ln.justify = (gx_u8)(pe->align == GA_JUSTIFY && lend < pend && !(lend > lstart && (s->text[lend - 1] == 0x0B || s->text[lend - 1] == 0x0C || s->text[lend - 1] == GM_COLBREAK)));
         if (ln.justify && (gx_u32)avail > lw) ln.slack = (gx_u16)((gx_u32)avail - lw);
         { gx_u8 end1 = s->text[lend - 1]; ln.brk = (gx_u8)(end1 == 0x0C ? 2 : end1 == GM_COLBREAK ? 1 : 0); }
-        if ((rc = add_line(out, &ln))) break;
-        y += lh; first_on_page = 0;
+        if (out && (rc = add_line(out, &ln))) break;
+        y += lh; first_on_page = 0; bottom = y;
         if (pagebreak && page_h) { page++; y = 0; first_on_page = 1; }
       }
       i = lend; firstline = 0;
-      while (run + 1 < s->nruns && i >= rs + s->runs[run].len && i < pend) { rs += s->runs[run].len; run++; }
+      while (run + 1 < s->nruns && i >= rs + cr->len && i < pend) { rs += cr->len; run++; cr++; co++; }
     }
     y += pe->space_after; pos = pend;
   }
-  out->npages = page + 1;
-  if (yend) *yend = y;
-  gx_free(L.ovr); gx_free(L.pareff);
+  if (out) out->npages = page + 1;
+  if (yend) *yend = out ? y : bottom;
+done:
+  if (L.ovr != &ovr1) gx_free(L.ovr);
+  if (L.pareff != &eff1) gx_free(L.pareff);
   return (int)rc;
 }
 
@@ -424,10 +451,8 @@ int gx_layout_story(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx_
   return layout_impl(c, d, s, width, page_h, m, ctx, out, 0);
 }
 static gx_u32 story_height(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx_u16 width, gx_measure_fn m, void *ctx, int depth) {
-  gx_layout l; gx_u32 h = 0, i;
-  if (layout_impl(c, d, s, width, 0, m, ctx, &l, depth)) return 0;
-  for (i = 0; i < l.nlines; i++) { gx_u32 e = (gx_u32)l.lines[i].y + l.lines[i].height; if (e > h) h = e; }
-  gx_layout_free(&l); return h;
+  gx_u32 h;
+  return layout_range(c, d, s, width, 0, m, ctx, NULL, depth, NULL, 0, s->npars, 0, NULL, NULL, &h) ? 0 : h;
 }
 gx_u32 gx_layout_story_height(const gx_common *c, const gx_wdoc *d, const gx_story *s, gx_u16 width, gx_measure_fn m, void *ctx) {
   return story_height(c, d, s, width, m, ctx, 0);
@@ -531,7 +556,7 @@ int gx_layout_row(const gx_common *c, const gx_wdoc *d, gx_measure_fn m, void *c
   const gx_table *t = gx_wdoc_find_table(d, oid); gx_line *ln = l->lines; gx_u32 i, p, dy; gx_u16 h;
   for (i = 0; i < l->nlines && !(ln->table_oid == oid && ln->row == row); i++) ln++;
   if (!t || row >= t->rows || i == l->nlines) return -1;
-  forget_widths();
+  forget_looks();
   h = row_height(c, d, t, row, m, ctx, 0);
   if (h == ln->height) return 0;
   dy = (gx_u32)h - ln->height;                      /* wraps when the row shrinks; the sums do not */

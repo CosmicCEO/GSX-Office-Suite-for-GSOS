@@ -941,8 +941,8 @@ static void RedrawAfterEdit(gx_u32 eoff, int delta) {
     }
   }
   if (full) {
-    int from = !big && delta != 0 ? ChangedFrom(eoff) : 0;
-    if (!big && delta != 0 && dirtyLo <= dirtyHi && dirtyLo < lay.nlines && doc->sect.columns <= 1 && gx_sect_count(doc) == 1)
+    int from = delta != 0 ? ChangedFrom(eoff) : 0;
+    if (delta != 0 && dirtyLo <= dirtyHi && dirtyLo < lay.nlines && doc->sect.columns <= 1 && gx_sect_count(doc) == 1)
       from = (int)(lay.lines[dirtyLo].y / 8) + topPad;      /* patched in place: nothing above moved */
     if (scrolled) {                          /* the rows the scroll exposed have not been drawn either */
       GetPortRect(&vis);
@@ -1543,7 +1543,8 @@ static void DrawContents(void) {
   if (!doc || !haveLay || docTextIsMessage) { DrawMessage(&r); return; }
   if (docWindow) Showing(&r);              /* in an update only part is visible: skip the lines above and below it */
   lo8 = Lo8(r.v1, topPad); hi8 = Hi8(r.v2, topPad);
-  for (i = 0; i < pages.n; i++) DrawPage(i, &r);
+  for (i = 0; i < pages.n; i++)
+    if ((gx_s32)pages.p[i].y <= hi8 && (gx_s32)(pages.p[i].y + pages.p[i].h) >= lo8) DrawPage(i, &r);
   for (i = 0; i < lay.nlines; i++) {
     const gx_line *ln = &lay.lines[i]; int top, bot;
     if (Outside(ln, lo8, hi8)) continue;
