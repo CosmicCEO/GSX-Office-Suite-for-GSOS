@@ -41,7 +41,7 @@ The point of the large "out" and "preserved" columns: the Craft apps copy a whol
 | 0.7.x | Fixes and open questions | The items in [`0.7.x-open-issues.md`](0.7.x-open-issues.md) |
 | 0.8 | Feature freeze and polish | No new features. Bug fixes, look and About boxes, memory and speed pass (including screen drawing and text optimisation, such as the Grids full-window repaint), bridge coverage for everything marked preserved |
 | 0.9 | Beta | Pictures in Write and Slides from host-made SHR previews (stretch, if they fit), user guide, release candidates for the 1.0 print work |
-| **1.0** | Print, floppies and real hardware | **3.5" floppy release** (800K disks; see decision 4). **Printing** through the Print Manager for all three apps, page setup and print area (Grids), page layout. The same tests on a real IIgs with a real printer driver (the only gate that needs hardware) |
+| **1.0** | Print, floppies and real hardware | **3.5" floppy release** (800K disks; see decision 4). **Printing** through the Print Manager for all three apps, page setup and print area (Grids), page layout. The same tests on a real IIgs with a real printer driver (the only gate that needs hardware). **Speed gate** for all three apps (see [Speed gate](#speed-gate-10)) |
 | 1.x (option) | Ribbon | One-row strip of clickable controls for common commands, showing current state. Not part of the 1.0 MVP. See [Ribbon option](#ribbon-option-1x) |
 | 1.x | Interoperability | Exchange files with other platforms from inside GSX: import and export `.txt`, `.csv`, `.docx`, `.xlsx` and `.pptx` on the IIgs, without the Mac converter. Order and size not yet designed; memory and speed not measured. Recorded 2026-12-23 |
 | 1.x (option) | User journeys | Help with what the user is trying to get done, beyond editing functions. See [User journeys](#user-journeys-option-1x). Not part of the 1.0 MVP. Recorded 2026-12-24 |
@@ -49,6 +49,22 @@ The point of the large "out" and "preserved" columns: the Craft apps copy a whol
 | 2.0 | Multiple documents | Two documents open at once in separate windows (for example two Slides files). Needs per-document state and a memory budget check on 1.25 MB |
 
 Every release ends with the same exit check: all suites pass in the emulator (`[emu]`), the sample round trip through the bridge is clean, the release volume boots and starts each app (`tools/build_release.py`).
+
+## Speed gate (1.0)
+
+Added 2026-12-24. Responsiveness is treated as critical to sales and adoption. It applies to Write, Grids and Slides alike, measured at 2.8 MHz on a large sample for each app. A missed limit blocks the release. The work to meet it is 0.8.x optimization, done before 0.9 and 1.0.
+
+| Action | Limit |
+|---|---|
+| Click or keystroke | 0.5 s |
+| Scroll one step | 1 s |
+| Any edit or format | 2 s |
+| Open to first screen | 10 s |
+
+- Anything over 1 s shows a progress bar or busy pointer.
+- `tools/measure.py` gains these cases, with a large sample for each app, and runs for every release.
+- Each app gets the same improvements: redo only what changed, draw only what is visible, cache what is costly to work out, and finish the rest when idle.
+- The limits are targets. None is shown to be reachable for every app, and only emulator measurements exist.
 
 ## Ribbon option (1.x)
 
