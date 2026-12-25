@@ -3850,7 +3850,10 @@ static void Undo(int redo) {
   b = EditBox(); st = b && b->kind != GB_TABLE ? gx_deck_box_story(deck, b) : NULL;   /* a table's text and cells undo together */
   if (st && (redo ? gx_story_redo(st) : gx_story_undo(st)) == GX_OK) {
     if (caret > st->tlen - 1) caret = st->tlen - 1;
-    anchor = caret; TextEdited(st, st->chg_head, st->tlen - st->chg_head - st->chg_tail); RedrawText(); return;
+    anchor = caret; at = st->chg_head; n = st->tlen - st->chg_tail;
+    /* a range that ends with a paragraph can have changed its list: the numbers below follow */
+    if (gx_story_par_index(st, at, NULL) != gx_story_par_index(st, n, NULL)) n = st->tlen;
+    TextEdited(st, at, n - at); RedrawText(); return;
   }
   LeaveMaster();
   for (;;) {

@@ -85,6 +85,8 @@ SCENARIOS = {
     "write-hidden": ("GSXWRITE", [("off", menu(118, 6)), ("on", menu(118, 6))]),
     "write-header": ("GSXWRITE", [("typed", edit_header), ("bordered", low(pick(212, 10))), ("shaded", low(shade)), ("left", keys("\x1b"))]),
     "write-about": ("GSXWRITE", [("typed", keys("Hello")), ("asked", pick(22, 0)), ("cancelled", keys("\x1b")), ("more", keys(" again"))]),
+    "slides-numbers": ("GSXSLIDES", [("slide", click((80, 119))), ("first", number(172)), ("second", number(195)), ("third", number(218)), ("off", number(172)),
+                                     ("undone", apple("z")), ("repainted", twice(121, 0))]),
     "slides-nodoc": ("GSXSLIDES", [("closed", apple("w")), ("menu", menu(310, 0)), ("new", apple("n"))]),
 }
 
