@@ -1046,6 +1046,7 @@ static int ChangedFrom(gx_u32 eoff) {
 static void RepaintLine(const gx_line *n, const Rect *vis) {
   Rect band; band.v1 = (int)(n->y / 8) + topPad; band.v2 = band.v1 + (int)(n->height / 8) + 1;
   if (band.v2 < vis->v1 || band.v1 > vis->v2) return;
+  if (n > lay.lines && n[-1].table_oid && n[-1].page == n->page) band.v1++;        /* its first row is the table's bottom line */
   band.h1 = 5; band.h2 = 3 + (int)(pages.p[n->page].w / 8);        /* leave the page's edges */
   EraseRect(&band);
   SetField(n->page);
