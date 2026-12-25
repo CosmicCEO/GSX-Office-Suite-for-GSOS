@@ -12,7 +12,7 @@
  * them with a repeated offset. Edit copies and pastes formats; Insert puts in dates and times.
  * Table boxes keep plain cell text: Tab starts the next cell, Return the next row. File > Import Outline reads a text file.
  * Views: Normal, Slide Sorter, Slide Master (master, layouts, notes and handout masters), Notes Page.
- * Undo and redo: text in the box being edited first, then saved copies of the whole deck (one per box visit).
+ * Undo and redo: text in the box being edited first, then saved copies of the slides changed (one per box visit).
  * Not yet: images, character formatting in tables, rotating, grouping.
  *
  * Same program shape as gsxview.c and gsxgrid.c. */
@@ -237,13 +237,18 @@ static void FreeDeck(void) {
   Reset();
 }
 
-static void Mark(void) {                       /* call before changing the deck */
+/* One undo step, before a change: that of n slides at `at` into del slides, or with n < 0 of anything in the deck, which
+ * saves all of it and takes seconds. */
+static void MarkSlides(gx_u32 at, long n, gx_u32 del) {
   gx_wbuf w;
   if (!deck || mview.open) return;       /* the master view is one undo step, taken on the way in */
   gx_wb_init(&w);
-  if (gx_deck_save(deck, &w) != 0 || w.err) { gx_wb_free(&w); SysBeep(); return; }
+  /* no record for this change: older slide records would then land on other slides, so drop them all */
+  if ((n < 0 ? gx_deck_save(deck, &w) : gx_slides_snap(deck, at, (gx_u32)n, del, &w)) != 0 || w.err) { gx_wb_free(&w); gx_hist_clear(&hist); SysBeep(); return; }
   gx_hist_mark(&hist, &w, cur);
 }
+static void Mark(void) { MarkSlides(cur, 1, 1); }          /* before a change to the current slide alone */
+static void MarkDeck(void) { MarkSlides(0, -1, 0); }       /* before any other */
 static void MarkText(void) { if (!textMarked) { Mark(); textMarked = 1; } }
 
 static void LoadDeck(const char *path) {
@@ -985,7 +990,6 @@ static void ShowDraw(void) {
 
 static void RedrawWindow(void);
 static int AskText(const char *prompt, char *buf);
-static void Mark(void);
 static void ShowDeck(void);
 
 static int Hidden(gx_u32 i) { return gx_props_u8(&deck->slides[i].p, SL_HIDDEN, 0); }
@@ -1704,7 +1708,7 @@ static void Clipboard(int op) {
   if (op == 253) {
     gx_u32 idx = 0;
     if (!clip) { SysBeep(); return; }
-    Mark();
+    if (clipIsSlide) MarkSlides(cur + 1, 0, 1); else Mark();
     if (clipIsSlide) { if (gx_deck_paste_slide(deck, clip, cur + 1) == GX_OK) Changed(cur + 1); else SysBeep(); return; }
     if (gx_deck_paste_box(deck, &deck->slides[cur], clip, &idx) != GX_OK) { SysBeep(); return; }
     { gx_box *b = &deck->slides[cur].boxes[idx]; b->x = (gx_s16)(b->x + 200); b->y = (gx_s16)(b->y + 150); Keep(b); }
@@ -1719,7 +1723,7 @@ static void Clipboard(int op) {
   if (op == 254 || (op == 251 && deck->nslides < 2)) { SysBeep(); return; }
   if (!TakeClip(-1)) return;
   if (op == 251) {
-    Mark();
+    MarkSlides(cur, 1, 0);
     if (gx_deck_delete_slide(deck, cur) == GX_OK) { if (top) top--; Changed(cur < deck->nslides ? cur : deck->nslides - 1); }
   }
 }
@@ -1929,7 +1933,7 @@ static void DoReplace(void) {
   if (!deck || !AskText("Replace every:", findText) || !findText[0] || !AskText("With:", replText)) return;
   len = (gx_u32)strlen(findText); with = (gx_u32)strlen(replText);
   StopEdit(); selBox = -1;
-  Mark();
+  MarkDeck();
   for (i = 0; i < deck->nslides; i++) for (k = 0; k < deck->slides[i].nboxes; k++) {
     gx_story *st = gx_deck_box_story(deck, &deck->slides[i].boxes[k]); long r;
     if (st && (r = gx_story_replace_all(st, findText, len, replText, with, 0)) > 0) total += r;
@@ -2423,7 +2427,7 @@ static void SetView(int how) {                 /* 0 normal, 1 sorter, 2 master, 
   if (how != 2) LeaveMaster();
   sorter = how == 1; notesPage = how == 3;
   if (how == 2 && !mview.open) {
-    Mark(); savedCur = cur;                    /* one undo step for the whole visit */
+    MarkDeck(); savedCur = cur;                    /* one undo step for the whole visit */
     if (gx_deck_mv_open(deck, &mview) != GX_OK) SysBeep(); else { cur = 0; top = 0; }
   }
   EffStale(); RedrawWindow();
@@ -2467,7 +2471,7 @@ static void SorterClick(Point p, int clicks) {
     while (StillDown(0)) GetMouse(&q);                  /* dragged onto another: it moves there */
     for (i = top; i < deck->nslides && i < top + SORT_COLS * SORT_ROWS; i++) {
       SorterCell(i, &r);
-      if (i != from && PtInRect(&q, &r)) { Mark(); if (gx_deck_move_slide(deck, from, i) == GX_OK) { cur = i; dirty = 1; RedrawWindow(); } break; }
+      if (i != from && PtInRect(&q, &r)) { gx_u32 n = (i > from ? i - from : from - i) + 1; MarkSlides(i < from ? i : from, (long)n, n); if (gx_deck_move_slide(deck, from, i) == GX_OK) { cur = i; dirty = 1; RedrawWindow(); } break; }
     }
     return;
   }
@@ -2494,7 +2498,7 @@ static void NewFromLayout(void) {
   if (!deck || mview.open) { SysBeep(); return; }
   if ((i = PickLayout("New slide with layout:")) < 0) return;
   at = deck->nslides ? cur + 1 : 0;
-  Mark();
+  MarkSlides(at, 0, 1);
   if (gx_deck_add_slide(deck, deck->layouts[i].oid, at, NULL) == GX_OK) Changed(at); else SysBeep();
 }
 static void Layouts(void) {
@@ -2549,7 +2553,7 @@ static void Theme(int item) {
     default: break;
   }
   if (i < 0) { RedrawWindow(); return; }
-  Mark();
+  MarkDeck();
   if (item == dsn_Theme) rc = gx_deck_theme(deck, i);
   else if (item == dsn_Variant) rc = gx_deck_variant(deck, i);
   else if (item == dsn_Colors) rc = gx_deck_colors(deck, i);
@@ -2573,8 +2577,8 @@ static void FormatBackground(void) {
   FormField("Second colour", hueNames, 16, HueOf(bg.c2), NULL);
   FormField("Apply to", where, 2, 0, NULL);
   if (!RunForm()) return;
-  Mark();
   all = fld[3].v;
+  if (all) MarkDeck(); else Mark();
   if (fld[0].v) { bg.kind = (gx_u8)fld[0].v; bg.c1 = (gx_u8)HueIndex(fld[1].v); bg.c2 = (gx_u8)HueIndex(fld[2].v); }
   gx_deck_bg_set(deck, all ? NULL : &deck->slides[cur], fld[0].v ? &bg : NULL);
   Redo_All();
@@ -2602,7 +2606,7 @@ static void SlideSize(void) {
   if (!RunForm()) return;
   w = fld[0].v < 5 ? (long)ws[fld[0].v] : Inches(fld[1].s);
   h = fld[0].v < 5 ? (long)hs[fld[0].v] : Inches(fld[2].s);
-  Mark();
+  MarkDeck();
   if (w > 65535L || h > 65535L || gx_deck_set_size(deck, (gx_u16)w, (gx_u16)h) != GX_OK) Ask("A side is 1 to 28 inches.", "OK", NULL);
   Redo_All();
 }
@@ -2635,7 +2639,7 @@ static void Properties(void) {
   countOpt[0] = count;
   FormField("Slides", countOpt, 1, 0, NULL);
   if (!RunForm()) return;
-  Mark();
+  MarkDeck();
   for (i = 0; i < 5; i++) if (fld[i].s[0]) gx_props_set(&deck->p, ids[i], fld[i].s, (gx_u32)strlen(fld[i].s)); else gx_props_del(&deck->p, ids[i]);
   Redo_All();
 }
@@ -3084,7 +3088,7 @@ static void Timing(void) {
 static void ApplyToAll(void) {
   gx_u32 i; gx_trans t; int noclick; gx_u8 one = 1;
   if (!deck || mview.open || cur >= deck->nslides) return;
-  Mark();
+  MarkDeck();
   t = deck->slides[cur].tran; noclick = gx_props_u8(&deck->slides[cur].p, SL_NOCLICK, 0);
   for (i = 0; i < deck->nslides; i++) {
     deck->slides[i].tran = t;
@@ -3156,7 +3160,7 @@ static void DateTime(void) {
   }
   if (!RunForm()) { RedrawWindow(); return; }
   if (!inText) {
-    Mark();
+    MarkDeck();
     if (gx_deck_master_date(deck, fld[2].v ? fld[0].v : -1, fld[1].v ? NULL : fmts[fld[0].v]) != GX_OK) SysBeep();
     Redo_All();
     return;
@@ -3273,7 +3277,7 @@ static void ReplaceFonts(void) {
   FormField("Replace", used, n, 0, NULL);
   FormField("With", famName, 6, 1, NULL);
   if (!RunForm()) return;
-  Mark();
+  MarkDeck();
   if (!gx_deck_replace_font(deck, used[fld[0].v], famName[fld[1].v])) SysBeep();
   Redo_All();
 }
@@ -3354,15 +3358,16 @@ static void PasteFormat(void) {
 
 static void SlideCommand(int item) {
   if (!deck || (mview.open && item != slide_DelBox)) { SysBeep(); return; }
-  if (item != slide_Delete && item != slide_DelBox) Mark();                   /* delete marks after its question */
   switch (item) {
     case slide_Only: case slide_Blank: {
       gx_u32 at = deck->nslides ? cur + 1 : 0;
+      MarkSlides(at, 0, 1);
       if (gx_deck_std_layouts(deck) == GX_OK && gx_deck_add_slide(deck, deck->layouts[item == slide_Only ? 2 : 3].oid, at, NULL) == GX_OK) Changed(at);
       else SysBeep();
       break; }
     case slide_Table: {
       gx_box *b = NULL; gx_story *st;
+      Mark();
       if (cur >= deck->nslides || gx_deck_add_box(deck, &deck->slides[cur], GB_TABLE, 480, 1500, 4800, 1800, &b) != GX_OK) { SysBeep(); break; }
       st = gx_deck_box_story(deck, b);
       if (st) gx_story_set_utf8(st, "\t\t\n\t\t\n\t\t", 8);
@@ -3371,21 +3376,22 @@ static void SlideCommand(int item) {
     case slide_DelBox: DeleteBox(); break;
     case slide_New: case slide_Title: {
       gx_u32 at = deck->nslides ? cur + 1 : 0;
+      MarkSlides(at, 0, 1);
       gx_u32 layout = deck->layouts[item == slide_New && deck->nlayouts > 1 ? 1 : 0].oid;
       if (gx_deck_add_slide(deck, layout, at, NULL) == GX_OK) Changed(at); else SysBeep();
       break; }
-    case slide_Dup: if (deck->nslides && gx_deck_duplicate_slide(deck, cur, NULL) == GX_OK) Changed(cur + 1); else SysBeep(); break;
+    case slide_Dup: MarkSlides(cur + 1, 0, 1); if (deck->nslides && gx_deck_duplicate_slide(deck, cur, NULL) == GX_OK) Changed(cur + 1); else SysBeep(); break;
     case slide_Delete:                                     /* a deck keeps at least one slide */
       if (deck->nslides < 2) { SysBeep(); break; }
       if (Ask("Delete this slide?", "Delete", NULL) != 1) break;
-      Mark();
+      MarkSlides(cur, 1, 0);
       if (gx_deck_delete_slide(deck, cur) == GX_OK) {
         if (top) top--;
         Changed(cur < deck->nslides ? cur : deck->nslides - 1);
       }
       break;
-    case slide_Up:   if (cur > 0 && gx_deck_move_slide(deck, cur, cur - 1) == GX_OK) Changed(cur - 1); break;
-    case slide_Down: if (cur + 1 < deck->nslides && gx_deck_move_slide(deck, cur, cur + 1) == GX_OK) Changed(cur + 1); break;
+    case slide_Up:   if (!cur) break; MarkSlides(cur - 1, 2, 2); if (gx_deck_move_slide(deck, cur, cur - 1) == GX_OK) Changed(cur - 1); break;
+    case slide_Down: if (cur + 1 >= deck->nslides) break; MarkSlides(cur, 2, 2); if (gx_deck_move_slide(deck, cur, cur + 1) == GX_OK) Changed(cur + 1); break;
     default: break;
   }
 }
@@ -3400,15 +3406,15 @@ static void Design(int item) {
       b = gx_deck_master_find(deck, GR_FOOTER); st = b ? gx_deck_box_story(deck, b) : NULL;
       if (st) { for (i = 0, n = 0; i < (int)st->tlen && n < FIND_MAX; i++) if (st->text[i] >= 32 && st->text[i] < 127) text[n++] = (char)st->text[i]; text[n] = 0; }
       if (!AskText("Footer on every slide:", text)) return;
-      Mark();
+      MarkDeck();
       if (gx_deck_master_box(deck, GR_FOOTER, text[0] ? text : NULL) != GX_OK) { SysBeep(); return; }
       break;
     case dsn_Numbers:
-      Mark();
+      MarkDeck();
       if (gx_deck_master_box(deck, GR_NUMBER, gx_deck_master_find(deck, GR_NUMBER) ? NULL : "#") != GX_OK) { SysBeep(); return; }
       break;
     case dsn_Dark: {
-      Mark();
+      MarkDeck();
       int ink = gx_common_add_color(&deck->c, 0x0000), paper = gx_common_add_color(&deck->c, 0x0FFF);
       if (ink < 0 || paper < 0) { SysBeep(); return; }
       { gx_bg bg; gx_deck_bg_get(deck, NULL, &bg); deck->masters[0].bg = (gx_u8)(DarkIndex(QDColor(bg.c1, 15)) ? paper : ink); gx_deck_bg_set(deck, NULL, NULL); }
@@ -3458,9 +3464,11 @@ static void SetTransition(int item) {
   if (docWindow) { StartDrawing(docWindow); DrawStatus(); }
 }
 
-/* shortcut: saves and reloads the whole deck, so a big one is slow to edit; store changed slides if so. */
+/* A step is either a record of the slides a change touched or, for what concerns the whole deck (a theme, the masters,
+ * a replace), a saved copy of it all.
+ * shortcut: the latter are saved and loaded whole, seconds in a long deck; record themes and masters too if that matters. */
 static void Undo(int redo) {
-  gx_box *b; gx_story *st; gx_wbuf w; gx_u8 *p; gx_u32 n, at; gx_deck *d = NULL;
+  gx_box *b; gx_story *st; gx_wbuf w; gx_u8 *p; gx_u32 n, at; gx_deck *d = NULL; const gx_snap *top; int rc, slides;
   if (!deck || showWindow) return;
   b = EditBox(); st = b && b->kind != GB_TABLE ? gx_deck_box_story(deck, b) : NULL;   /* a table's text and cells undo together */
   if (st && (redo ? gx_story_redo(st) : gx_story_undo(st)) == GX_OK) {
@@ -3468,14 +3476,29 @@ static void Undo(int redo) {
     anchor = caret; TextChanged(); RedrawEdit(); return;
   }
   LeaveMaster();
-  gx_wb_init(&w);
-  if (gx_deck_save(deck, &w) != 0 || w.err) { gx_wb_free(&w); SysBeep(); return; }
-  if (!gx_hist_step(&hist, redo, &w, cur, &p, &n, &at)) { SysBeep(); return; }
-  if (gx_deck_load(p, n, &d) != 0 || !d) { if (d) gx_deck_free(d); gx_free(p); SysBeep(); return; }
-  gx_free(p);
-  gx_deck_free(deck); deck = d;
-  textMarked = 0; EffStale();
-  Changed(at < d->nslides ? at : d->nslides - 1);
+  for (;;) {
+    top = gx_hist_top(&hist, redo);
+    if (!top) { SysBeep(); return; }
+    gx_wb_init(&w);
+    slides = GX_IS_SLIDES(top->p);
+    rc = slides ? gx_slides_swap(deck, top->p, top->n, &w) : gx_deck_save(deck, &w);
+    EffStale();                                                          /* swap replaces stories */
+    if (!rc) rc = w.err;
+    if (!rc && (w.len != top->n || memcmp(w.p, top->p, (size_t)w.len))) break;
+    gx_wb_free(&w);
+    if (rc && !(slides && rc == GX_E_FORMAT)) { SysBeep(); return; }
+    gx_hist_drop_top(&hist, redo);                                       /* a step that changes nothing */
+  }
+  if (slides) { at = top->tag; gx_hist_swap(&hist, redo, &w, cur); }
+  else {
+    if (!gx_hist_step(&hist, redo, &w, cur, &p, &n, &at)) { SysBeep(); return; }
+    if (gx_deck_load(p, n, &d) != 0 || !d) { if (d) gx_deck_free(d); gx_free(p); SysBeep(); return; }
+    gx_free(p);
+    gx_common_oid_floor(&d->c, deck->c.next_oid);                        /* numbers in later slide records stay unused */
+    gx_deck_free(deck); deck = d; EffStale();
+  }
+  textMarked = 0;
+  Changed(at < deck->nslides ? at : deck->nslides - 1);
 }
 
 static void InitMenus(void) {

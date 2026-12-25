@@ -114,7 +114,7 @@ int gx_deck_set_layout(gx_deck *d, gx_u32 i, gx_u32 oid) {
     if (!st || st->tlen <= 1) gx_deck_delete_box(d, s, k);
   }
   s->layout_oid = oid;
-  gx_deck_defaults(d);
+  gx_deck_slide_defaults(d, i);
   return GX_OK;
 }
 int gx_deck_reset_slide(gx_deck *d, gx_u32 i) {
@@ -145,7 +145,7 @@ int gx_deck_reset_slide(gx_deck *d, gx_u32 i) {
       }
     }
   }
-  gx_deck_defaults(d);
+  gx_deck_slide_defaults(d, i);
   return GX_OK;
 }
 

@@ -396,6 +396,7 @@ static int import_deck(Lines *L, gx_wbuf *out) {
     if (nf < 0) { rc = GX_E_NOMEM; break; }
     if (!strcmp(f[0], "SLIDE") && nf >= 2) {
       int lay = atoi(f[1]); gx_u32 oid; if (lay < 0 || (gx_u32)lay >= d->nlayouts) lay = 1;
+      gx_deck_defaults(d);                       /* the slides before it have their text now */
       rc = gx_deck_add_slide(d, d->layouts[lay].oid, d->nslides, &oid); cur = rc ? NULL : &d->slides[d->nslides - 1];
       if (cur && nf >= 3 && atoi(f[2])) { gx_trans t; memset(&t, 0, sizeof t); t.kind = (gx_u8)atoi(f[2]); t.duration_ms = nf >= 4 ? (gx_u16)atoi(f[3]) : 500; t.dir = nf >= 5 ? (gx_u8)atoi(f[4]) : 0; if (gx_deck_set_transition(d, cur, &t)) loss("transition", f[2]); }
     } else if (cur && (!strcmp(f[0], "TITLE") || !strcmp(f[0], "BODY") || !strcmp(f[0], "SUB")) && nf >= 2) {
