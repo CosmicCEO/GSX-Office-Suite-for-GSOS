@@ -926,7 +926,11 @@ static void InvertCaret(void) {       /* inverts the caret, or the selection; th
   if (!Editable()) return;
   if (anchor == caret) {
     if (Unlaid(caret)) return;             /* it is below the window */
-    if (CaretRect(&r, caret) && !(ruler && r.v1 < orgY + ruler)) { InvertRect(&r); caretShown = !caretShown; }
+    if (CaretRect(&r, caret) && !(ruler && r.v1 < orgY + ruler)) {
+      Rect vis; GetPortRect(&vis);
+      if (r.v1 < vis.v2 && r.v2 > vis.v1) InvertRect(&r);      /* far off, its row is outside QuickDraw's range */
+      caretShown = !caretShown;
+    }
   } else {
     gx_u32 lo = anchor < caret ? anchor : caret, hi = anchor < caret ? caret : anchor, i;
     int ox, oy; const gx_layout *l = Active(&ox, &oy); Rect vis; gx_s32 lo8, hi8;
