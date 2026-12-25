@@ -98,6 +98,14 @@ int  gx_cells_snap(const gx_grid *g, const gx_area *a, int whole, gx_wbuf *w);
 int  gx_cells_swap(gx_grid *g, const gx_u8 *rec, gx_u32 n, gx_wbuf *inverse, gx_area *done);
 gx_u32 gx_cells_head(const gx_u8 *rec, gx_u32 n, gx_area *a);  /* a: its block. Two records that are equal up to the result differ only in cells */
 #define GX_IS_CELLS(p) ((p)[0] == 'c')     /* a cell record, not a saved document */
+/* Inserting (n > 0) or deleting (n < 0) rows or columns from `at` on; band: only the cells of columns (rows) lo..hi move. */
+typedef struct { gx_u32 sheet, at, lo, hi; long n; int columns, band; } gx_shift;
+/* Undo record for op, taken before it: the opposite edit and what that would not bring back. */
+int  gx_shift_snap(const gx_grid *g, const gx_shift *op, gx_wbuf *w);
+/* Apply such a record, or change nothing; inverse gets the record that takes it back, op what was done: recalculate that. */
+int  gx_shift_swap(gx_grid *g, const gx_u8 *rec, gx_u32 n, gx_wbuf *inverse, gx_shift *op);
+int  gx_shift_recalc(gx_grid *g, const gx_shift *op);
+#define GX_IS_SHIFT(p) ((p)[0] == 's')
 int  gx_grid_formula_text(const gx_grid *g, const gx_gcell *c, gx_wbuf *w);          /* unparse (no '=') */
 int  gx_grid_display(const gx_grid *g, const gx_sheet *sh, const gx_gcell *c, gx_wbuf *w);  /* formatted text of the value */
 int  gx_grid_cell_ref(gx_wbuf *w, gx_u32 row, gx_u16 col);                           /* "A1" */

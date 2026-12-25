@@ -5,7 +5,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define GX_MAX_CELLS 1000000u
 
 /* ---------- model ---------- */
 void gx_sheet_free(gx_sheet *sh) {
@@ -1098,9 +1097,10 @@ bad:
 /* ---------- undo of a block of cells ----------
  * 'c', u8 sheet, u8 whole, vu r1 c1 r2 c2, vu length and then for a typed value the widths of the columns, u16 each, else (whole)
  * all that the sheet holds besides cells, as a small file; vu count, the cells there: vu row, vu col, then as in the file. */
+static int area_ok(const gx_grid *g, const gx_area *a) { return a->sheet < g->nsheets && a->r1 <= a->r2 && a->r2 < GX_MAX_ROWS && a->c1 <= a->c2 && a->c2 < GX_MAX_COLS; }
 int gx_cells_snap(const gx_grid *g, const gx_area *a, int whole, gx_wbuf *w) {
   const gx_sheet *sh; gx_u32 i, first, end, n = 0; gx_node *sg; gx_wbuf part; int rc = GX_OK;
-  if (a->sheet >= g->nsheets || a->r1 > a->r2 || a->r2 >= GX_MAX_ROWS || a->c1 > a->c2 || a->c2 >= GX_MAX_COLS) return GX_E_FORMAT;
+  if (!area_ok(g, a)) return GX_E_FORMAT;
   sh = g->sheets[a->sheet];
   gx_wb_u8(w, 'c'); gx_wb_u8(w, (gx_u8)a->sheet); gx_wb_u8(w, whole != 0);
   gx_wb_vu(w, a->r1); gx_wb_vu(w, a->c1); gx_wb_vu(w, a->r2); gx_wb_vu(w, a->c2);
@@ -1151,13 +1151,22 @@ static void widen(gx_area *d, gx_u32 row, gx_u16 c1, gx_u16 c2) {
   if (c1 < d->c1) d->c1 = c1;
   if (c2 > d->c2) d->c2 = c2;
 }
-int gx_cells_swap(gx_grid *g, const gx_u8 *rec, gx_u32 len, gx_wbuf *inverse, gx_area *done) {
+/* The cells of the rows of a are lo..hi - 1, keep of them outside a. How many cells the sheet has with n in place of the others. */
+static gx_u32 place_of(const gx_sheet *sh, const gx_area *a, gx_u32 n, gx_u32 *lo, gx_u32 *hi, gx_u32 *keep) {
+  gx_u32 i;
+  *lo = gx_sheet_lower(sh, a->r1, 0); *hi = gx_sheet_lower(sh, a->r2 + 1, 0);
+  for (i = *lo, *keep = 0; i < *hi; i++) if (sh->cells[i].col < a->c1 || sh->cells[i].col > a->c2) ++*keep;
+  return sh->ncells - (*hi - *lo) + *keep + n;
+}
+int gx_cells_swap(gx_grid *g, const gx_u8 *rec, gx_u32 len, gx_wbuf *inverse, gx_area *done) { return gx_cells_swap_after(g, rec, len, inverse, done, NULL, NULL); }
+int gx_cells_swap_after(gx_grid *g, const gx_u8 *rec, gx_u32 len, gx_wbuf *inverse, gx_area *done, int (*first)(gx_grid *, void *), void *arg) {
   gx_rbuf r; gx_area a; gx_sheet *sh, *part = NULL; gx_node *list = NULL; gx_gcell *v = NULL; const gx_u8 *widths;
-  gx_u32 i, k, q, n = 0, nw, got = 0, lo, hi, keep = 0, total, last; int whole, rc = GX_E_FORMAT;
+  gx_u32 i, k, q, n = 0, nw, got = 0, lo, hi, keep, total, last; int whole, rc = GX_E_FORMAT;
   gx_rb_init(&r, rec, len);
   if (rec_head(&r, &a, &whole, &widths, &nw)) return GX_E_FORMAT;
   n = gx_rb_vu(&r); if (r.err || n > GX_MAX_CELLS) return GX_E_FORMAT;
-  if ((rc = gx_cells_snap(g, &a, whole, inverse))) return rc;            /* it checks the area */
+  if (!area_ok(g, &a)) return GX_E_FORMAT;
+  if (inverse && (rc = gx_cells_snap(g, &a, whole, inverse))) return rc;
   /* read all of the record first: nothing changes if that fails */
   sh = g->sheets[a.sheet];
   v = (gx_gcell *)gx_alloc((n + 1) * (gx_u32)sizeof(gx_gcell)); if (!v) return GX_E_NOMEM;
@@ -1173,14 +1182,13 @@ int gx_cells_swap(gx_grid *g, const gx_u8 *rec, gx_u32 len, gx_wbuf *inverse, gx
     if ((rc = load_parts(g, part, list->kids))) goto bad;
     gx_node_free_list(list); list = NULL;
   } else if (nw != (gx_u32)(a.c2 - a.c1 + 1) * 2) { rc = GX_E_FORMAT; goto bad; }
-  lo = gx_sheet_lower(sh, a.r1, 0); hi = gx_sheet_lower(sh, a.r2 + 1, 0);
-  for (i = lo; i < hi; i++) if (sh->cells[i].col < a.c1 || sh->cells[i].col > a.c2) keep++;
-  total = sh->ncells - (hi - lo) + keep + n;
+  total = first ? sh->ncells + n : place_of(sh, &a, n, &lo, &hi, &keep);     /* first: at most */
   if (total > sh->cap) {
     gx_gcell *np = total > GX_MAX_CELLS ? NULL : (gx_gcell *)gx_realloc(sh->cells, total * (gx_u32)sizeof(gx_gcell));
     if (!np) { rc = GX_E_NOMEM; goto bad; }
     sh->cells = np; sh->cap = total;
   }
+  if (first) { if ((rc = first(g, arg))) goto bad; total = place_of(sh, &a, n, &lo, &hi, &keep); }
   /* from here on nothing can fail */
   done->sheet = a.sheet; done->r1 = GX_MAX_ROWS; done->r2 = 0; done->c1 = GX_MAX_COLS; done->c2 = 0;
   last = gx_sheet_last(sh);

@@ -43,4 +43,13 @@ typedef struct { double *v; gx_u32 n, cap; } gx_nums;
 gx_u8 gx_gather(gx_ectx *e, gx_val *a, int n, gx_nums *out);            /* numbers of the arguments; error code */
 int gx_wild(const char *pattern, const char *s);                        /* whole-string wildcard match, no case */
 void gx_serial_ymd(long days, long *y, int *m, int *d);                 /* 1900 date system */
+#define GX_MAX_CELLS 1000000u
+/* gx_cells_swap, with first called when nothing but it can fail any more, before the first change. inverse may be NULL. */
+int gx_cells_swap_after(gx_grid *g, const gx_u8 *rec, gx_u32 len, gx_wbuf *inverse, gx_area *done, int (*first)(gx_grid *, void *), void *arg);
+/* a number inside a formula's tokens, read in place */
+#ifdef __ORCAC__
+#define U16(p) (*(const gx_u16 *)(p))
+#else
+#define U16(p) ((gx_u16)((p)[0] | ((gx_u16)(p)[1] << 8)))
+#endif
 #endif

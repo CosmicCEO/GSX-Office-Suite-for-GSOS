@@ -1,5 +1,6 @@
 #include "t.h"
 #include "../core/gsx_grid.h"
+#include "../core/gsx_ref.h"
 #include <math.h>
 
 static gx_grid *G;
@@ -611,6 +612,71 @@ static void test_block_undo(void) {
   gx_wb_init(&inv); CHECK_EQ(gx_cells_swap(G, w.p, w.len, &inv, &a), 0); CHECK(a.r1 == 1 && a.r2 == 1); CHECK_EQ(gx_grid_recalc_area(G, &a), 0); CHECK(numat("C1") == 7);
   gx_wb_free(&w); gx_wb_free(&inv); gx_grid_free(G);
 }
+/* The formulas as gx_ref_rewrite, which copies them, would leave them: inserting and deleting edit them in place. */
+typedef struct { gx_gcell c; int gone; } Tok;
+static int by_rewrite(const gx_shift *op, Tok *v) {
+  Ed d; gx_u32 s, i; int n = 0;
+  memset(&d, 0, sizeof d); d.shift = 1; d.columns = op->columns; d.target = (int)op->sheet; d.at = op->at; d.n = op->n; d.band = op->band; d.lo = (long)op->lo; d.hi = (long)op->hi;
+  for (s = 0; s < G->nsheets; s++) for (i = 0; i < G->sheets[s]->ncells && n < NFX; i++) {
+    const gx_gcell *c = &G->sheets[s]->cells[i]; long x = op->columns ? c->col : (long)c->row, y = op->columns ? (long)c->row : c->col;
+    if (c->type != GC_FORMULA) continue;
+    v[n].c = *c; v[n].c.tok = (gx_u8 *)gx_alloc(c->ntok); memcpy(v[n].c.tok, c->tok, (size_t)c->ntok);
+    v[n].gone = s == op->sheet && op->n < 0 && x >= (long)op->at && x < (long)op->at - op->n && (!op->band || (y >= (long)op->lo && y <= (long)op->hi));
+    d.own = (int)s; CHECK_EQ(gx_ref_rewrite(&v[n].c, &d), 0); n++;
+  }
+  return n;
+}
+static void check_tokens(Tok *v, int n) {
+  gx_u32 s, i; int k, bad = 0;
+  for (k = 0; k < n; k++) {
+    int found = v[k].gone;                                              /* their order can change: look each one up */
+    for (s = 0; s < G->nsheets && !found; s++) for (i = 0; i < G->sheets[s]->ncells && !found; i++) {
+      const gx_gcell *c = &G->sheets[s]->cells[i];
+      found = c->type == GC_FORMULA && c->ntok == v[k].c.ntok && !memcmp(c->tok, v[k].c.tok, (size_t)c->ntok);
+    }
+    if (!found) bad++;
+    gx_free(v[k].c.tok);
+  }
+  CHECK_EQ(bad, 0);
+}
+/* Undoing and redoing inserts and deletes from their records gives back every byte, and results that need no calculation. */
+static void test_shift_undo(void) {
+  static gx_wbuf state[6]; static gx_hist h; static Tok toks[NFX]; int i, k, n, nt, bad = 0, kept = 0; gx_wbuf w, inv, now; gx_shift op, got; const gx_snap *t; gx_sheet *sh;
+  for (i = 0; i < T_STEPS_GRID / 20; i++) {
+    rnd_doc(i & 1); gx_hist_clear(&h); sh = G->sheets[rnd(2)];
+    if (i % 3 == 0) { gx_grid_set_merge(sh, 9, 7, 11, 8); sh->colw[rnd(5)] = 700; sh->rowh = (gx_u16 *)gx_alloc(24); sh->nrowh = 12; sh->rowh[rnd(12)] = 160; sh->rowh[rnd(12)] = GX_HIDDEN; }
+    if (i % 7 == 0) { if (i & 1) { F("H20", "SUM(B8:B2)&\"x\"&TRUE&NoSuch(1.5)&some"); F("H21", "SUM(A65530:A65535)+A65534"); } gx_grid_define_name(G, "low", 0, 65533u, 1, 65533u, 1); F("H22", "low+1"); }
+    gx_grid_recalc(G);
+    for (n = 0; n < 5; n++) {
+      int rc;
+      memset(&op, 0, sizeof op); op.sheet = rnd(4) == 0; op.columns = rnd(3) == 0; op.at = rnd(op.columns ? 8 : 16); op.n = 1 + (long)rnd(3); if (rnd(2)) op.n = -op.n;
+      if (rnd(3) == 0) { op.band = 1; op.lo = rnd(6); op.hi = op.lo + rnd(4); }
+      sheets_of(&state[n]); gx_wb_init(&w); CHECK_EQ(gx_shift_snap(G, &op, &w), 0); nt = by_rewrite(&op, toks); sh = G->sheets[op.sheet]; k = (int)(op.n < 0 ? -op.n : op.n);
+      rc = !op.band ? gx_grid_shift(G, sh, op.columns, op.at, op.n)
+         : op.columns ? gx_grid_shift_cells(G, sh, op.lo, (gx_u16)op.at, op.hi, (gx_u16)(op.at + k - 1), 0, op.n > 0) : gx_grid_shift_cells(G, sh, op.at, (gx_u16)op.lo, op.at + k - 1, (gx_u16)op.hi, 1, op.n > 0);
+      if (rc) { while (nt) { nt--; gx_free(toks[nt].c.tok); } sheets_of(&now); CHECK(same_bytes(&now, &state[n])); gx_wb_free(&now); gx_wb_free(&w); gx_wb_free(&state[n]); n--; continue; }     /* refused */
+      check_tokens(toks, nt); same_as_full(); gx_hist_mark(&h, &w, 0);
+    }
+    sheets_of(&state[5]);
+    for (k = 0; k < 4; k++) for (n = 0; n < 5; n++) {                   /* back, forth, back, forth */
+      t = gx_hist_top(&h, k & 1); CHECK(t != NULL); if (!t) break;
+      if (G->calc_ok) kept++;
+      gx_wb_init(&inv); CHECK_EQ(gx_shift_swap(G, t->p, t->n, &inv, &got), 0); CHECK_EQ(gx_shift_recalc(G, &got), 0); gx_hist_swap(&h, k & 1, &inv, 0);
+      sheets_of(&now); if (!same_bytes(&now, &state[k & 1 ? n + 1 : 4 - n])) bad++;
+      gx_wb_free(&now); same_as_full();
+    }
+    CHECK_EQ(bad, 0);
+    if (i % 10 == 0) {                                                  /* a damaged record changes nothing */
+      gx_u32 cut; memset(&op, 0, sizeof op); op.at = 3; op.n = -2; gx_wb_init(&w); gx_shift_snap(G, &op, &w); sheets_of(&state[0]);
+      CHECK_EQ(gx_grid_shift(G, S(), 0, 3, -2), 0); gx_wb_free(&state[1]); sheets_of(&state[1]);
+      for (cut = 0; cut < w.len; cut += 37) { gx_wb_init(&inv); if (!gx_shift_swap(G, w.p, cut, &inv, &got)) bad++; gx_wb_free(&inv); }
+      sheets_of(&now); CHECK(same_bytes(&now, &state[1])); CHECK_EQ(bad, 0); gx_wb_free(&now); gx_wb_free(&w);
+    }
+    for (n = 0; n < 6; n++) gx_wb_free(&state[n]);
+    gx_hist_clear(&h); gx_grid_free(G);
+  }
+  CHECK(kept > i);                                                      /* a good part was not calculated in full */
+}
 static double val(const char *formula) {          /* calculate in a scratch cell */
   F("Z90", formula); gx_grid_recalc(G); return numat("Z90");
 }
@@ -977,4 +1043,4 @@ static void test_review_08(void) {
   gx_wb_init(&w); CHECK_EQ(gx_grid_save(G, &w), 0); CHECK_EQ(gx_grid_load(w.p, w.len, &back), 0);
   gx_wb_free(&w); gx_grid_free(back); gx_grid_free(G);
 }
-int main(void) { RUN(test_review_08); RUN(test_nesting_limit); RUN(test_073); RUN(test_rules_filter_paint); RUN(test_copy_sheet_refs); RUN(test_copy_replace); RUN(test_cell_styles); RUN(test_format_choices); RUN(test_typed); RUN(test_func_set_c); RUN(test_071); RUN(test_library); RUN(test_names_tables); RUN(test_cells_merge_series); RUN(test_history); RUN(test_incremental); RUN(test_moved); RUN(test_reach); RUN(test_stored_results); RUN(test_block_undo); RUN(test_sheet_ops); RUN(test_replace); RUN(test_arith); RUN(test_func_set_a); RUN(test_func_set_b); RUN(test_edit_ops); RUN(test_decimals); RUN(test_chain); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }
+int main(void) { RUN(test_review_08); RUN(test_nesting_limit); RUN(test_073); RUN(test_rules_filter_paint); RUN(test_copy_sheet_refs); RUN(test_copy_replace); RUN(test_cell_styles); RUN(test_format_choices); RUN(test_typed); RUN(test_func_set_c); RUN(test_071); RUN(test_library); RUN(test_names_tables); RUN(test_cells_merge_series); RUN(test_history); RUN(test_incremental); RUN(test_moved); RUN(test_reach); RUN(test_stored_results); RUN(test_block_undo); RUN(test_shift_undo); RUN(test_sheet_ops); RUN(test_replace); RUN(test_arith); RUN(test_func_set_a); RUN(test_func_set_b); RUN(test_edit_ops); RUN(test_decimals); RUN(test_chain); RUN(test_dates); RUN(test_refs_funcs); RUN(test_sheets_and_unparse); RUN(test_numfmt); RUN(test_csv_sort_input); RUN(test_save_load); RUN(test_hostile); DONE(); }

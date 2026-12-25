@@ -916,10 +916,24 @@ static int SpillsIn(const gx_area *a) {
   return 0;
 }
 static int Unpinned(gx_u32 r, gx_u16 c); static int Relook(int draw);
+/* Draws the formulas that the recalculation changed, except in a, which is drawn already. 0: it cannot, one is half under a frozen pane. */
+static int Results(const gx_area *a, const Rect *vis) {
+  gx_u32 k; gx_gcell *x; Rect b;
+  curFont = -1; UseFont(0, 0);
+  for (k = sheet->ncells, x = sheet->cells; k; k--, x++) if (x->row >= a->r1 && x->row <= a->r2 && x->col >= a->c1 && x->col <= a->c2) x->vis = 0;
+  x = gx_sheet_cell(sheet, selR, selC);                                 /* Relook leaves out the active cell */
+  CellRect(selR, selC, &b);
+  if (x && x->type == GC_FORMULA && GX_CHANGED(x) && Shows((int)selR, (int)selC, &b, vis)) {
+    if (!Unpinned(selR, selC)) return 0;
+    DrawCell(selR, selC);
+  }
+  return Relook(1);
+}
 /* Shown() when only cells of a changed, and if calculated, results of formulas anywhere: draws no more than those.
- * spilled: SpillsIn before the change. */
+ * spilled: SpillsIn before the change. calculated 2: also in manual mode. */
+static int wasX[NCOLS + 1], wasY[NROWS + 1];
 static void ShownIn(const gx_area *a, int spilled, int calculated) {
-  static int wasX[NCOLS + 1], wasY[NROWS + 1]; Rect vis, b, e; gx_u32 k; gx_gcell *x;
+  Rect vis, b, e;
   if (quiet || !docWindow || editing || spilled || a->sheet != cur || sheet->cond.n || sheet->nmerges || (int)a->r1 < FrozenR() || (int)a->c1 < FrozenC()) { Shown(); return; }
   memcpy(wasX, colX, sizeof wasX); memcpy(wasY, rowY, sizeof wasY);
   Layout();
@@ -937,18 +951,7 @@ static void ShownIn(const gx_area *a, int spilled, int calculated) {
   if (b.h2 > vis.h2) b.h2 = vis.h2;
   if (b.v2 > vis.v2) b.v2 = vis.v2;
   if (b.h1 < b.h2 && b.v1 < b.v2) DrawPart(&vis, b.h1, b.v1, b.h2, b.v2);
-  if (calculated && !manualCalc) {
-    curFont = -1; UseFont(0, 0);
-    for (k = sheet->ncells, x = sheet->cells; k; k--, x++)              /* these are drawn already */
-      if (x->row >= a->r1 && x->row <= a->r2 && x->col >= a->c1 && x->col <= a->c2) x->vis = 0;
-    x = gx_sheet_cell(sheet, selR, selC);                               /* Relook leaves out the active cell */
-    CellRect(selR, selC, &b);
-    if (x && x->type == GC_FORMULA && GX_CHANGED(x) && Shows((int)selR, (int)selC, &b, &vis)) {
-      if (!Unpinned(selR, selC)) { Shown(); return; }
-      DrawCell(selR, selC);
-    }
-    if (!Relook(1)) { Shown(); return; }
-  }
+  if (calculated > (manualCalc != 0) && !Results(a, &vis)) { Shown(); return; }
   TableChecks();
   ShowSelection();
 }
@@ -981,10 +984,10 @@ static void CursorAt(gx_u32 at) {
   selC = ancC = (gx_u16)((at >> 16) & 0xFF); selR = ancR = at & 0xFFFFUL;
 }
 
-/* A step is either a record of one block (typing, formats, paste, sizes) or a saved copy of the whole document.
- * shortcut: the latter (inserting, deleting, sheets, names, tables, Replace) are saved and reloaded whole, slow on big documents. */
+/* A step is a record of one block (typing, formats, paste, sizes) or of an insert or delete, or a saved copy of the whole document.
+ * shortcut: the latter (sheets, names, tables, Replace) are saved and reloaded whole, slow on big documents. */
 static void Undo(int redo) {
-  const gx_snap *top; gx_wbuf w; gx_u8 *p; gx_u32 n, at; gx_grid *g = NULL; gx_area a; int spill = 0;
+  const gx_snap *top; gx_wbuf w; gx_u8 *p; gx_u32 n, at; gx_grid *g = NULL; gx_area a; gx_shift op; int spill = 0;
   if (!grid || message) return;
   if (editing) { editing = 0; entryLen = 0; entry[0] = 0; RedrawAll(); return; }
   for (;;) {
@@ -995,6 +998,12 @@ static void Undo(int redo) {
       gx_cells_head(top->p, top->n, &a); spill = a.sheet != cur || SpillsIn(&a);
       if (top->n > 10L * BUSY_CELLS) Busy();
       if (gx_cells_swap(grid, top->p, top->n, &w, &a) != 0 || w.err) { grid->calc_ok = 0; gx_wb_free(&w); SysBeep(); return; }
+    } else if (GX_IS_SHIFT(top->p)) {
+      BusyIfLarge();
+      a.sheet = cur; a.r1 = 0; a.r2 = NROWS - 1; a.c1 = 0; a.c2 = NCOLS - 1; spill = SpillsIn(&a);
+      SelHide();
+      if (gx_shift_swap(grid, top->p, top->n, &w, &op) != 0 || w.err) { gx_wb_free(&w); SysBeep(); ShowSelection(); return; }
+      if (op.sheet != cur) spill = 1;                       /* another sheet is on the screen */
     } else if (BusyIfLarge(), gx_grid_save(grid, &w) != 0 || w.err) { gx_wb_free(&w); SysBeep(); return; }
     if (w.len != top->n || memcmp(w.p, top->p, (size_t)w.len)) break;
     gx_wb_free(&w); gx_hist_drop_top(&hist, redo);              /* a step that changes nothing */
@@ -1008,6 +1017,11 @@ static void Undo(int redo) {
     CursorAt(at);
     if (a.r1 <= a.r2) RecalcArea(&a);             /* else only looks came back */
     if (only) ShownIn(&b, spill, a.r1 <= a.r2); else Shown();
+  } else if (GX_IS_SHIFT(top->p)) {
+    at = top->tag;
+    gx_hist_swap(&hist, redo, &w, Place());
+    CursorAt(at);
+    if (gx_shift_recalc(grid, &op)) Changed(); else ShownMoved(&op, spill);
   } else {
     if (!gx_hist_step(&hist, redo, &w, Place(), &p, &n, &at)) { SysBeep(); return; }
     if (gx_grid_load(p, n, &g) != 0 || !g) { gx_free(p); SysBeep(); return; }
@@ -1260,10 +1274,79 @@ static void Decimals(int delta) {
   if (code[0]) SetFormat(code);
 }
 
+/* Shown() after rows, columns or a block of cells moved: moves the pixels of whole rows and columns, and draws what they
+ * uncover, the row numbers or column letters, and the results that changed. The selection was hidden before the edit. spilled: some cell was drawn beyond its edges then. */
+static void ShownMoved(const gx_shift *op, int spilled) {
+  static RegionHndl gap = NULL; gx_area a; Rect vis, d; int i, by = 0, room, top, at = (int)op->at;
+  a.sheet = op->sheet; a.r1 = 0; a.r2 = NROWS - 1; a.c1 = 0; a.c2 = NCOLS - 1;
+  if (op->columns) { a.c1 = (gx_u16)at; if (op->band) { a.r1 = op->lo; a.r2 = op->hi; } } else { a.r1 = op->at; if (op->band) { a.c1 = (gx_u16)op->lo; a.c2 = (gx_u16)op->hi; } }
+  if (op->at >= (gx_u32)(op->columns ? NCOLS : NROWS) || a.r2 >= NROWS || a.c2 >= NCOLS || sheet->ntables || sheet->filt.n || !showLines) { Shown(); return; }
+  if (op->band) { ShownIn(&a, spilled, 2); return; }
+  if (quiet || !docWindow || editing || spilled || a.sheet != cur || sheet->cond.n || sheet->nmerges || at < (op->columns ? FrozenC() : FrozenR())) { Shown(); return; }
+  memcpy(wasX, colX, sizeof wasX); memcpy(wasY, rowY, sizeof wasY);
+  Layout();
+  if (op->columns ? memcmp(wasY, rowY, sizeof wasY) || wasX[NCOLS] != colX[NCOLS] : memcmp(wasX, colX, sizeof wasX) || wasY[NROWS] != rowY[NROWS]) { Shown(); return; }
+  if (SpillsIn(&a)) { Shown(); return; }
+  StartDrawing(docWindow);
+  GetPortRect(&vis);
+  if (!Whole(&vis) || vis.h1 != drawnX || vis.v1 != drawnY || vis.h2 - vis.h1 != drawnW || vis.v2 - vis.v1 != drawnH) { Shown(); return; }
+  dirty = 1; orgX = vis.h1; orgY = vis.v1;
+  if (!gap) gap = NewRgn();
+  i = at + (int)(op->n < 0 ? -op->n : op->n);
+  if (op->columns) {
+    if (i <= NCOLS) by = op->n > 0 ? colX[i] - colX[at] : wasX[at] - wasX[i];
+    top = colX[at]; if (top < orgX + colX[FrozenC()]) top = orgX + colX[FrozenC()];
+    room = vis.h2 - top; i = by < 0 ? -by : by;
+    SetRect(&d, top, vis.v1 + TOP_Y, vis.h2, vis.v2);
+    if (room > 0) {
+      /* sideways only by multiples of 8: the dithered colours. The place itself must be in sight, or what is uncovered is not empty. */
+      if (by && !(by & 7) && i < room && top == colX[at]) {
+        ScrollRect(&d, by, 0, gap);
+        if (by > 0) DrawPart(&vis, top, d.v1, top + by + 1, d.v2); else DrawPart(&vis, vis.h2 + by - 1, d.v1, vis.h2, d.v2);
+        DrawPart(&vis, top, d.v1, vis.h2, d.v1 + HDR_H + 1);
+        a.c1 = NCOLS;                                       /* its cells moved without the new results */
+      } else DrawPart(&vis, d.h1, d.v1, d.h2, d.v2);
+    }
+  } else {
+    if (i <= NROWS) by = op->n > 0 ? rowY[i] - rowY[at] : wasY[at] - wasY[i];
+    top = rowY[at]; if (top < orgY + rowY[FrozenR()]) top = orgY + rowY[FrozenR()];
+    room = vis.v2 - top; i = by < 0 ? -by : by;
+    SetRect(&d, vis.h1, top, vis.h2, vis.v2);
+    if (room > 0) {
+      if (by && i < room && top == rowY[at]) {
+        ScrollRect(&d, 0, by, gap);
+        if (by > 0) DrawPart(&vis, d.h1, top, d.h2, top + by + 1); else DrawPart(&vis, d.h1, vis.v2 + by - 1, d.h2, vis.v2);
+        DrawPart(&vis, d.h1, top, d.h1 + HDR_W + 1, d.v2);
+        a.r1 = NROWS;
+      } else DrawPart(&vis, d.h1, d.v1, d.h2, d.v2);
+    }
+  }
+  if (!Results(&a, &vis)) { Shown(); return; }
+  TableChecks();
+  ShowSelection();
+}
+/* What takes it back is recorded, not the whole document. */
+static void ShiftBy(gx_shift *op) {
+  gx_wbuf w; int rc, bad, spill = 0; gx_area a;
+  a.sheet = cur; a.r1 = 0; a.r2 = NROWS - 1; a.c1 = 0; a.c2 = NCOLS - 1;
+  op->sheet = cur;
+  BusyIfLarge();
+  spill = SpillsIn(&a);
+  SelHide();
+  gx_wb_init(&w); bad = gx_shift_snap(grid, op, &w) || w.err;
+  if (!op->band) rc = gx_grid_shift(grid, sheet, op->columns, op->at, op->n);
+  else if (op->columns) rc = gx_grid_shift_cells(grid, sheet, op->lo, (gx_u16)op->at, op->hi, (gx_u16)(op->at + (op->n < 0 ? -op->n : op->n) - 1), 0, op->n > 0);
+  else rc = gx_grid_shift_cells(grid, sheet, op->at, (gx_u16)op->lo, op->at + (op->n < 0 ? -op->n : op->n) - 1, (gx_u16)op->hi, 1, op->n > 0);
+  if (rc && rc != GX_E_NOMEM) { gx_wb_free(&w); SysBeep(); if (docWindow) ShowSelection(); return; }     /* refused: nothing changed */
+  if (bad) { gx_wb_free(&w); gx_hist_clear(&hist); SysBeep(); } else gx_hist_mark(&hist, &w, Place());
+  if (rc) Edited(rc); else ShownMoved(op, spill);
+}
 static void Shift(int columns, long sign) {
-  gx_u32 at = columns ? (gx_u32)C1() : R1(), count = columns ? (gx_u32)(C2() - C1()) + 1 : R2() - R1() + 1;
+  gx_shift op;
   if (!grid) return;
-  Edited(gx_grid_shift(grid, sheet, columns, at, sign * (long)count));
+  memset(&op, 0, sizeof op); op.columns = columns; op.at = columns ? (gx_u32)C1() : R1();
+  op.n = sign * (columns ? (long)(C2() - C1()) + 1 : (long)(R2() - R1()) + 1);
+  ShiftBy(&op);
 }
 
 static void Resize(int columns, int delta, int exact) {
@@ -1657,8 +1740,11 @@ static void Unmerge(void) {
 }
 
 static void ShiftCells(int down, int insert) {
+  gx_shift op;
   if (!grid) return;
-  Edited(gx_grid_shift_cells(grid, sheet, R1(), C1(), R2(), C2(), down, insert));
+  op.band = 1; op.columns = !down; op.at = down ? R1() : (gx_u32)C1(); op.lo = down ? (gx_u32)C1() : R1(); op.hi = down ? (gx_u32)C2() : R2();
+  op.n = down ? (long)(R2() - R1()) + 1 : (long)(C2() - C1()) + 1; if (!insert) op.n = -op.n;
+  ShiftBy(&op);
 }
 
 static void ClearCells(int contents) {          /* Clear All (contents too) or Clear Formats */
@@ -3144,8 +3230,7 @@ static void HandleMenu(int item) {
   }
   if (Changes(item) && grid && !message) {
     if (editing) Commit();
-    if ((item >= 300 && item <= 303) || (item >= 506 && item <= 509)) Mark();       /* inserting and deleting move references everywhere */
-    else if (item != 253 && item != 265) MarkSel();                                  /* pasting marks what it covers */
+    if (!(item >= 300 && item <= 303) && !(item >= 506 && item <= 509) && item != 253 && item != 265) MarkSel();     /* inserting, deleting and pasting mark what they change */
   }
   switch (item) {
     case 610: Restyle(GX_XF_FACE, GF_STRIKE); break;

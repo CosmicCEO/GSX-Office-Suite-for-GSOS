@@ -661,11 +661,6 @@ int gx_formula_uses(const gx_u8 *tok, gx_u32 n, gx_u16 id1, gx_u16 id2) {
   return 0;
 }
 /* The tokens are read in place: this runs for every formula after every edit, and gx_rb_u8 calls were most of its time. */
-#ifdef __ORCAC__
-#define U16(p) (*(const gx_u16 *)(p))
-#else
-#define U16(p) ((gx_u16)((p)[0] | ((gx_u16)(p)[1] << 8)))
-#endif
 /* w->blk set: whether it reads one of those blocks, in e->hit. Otherwise need() for each reference. */
 static int need_refs(gx_ectx *e, Work *w, gx_u32 own, const gx_u8 *tok, gx_u32 n) {
   static char name[256];
