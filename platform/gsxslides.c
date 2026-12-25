@@ -38,6 +38,7 @@
 #include <scrap.h>
 #include <memory.h>
 #include <font.h>
+#include <qdaux.h>
 #include <locator.h>
 
 #include "gsx_deck.h"
@@ -213,8 +214,8 @@ static void SetView(int how);
 static void Picked(gx_u32 *m);
 static void ToggleSel(int k);
 static void DrawSorter(void);
-static void SorterClick(Point p, int clicks);
 static void SorterSelect(gx_u32 i);
+static void SorterClick(Point p, int clicks);
 static void DrawTableDrag(Point from);
 static void HideSlide(void);
 static void SlideCommand(int item);
@@ -231,6 +232,11 @@ static gx_hist hist;                    /* undo and redo */
 static int textMarked = 0;              /* this visit to a box already has its undo step */
 
 static void Reset(void) { dupOid = 0; fmtText = fmtShape = 0; sorter = 0; drawTable = 0; selMask[0] = selMask[1] = 0; cur = 0; top = 0; editBox = -1; selBox = -1; caret = 0; anchor = 0; dirty = 0; message = NULL; }
+
+/* The watch, for what takes over a second. The main loop puts the arrow back, and so does a question. */
+static int busy = 0;
+static void Busy(void) { if (!busy && !showWindow && QDAuxStatus()) { WaitCursor(); busy = 1; } }
+static void Ready(void) { if (busy && !showWindow) InitCursor(); busy = 0; }
 
 static gx_wbuf early; static int haveEarly = 0;            /* the current slide as saved for the next MarkText */
 static void DropEarly(void) { if (haveEarly) gx_wb_free(&early); haveEarly = 0; }
@@ -249,6 +255,7 @@ static void MarkSlides(gx_u32 at, long n, gx_u32 del) {
   DropEarly();
   if (!deck || mview.open) return;       /* the master view is one undo step, taken on the way in */
   gx_wb_init(&w);
+  if (n < 0) Busy();
   /* no record for this change: older slide records would then land on other slides, so drop them all */
   if ((n < 0 ? gx_deck_save(deck, &w) : gx_slides_snap(deck, at, (gx_u32)n, del, &w)) != 0 || w.err) { gx_wb_free(&w); gx_hist_clear(&hist); SysBeep(); return; }
   gx_hist_mark(&hist, &w, cur);
@@ -272,6 +279,7 @@ static void LoadDeck(const char *path) {
   FreeDeck();
   f = fopen(path, "rb");
   if (!f) { message = "Could not open that file."; return; }
+  Busy();
   {                                             /* ask for only what the file needs: memory is short */
     if (fseek(f, 0L, SEEK_END) || (size = ftell(f)) < 0) size = 0;
     rewind(f);
@@ -1053,6 +1061,10 @@ static void Put(Handle h, gx_u32 i, const Rect *full, int dx, int dy) {   /* sli
   PPToPort(&off, (Rect *)full, full->h1 + dx, full->v1 + dy, modeCopy);
 }
 
+/* The next slide of the show, drawn while the one before it is up; NULL: none (there was no memory for aheadOf). */
+static Handle ahead = NULL; static gx_u32 aheadOf;
+static void DropAhead(void) { if (ahead) DisposeHandle(ahead); ahead = NULL; aheadOf = (gx_u32)-1; }
+
 /* Movement (dir: left, right, up, down) of the incoming picture; the strip is the part of the screen it has reached. */
 static void Transition(gx_u32 from, gx_u32 to, const Rect *at, int kind, int dir, int ms) {
   Rect full = *at, strip, rest; int i, W, H, steps, pause; Handle in, out = NULL;
@@ -1063,10 +1075,6 @@ static void Transition(gx_u32 from, gx_u32 to, const Rect *at, int kind, int dir
   if (kind == GT_PUSH || kind == GT_UNCOVER) out = Grab();
   ClipRect(&full);
   if ((kind == GT_CUT || kind == GT_FADE) && dir == 1) { SetSolidPenPat(0); PaintRect(&full); Wait((int)((long)ms * 30 / 1000)); }
-/* The next slide of the show, drawn while the one before it is up; NULL: none (there was no memory for aheadOf). */
-static Handle ahead = NULL; static gx_u32 aheadOf;
-static void DropAhead(void) { if (ahead) DisposeHandle(ahead); ahead = NULL; aheadOf = (gx_u32)-1; }
-
   if (kind == GT_NONE || kind == GT_CUT) steps = 0;                       /* straight to the last picture */
   else {
     steps = ms / 60; if (steps < 2) steps = 2; if (steps > 24) steps = 24; }
@@ -1182,6 +1190,7 @@ static void StartShow(gx_u32 first) {
 }
 
 static void EndShow(void) {
+  DropAhead();
   if (showWindow) { CloseWindow(showWindow); showWindow = NULL; InitCursor(); RedrawWindow(); }
 }
 
@@ -1191,7 +1200,6 @@ static void GoTo(gx_u32 to) {
   StartDrawing(showWindow);
   ShowRect(&at);
   t = &deck->slides[to].tran;
-  DropAhead();
   Transition(from, to, &at, t->kind, t->dir, t->duration_ms);
   cur = to;
   shownAt = GetTick();
@@ -1207,15 +1215,6 @@ static void ShowTick(void) {
   GoTo(Step(cur, 1));
 }
 
-static void ShowKey(int c) {
-  switch (c) {
-    case ' ': case 0x0D: case 0x15: case 0x0A: GoTo(Step(cur, 1)); break;
-    case 0x08: case 0x0B: case 0x7F: GoTo(Step(cur, -1)); break;
-    case 0x1B: case 'q': case 'Q': EndShow(); break;
-    default: break;
-  }
-}
-
 /* Called when no key or click waits. Only with plenty of memory left: a picture is 32 KB, some transitions need another. */
 static void ShowAhead(void) {
   gx_u32 to; Rect at;
@@ -1224,6 +1223,15 @@ static void ShowAhead(void) {
   StartDrawing(showWindow);
   ShowRect(&at);
   ahead = Render(to, &at); aheadOf = to;
+}
+
+static void ShowKey(int c) {
+  switch (c) {
+    case ' ': case 0x0D: case 0x15: case 0x0A: GoTo(Step(cur, 1)); break;
+    case 0x08: case 0x0B: case 0x7F: GoTo(Step(cur, -1)); break;
+    case 0x1B: case 'q': case 'Q': EndShow(); break;
+    default: break;
+  }
 }
 
 static int Ask(const char *msg, const char *yes, const char *other);
@@ -2436,9 +2444,10 @@ static void ListKey(int c, unsigned mods) {
 static int WriteTo(const char *path) {
   gx_wbuf w; int saved;
   gx_wb_init(&w);
-  if (gx_deck_save(deck, &w) != 0 || w.err) { gx_wb_free(&w); return 0; }
+  Busy();
+  if (gx_deck_save(deck, &w) != 0 || w.err) { gx_wb_free(&w); Ready(); return 0; }
   saved = sf_write(path, w.p, w.len);
-  gx_wb_free(&w);
+  gx_wb_free(&w); Ready();
   return saved;
 }
 
@@ -2489,6 +2498,7 @@ static void AskContents(void) {
 static int Ask(const char *msg, const char *yes, const char *other) {   /* 1 = yes, 2 = other, 0 = cancel */
   static ParamList wp; static char title[] = "\pGSX-Slides";
   int result = -1, i;
+  Ready();
   askMsg = msg; askLabel[0] = yes; askLabel[1] = other ? other : "Cancel"; askLabel[2] = "Cancel"; askN = other ? 3 : 2;
   memset(&wp, 0, sizeof wp);
   wp.paramLength = 78;
@@ -2647,6 +2657,7 @@ static void PopClose(GrafPortPtr win) { CloseWindow(win); if (docWindow) StartDr
 static int RunForm(void) {
   GrafPortPtr win; int result = -1, was, c, n; Point p;
   fsel = 0; ffresh = 1;
+  Ready();
   win = PopWindow(400, 26 + nfld * ROW_H, (VoidProcPtr)FormContents);
   if (!win) return 0;
   FormContents();
@@ -2715,6 +2726,7 @@ static void PickContents(void) {
 /* Choose one of n lines; -1 for none. */
 static int Pick(const char *title, const char *const *items, int n, int sel) {
   GrafPortPtr win; int result = -2, c, was; Point p; int cols = (n + PICK_ROWS - 1) / PICK_ROWS;
+  Ready();
   pickTitle = title; pickItems = items; pickN = n; pickSel = sel < 0 || sel >= n ? 0 : sel;
   win = PopWindow(cols > 1 ? 402 : 240, 20 + (cols > 1 ? PICK_ROWS : n) * ROW_H, (VoidProcPtr)PickContents);
   if (!win) return -1;
@@ -2790,18 +2802,6 @@ static void SorterCell(gx_u32 i, Rect *r) {
   w = (port.h2 - port.h1) / SORT_COLS; h = (port.v2 - port.v1 - 12) / SORT_ROWS;
   SetRect(r, (k % SORT_COLS) * w + 6, (k / SORT_COLS) * h + 3, (k % SORT_COLS) * w + w - 6, (k / SORT_COLS) * h + h - 9);
 }
-static void DrawSorter(void) {
-  gx_u32 i; Rect r, port; char t[24]; int n;
-  GetPortRect(&port);
-  while (cur < top) top -= SORT_COLS > top ? top : SORT_COLS;
-  while (cur >= top + SORT_COLS * SORT_ROWS) top += SORT_COLS;
-  EraseRect(&port);
-  for (i = top; i < deck->nslides && i < top + SORT_COLS * SORT_ROWS; i++) {
-    int hidden = gx_props_u8(&deck->slides[i].p, SL_HIDDEN, 0);
-    SorterCell(i, &r);
-    ClipRect(&r); DrawSlideAt(i, &r, 0, 0, 1); ClipRect(&port);
-    FrameRect(&r);
-    if (hidden) { MoveTo(r.h1, r.v1); LineTo(r.h2, r.v2); }
 static void SorterLabel(gx_u32 i, const Rect *r) {
   char t[24]; int n = sprintf(t, "%lu%s", (unsigned long)(i + 1), gx_props_u8(&deck->slides[i].p, SL_HIDDEN, 0) ? " (hidden)" : "");
   UseFont(0, 0);
@@ -2816,6 +2816,18 @@ static void SorterSelect(gx_u32 i) {
   SorterCell(cur, &r); SetSolidPenPat(15); SorterFrame(r); SetSolidPenPat(0); SorterLabel(cur, &r);
   cur = i; SorterCell(cur, &r); SorterFrame(r);
 }
+static void DrawSorter(void) {
+  gx_u32 i; Rect r, port; char t[24]; int n;
+  GetPortRect(&port);
+  while (cur < top) top -= SORT_COLS > top ? top : SORT_COLS;
+  while (cur >= top + SORT_COLS * SORT_ROWS) top += SORT_COLS;
+  EraseRect(&port);
+  for (i = top; i < deck->nslides && i < top + SORT_COLS * SORT_ROWS; i++) {
+    int hidden = gx_props_u8(&deck->slides[i].p, SL_HIDDEN, 0);
+    SorterCell(i, &r);
+    ClipRect(&r); DrawSlideAt(i, &r, 0, 0, 1); ClipRect(&port);
+    FrameRect(&r);
+    if (hidden) { MoveTo(r.h1, r.v1); LineTo(r.h2, r.v2); }
     SorterLabel(i, &r);
     if (i == cur) SorterFrame(r);
   }
@@ -3846,6 +3858,7 @@ static void Undo(int redo) {
     if (!top) { SysBeep(); return; }
     gx_wb_init(&w);
     slides = GX_IS_SLIDES(top->p);
+    if (!slides) Busy();
     rc = slides ? gx_slides_swap(deck, top->p, top->n, &w) : gx_deck_save(deck, &w);
     EffStale();                                                          /* swap replaces stories */
     if (!rc) rc = w.err;
@@ -4235,6 +4248,7 @@ int main(void) {
                           if (showWindow) ShowKey(c); else if (editBox >= 0) EditKey(c, lastEvent.modifiers); else if (docWindow) ListKey(c, lastEvent.modifiers); } break;
       default: ShowTick(); if (!event) { ShowAhead(); if (!pn_dirty) MarkEarly(); } break;
     }
+    if (busy) Ready();
   } while (!done);
   EndShow();
   CloseEditWindow();
