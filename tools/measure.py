@@ -10,6 +10,8 @@ them, because a fast wrong screen also measures well. Emulator times only, not r
 "gate" runs the three -large cases: the speed gate of docs/feature-plan.md, on the samples of large_samples.py.
 A median over its limit is marked MISS and the exit status is 1. "open" is the time until the document area (not the
 scroll bars) shows its last change, so work finished later while idle does not count.
+Changes of a few pixels are ignored to hide the caret, so an app can still be busy when a time ends: Write's scroll step
+shows its text at 0.37 s but holds the scroll arrow until 1.2 s.
 Paths come from options or the environment: CGH_DIR, CGH_ROM, CGH_BOOT_DISK, CGH_ORCA_DISK.
 """
 import argparse, json, os, statistics, struct, sys, tempfile, zlib
