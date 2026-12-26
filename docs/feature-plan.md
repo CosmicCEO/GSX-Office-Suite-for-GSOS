@@ -52,7 +52,7 @@ Every release ends with the same exit check: all suites pass in the emulator (`[
 
 ## Speed gate (1.0)
 
-Added 2026-12-24. Responsiveness is treated as critical to sales and adoption. It applies to Write, Grids and Slides alike, measured at 2.8 MHz on a large sample for each app. A missed limit blocks the release. The work to meet it is 0.8.x optimization, done before 0.9 and 1.0.
+Added 2026-12-24. Responsiveness is treated as critical to sales and adoption. It applies to Write, Grids and Slides alike, measured at 2.8 MHz on a large sample for each app. A missed limit blocks the release. The work to meet it is 0.8.x optimization, done before 0.9 and 1.0. Exceptions, decided 2026-12-25: five timings move to 1.x optimization and do not block 1.0 (see [0.8.x next steps](0.8.x-next-steps.md)).
 
 | Action | Limit |
 |---|---|
