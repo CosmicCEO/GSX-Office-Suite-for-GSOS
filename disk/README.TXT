@@ -25,7 +25,7 @@ Apple-Q returns to the start screen.
 A panel under the menu bar holds styles, formats and each app's
 tools (View > Button Panel hides it). Control-click opens a context menu.
 
-Known limits in 0.8.1: tested in an emulator only, not on real hardware.
+Known limits in 0.8.2: tested in an emulator only, not on real hardware.
 No printing yet (1.0).
 Formulas can be nested 16 deep. The apps are large; copy them to a hard disk.
 GSX files convert to and from .docx/.xlsx/.pptx with the host bridge
