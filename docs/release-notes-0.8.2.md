@@ -1,7 +1,15 @@
-# GSX Office 0.8.2 (draft, not released)
+# GSX Office 0.8.2
 
 A speed and reliability release. Pre-release. Tested in an emulator only (CiderGS, ROM 03, System 6.0.1,
 2.8 MHz), not on real hardware. All documents used for timing are fictional.
+
+## Screenshots
+
+Taken on 0.8.1; 0.8.2 does not change the look. The sample company is fictional.
+
+![GSX-Write](https://raw.githubusercontent.com/CosmicCEO/GSX-Office-Suite-for-GSOS/v0.8.2/docs/screenshots/write.png)
+![GSX-Grids](https://raw.githubusercontent.com/CosmicCEO/GSX-Office-Suite-for-GSOS/v0.8.2/docs/screenshots/grids.png)
+![GSX-Slides](https://raw.githubusercontent.com/CosmicCEO/GSX-Office-Suite-for-GSOS/v0.8.2/docs/screenshots/slides.png)
 
 ## Speed
 
@@ -77,3 +85,16 @@ Of the 15 over the limit, five are close enough to move to 1.x and ten are plann
 - Write text beyond about page 41 at 100% (page 20 at 200%) is kept and saved but cannot be scrolled to.
 - Slides list numbers cover the first letter of each item (also in 0.8.1).
 - Not tested: real hardware, running out of memory during idle layout.
+
+## Known issues
+
+| Severity | Problem | Issue |
+|---|---|---|
+| Medium | Save can fail when memory is very low; not retested for this release | [#5](https://github.com/CosmicCEO/GSX-Office-Suite-for-GSOS/issues/5) |
+| Medium | Undo in a large Write document with more than one section took about 43 s; not retested for this release | [#6](https://github.com/CosmicCEO/GSX-Office-Suite-for-GSOS/issues/6) |
+
+## Install
+
+Mount `GSX-OFFICE-0.8.2.2mg` (or the `.po`) next to your GS/OS 6.0.x system, or copy the files to a hard disk. Run
+`GSXOFFICE`. Keep the volume name `GSX.OFFICE` so the samples open at start-up. System software is not included. No
+printing yet (planned for 1.0). Checksums are in `SHA256.txt`.
