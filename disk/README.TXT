@@ -1,4 +1,4 @@
-GSX Office 0.8.1 for GS/OS
+GSX Office 0.8.2 for GS/OS
 
 Apps on this volume (GS/OS 6.0.x, 640 mode, stock Toolbox):
   GSXOFFICE  start screen. Run this one. Click a row, or press W, G, S.
