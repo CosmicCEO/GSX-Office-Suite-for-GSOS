@@ -51,6 +51,9 @@ Click is measured ignoring the blinking pointer; the gate's own figure (3.9) cou
 
 Also: GSX-Write shows the first screen before layout is finished, and long operations show a watch pointer.
 
+Of the 15 over the limit, five are close enough to move to 1.x and ten are planned for later 0.x releases:
+[0.8.x next steps](0.8.x-next-steps.md).
+
 ## Fixes to faults that are in 0.8.1
 
 - Write crashed into the monitor or hung, losing unsaved work, once a document passed about page 21, or 861 lines.

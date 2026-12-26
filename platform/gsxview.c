@@ -3808,7 +3808,7 @@ static void HandleMenu(int item) {
     case 264:        DoUndoRedo(1); break;
     case apple_About:
       if (!ConfirmClose()) break;                              /* the message takes the document's place */
-      SetDocText("GSX-Write 0.8.1 - part of the GSX Office Suite (MIT).", 1);
+      SetDocText("GSX-Write 0.8.2 - part of the GSX Office Suite (MIT).", 1);
       OpenDocWindow();
       if (docWindow) { StartDoc(); DrawContents(); }
       break;

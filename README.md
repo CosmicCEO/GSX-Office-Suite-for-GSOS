@@ -2,7 +2,7 @@
 
 A native office suite for the Apple IIgs (65816, GS/OS 6): a word processor, a spreadsheet and a presentation app on the stock Toolbox. They share one document core and one compact file format, and a host-side bridge converts to and from `.docx`, `.xlsx` and `.pptx`.
 
-> **Status: 0.8.1 (pre-release). All three apps run in an emulator (CiderGS/KEGS, ROM 03, System 6.0.1). Nothing has been tested on real IIgs hardware.** Real hardware and printing gate 1.0.
+> **Status: 0.8.2 (pre-release). All three apps run in an emulator (CiderGS/KEGS, ROM 03, System 6.0.1). Nothing has been tested on real IIgs hardware.** Real hardware and printing gate 1.0.
 
 
 https://github.com/user-attachments/assets/1d2a41fa-44d3-4793-8a59-d136fa6ffd25
@@ -11,11 +11,11 @@ Using Bernie Unleashed 4.2.0 emulator (www.bernie.gs)
 
 ## Download
 
-Get `GSX-OFFICE-0.8.1.2mg` (or `.po`, or the `.zip`) from [Releases](https://github.com/CosmicCEO/GSX-Office-Suite-for-GSOS/releases). Mount it next to your GS/OS 6.0.x system, or copy the files to a hard disk, and run `GSXOFFICE`. Keep the volume name `GSX.OFFICE` so the samples open at start-up. The volume holds the apps only, not System software.
+Get `GSX-OFFICE-0.8.2.2mg` (or `.po`, or the `.zip`) from [Releases](https://github.com/CosmicCEO/GSX-Office-Suite-for-GSOS/releases). Mount it next to your GS/OS 6.0.x system, or copy the files to a hard disk, and run `GSXOFFICE`. Keep the volume name `GSX.OFFICE` so the samples open at start-up. The volume holds the apps only, not System software.
 
 ## What the apps do
 
-| App | In 0.8.1 |
+| App | In 0.8.2 |
 |---|---|
 | **GSX-Write** | Styled text, named and custom styles, colour and highlight, paragraph layout, bullets and numbering, tables with styles, sort and formulas, headers, footers, page numbers, page setup, sections and columns, footnotes, ruler, zoom, symbols, borders and shading, tab stops, multilevel lists, formatting marks, page borders, insert date, find and replace, templates, document properties, undo and redo |
 | **GSX-Grids** | Formulas with more than 100 functions, defined names, number formats, fonts, merge and cell styles, tables, data validation, filter, remove duplicates, text to columns, fill series, custom sort, multiple sheets, freeze panes, zoom, header and footer, properties, typed money and dates, date, custom and accounting formats, colours and borders, conditional formatting, column filter, format painter, copy sheet, undo and redo |
@@ -44,7 +44,7 @@ Write, Grids and Slides have a panel under the menu bar with a style or layout l
 - The apps are large (GSX-Write is about 550 KB), so the release volume is 2 MB. Copy the apps to a hard disk.
 - Memory: all four apps start and take input with the emulator's expansion memory set to 1 MB (ROM 03); less was not tried, and large documents were not tried. 2 MB or more recommended.
 - Formulas can be nested 16 deep.
-- Speed: much faster than 0.7; times are in [`docs/release-notes-0.8.md`](docs/release-notes-0.8.md) and [`docs/release-notes-0.8.1.md`](docs/release-notes-0.8.1.md). Some actions on large documents still take tens of seconds.
+- Speed: much faster than 0.7; times are in [`docs/release-notes-0.8.2.md`](docs/release-notes-0.8.2.md), [`docs/release-notes-0.8.md`](docs/release-notes-0.8.md) and [`docs/release-notes-0.8.1.md`](docs/release-notes-0.8.1.md). Some actions on large documents still take several seconds (Grids opens a large sheet in about 17 s).
 - The bridge does not carry all formatting; what it drops is listed in a loss report.
 
 ## How it was checked
